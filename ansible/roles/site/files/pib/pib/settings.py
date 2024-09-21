@@ -38,7 +38,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    '<switch-1-write-community>',
+    'pibfpgas',
     'pibup',
     'snmp_switch',
     'pistat',
