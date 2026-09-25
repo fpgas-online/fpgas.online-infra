@@ -344,13 +344,13 @@
 
     - name: Verify cam/stream-server
       include_role:
-        name: cam/stream_server
+        name: cam/stream_server  # noqa: role-name[path] -- the camera roles are grouped under roles/cam/
         tasks_from: verify/main.yml
       tags: [verify, cam-stream]
 
     - name: Verify cam/webrtc
       include_role:
-        name: cam/webrtc
+        name: cam/webrtc  # noqa: role-name[path] -- the camera roles are grouped under roles/cam/
         tasks_from: verify/main.yml
       when: webrtc_additional_hosts is defined
       tags: [verify, cam-webrtc]

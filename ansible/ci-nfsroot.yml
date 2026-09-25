@@ -67,7 +67,7 @@
   roles:
     - role: fpgas_apt
       tags: [fpgas-apt]
-    - role: cam/pi
+    - role: cam/pi  # noqa: role-name[path] -- the camera roles are grouped under roles/cam/
       tags: [cam]
     - role: onpi
       tags: [onpi]
