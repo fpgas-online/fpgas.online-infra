@@ -61,10 +61,3 @@ is server pi
 install packages on server
 tweeks.yml:    name: "{{ user_name }}"
 Git checkout this repo for safer 2 hour onpi
-
-
-
-### manage.yml
-create scripts dir
-install scripts to manage pi states
-put the pi boot system into maintenance mode

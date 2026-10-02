@@ -1,24 +1,4 @@
 ---
-- name: Check maintenance.sh script exists
-  ansible.builtin.stat:
-    path: /usr/local/sbin/maintenance.sh
-  register: fixpi_maintenance_stat
-
-- name: Assert maintenance.sh exists
-  ansible.builtin.assert:
-    that: fixpi_maintenance_stat.stat.exists
-    fail_msg: "/usr/local/sbin/maintenance.sh not found"
-
-- name: Check production.sh script exists
-  ansible.builtin.stat:
-    path: /usr/local/sbin/production.sh
-  register: fixpi_production_stat
-
-- name: Assert production.sh exists
-  ansible.builtin.assert:
-    that: fixpi_production_stat.stat.exists
-    fail_msg: "/usr/local/sbin/production.sh not found"
-
 - name: Check chroot-mount-pi-fs.bash script exists
   ansible.builtin.stat:
     path: /usr/local/sbin/chroot-mount-pi-fs.bash
