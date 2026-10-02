@@ -56,7 +56,6 @@ avoid Wi-Fi is currently blocked by rfkill.
 tweeks.yml:# - name: avoid [FAILED] Failed to start Hostname Service.
 set pistat_host in /etc/environment
 etc overrides
-resolve.conf
 add time to bash prompt
 is server pi
 install packages on server

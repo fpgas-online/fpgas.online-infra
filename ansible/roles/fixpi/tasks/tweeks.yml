@@ -48,12 +48,6 @@
     mode: "0644"
     directory_mode: "0755"
 
-- name: Resolve.conf
-  ansible.builtin.template:
-    src: templates/resolve.conf.j2
-    dest: "{{ nfs_root }}/root/etc/resolve.conf"
-    mode: "0644"
-
 - name: Add time to bash prompt
   ansible.builtin.lineinfile:
     dest: "{{ nfs_root }}/root/home/pi/.bashrc"
