@@ -1,4 +1,22 @@
 ---
+# fixpi's "Remove the retired fixpi scripts from the gateway"; goes with it.
+- name: Check the retired fixpi scripts are gone
+  ansible.builtin.stat:
+    path: "/usr/local/sbin/{{ item }}"
+  register: fixpi_retired_scripts
+  loop:
+    - maintenance.sh
+    - production.sh
+    - chroot-mount-pi-fs.bash
+
+- name: Assert the retired fixpi scripts are gone
+  ansible.builtin.assert:
+    that: not item.stat.exists
+    fail_msg: "/usr/local/sbin/{{ item.item }} is still on the gateway"
+  loop: "{{ fixpi_retired_scripts.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
 - name: Check /srv/tftp/bootcode.bin symlink exists
   ansible.builtin.stat:
     path: /srv/tftp/bootcode.bin

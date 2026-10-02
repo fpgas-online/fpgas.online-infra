@@ -10,6 +10,19 @@
     dest: /usr/local/sbin/chroot-mount-pi-fs.bash
     mode: preserve
   when: fixpi_image_build | bool
+# manage.yml used to install these three on every host fixpi ran on; the
+# gateway no longer gets any of them. Gateway only: the image build must
+# keep the helper it has just installed. Delete this task (and its check in
+# verify/main.yml) once tweed and ps1 have converged past this change.
+- name: Remove the retired fixpi scripts from the gateway
+  ansible.builtin.file:
+    path: "/usr/local/sbin/{{ item }}"
+    state: absent
+  loop:
+    - maintenance.sh
+    - production.sh
+    - chroot-mount-pi-fs.bash
+  when: not (fixpi_image_build | bool)
 - {name: Prepare the NFS root and TFTP tree for netboot, ansible.builtin.include_tasks: netboot.yml}
 # sunxi-image.yml bakes the armmp kernel into every image (CI build only);
 # sunxi.yml publishes it to TFTP on sites that declare sunxi_boards.
