@@ -255,3 +255,21 @@
         path: "{{ nfs_root }}/boot/userconf.txt"
       register: ci_nfsroot_userconf
       failed_when: ci_nfsroot_userconf.stat.exists
+
+    # fixpi once templated a misspelt /etc/resolve.conf that nothing read.
+    # The task is gone, but a warm build converges the last published image
+    # and removes nothing, so fail any build whose image still carries it.
+    - name: Check the image has no misspelt /etc/resolve.conf
+      ansible.builtin.stat:
+        path: "{{ nfs_root }}/root/etc/resolve.conf"
+      register: ci_nfsroot_resolve_conf
+
+    - name: Assert the image has no misspelt /etc/resolve.conf
+      ansible.builtin.assert:
+        that: not ci_nfsroot_resolve_conf.stat.exists
+        fail_msg: >-
+          {{ nfs_root }}/root/etc/resolve.conf is in the image. Nothing writes
+          it any more, so it came from the image this warm build started
+          from: build from scratch (vm-test.yml workflow_dispatch with
+          from_scratch) and promote that image.
+        quiet: true
