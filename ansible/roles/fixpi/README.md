@@ -15,8 +15,6 @@ remove userconf.txt and the password marker
 enable sshd
 create issue.d dir
 display IP, pw and things on console
-# get fixed sshswitch
-
 sshd password settings
 Generate ssh keys for server user
 create .ssh dirs
