@@ -130,6 +130,7 @@ def test_the_site_layer_files_run_only_behind_the_gate():
 # name from PATH. tasks/main.yml installs it; it has no other installer, on
 # the CI runner or anywhere else.
 CHROOT_HELPER = "chroot-mount-pi-fs.bash"
+IMAGE_BUILD = "fixpi_image_build | bool"
 
 
 def _conditions(conds) -> set[str]:
@@ -161,6 +162,17 @@ def test_the_chroot_helper_is_installed_before_its_first_caller():
     for position, conds in callers:
         assert install_position < position
         assert install_conds <= conds, (install_conds, conds)
+
+
+def test_the_chroot_helper_stays_out_of_the_gateway_run():
+    """The helper and every task that calls it run only in the image build
+    (fixpi_image_build): a gateway runs nothing inside the ARM root, so it
+    is not given the helper, and verify-server does not look for it."""
+    installs, callers = _chroot_helper_tasks()
+    for _, conds in installs + callers:
+        assert IMAGE_BUILD in conds, conds
+    verify = (FIXPI_TASKS / "verify/main.yml").read_text()
+    assert CHROOT_HELPER not in verify
 
 
 @pytest.mark.parametrize("value, runs", [

@@ -1,14 +1,4 @@
 ---
-- name: Check chroot-mount-pi-fs.bash script exists
-  ansible.builtin.stat:
-    path: /usr/local/sbin/chroot-mount-pi-fs.bash
-  register: fixpi_chroot_stat
-
-- name: Assert chroot-mount-pi-fs.bash exists
-  ansible.builtin.assert:
-    that: fixpi_chroot_stat.stat.exists
-    fail_msg: "/usr/local/sbin/chroot-mount-pi-fs.bash not found"
-
 - name: Check /srv/tftp/bootcode.bin symlink exists
   ansible.builtin.stat:
     path: /srv/tftp/bootcode.bin
