@@ -23,6 +23,8 @@ It is off by default (`fleet_watchdog_enabled: false`).
 
    Each board it names must be one that does not work. If it names most of them, the fault is in the login or the
    network, not in the boards.
+   Restart a dead board of ours by hand once, from the site: the service restarts only a port on which it has logged in
+   before, so it never restarts somebody else's device that was always silent.
 3. Set `fleet_watchdog_enabled: true` in the gateway's `host_vars`, and converge.
 
 ## Look at it
