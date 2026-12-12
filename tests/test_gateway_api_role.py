@@ -338,6 +338,13 @@ def test_verify_takes_no_other_address_than_the_loopback_one():
     assert check["ansible.builtin.assert"]["that"] == "__gateway_api_v_addresses == ['127.0.0.1:' ~ gateway_api_port]"
 
 
+@pytest.mark.parametrize("user, code", [("no-such-user-here", 0), ("root", 2)])
+def test_verify_of_off_fails_when_the_user_is_left_over(tmp_path, user, code):
+    done = play(tmp_path, "fpgas.online", [include("verify/main.yml")], gateway_api_enabled=False, gateway_api_user=user)
+    assert done.returncode == code, done.stdout + done.stderr
+    assert "Look for the user of the gateway's service" in done.stdout
+
+
 def test_the_gateways_playbooks_install_and_verify_it():
     plays = yaml.safe_load((REPO / "ansible/site.yml").read_text())
     assert [p["hosts"] for p in plays if "gateway_api" in p.get("roles", [])] == ["nbp"]
