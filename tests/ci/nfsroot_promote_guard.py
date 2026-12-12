@@ -35,25 +35,40 @@ PROMOTE_STEP = "Point bookworm-armhf at the tested image"
 # Pauses between tries of a GitHub call, in seconds.
 RETRY_PAUSES = (5, 15, 30)
 
-# How far back the walk goes: GitHub's largest page, this many times.
+# A call that takes longer than this has failed, in seconds.
+CALL_TIMEOUT = 60
+
 PER_PAGE = 100
-MAX_PAGES = 5
+
+# Runs that ended like this did not get through their Promote job.
+NOT_PROMOTED = ("failure", "timed_out", "startup_failure", "skipped", "action_required")
 
 
 class GuardError(Exception):
     """The guard cannot tell what was promoted last, so nothing may be promoted."""
 
 
+def call(path: str) -> dict:
+    try:
+        done = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise GuardError(f"gh api {path}: no answer in {CALL_TIMEOUT} s") from None
+    if done.returncode != 0:
+        raise GuardError(f"gh api {path}: exit status {done.returncode}: {done.stderr.strip()}")
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        raise GuardError(f"gh api {path}: not JSON: {done.stdout[:200]!r}") from None
+
+
 def gh(path: str) -> dict:
-    for pause in (*RETRY_PAUSES, None):
-        done = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-        if done.returncode == 0:
-            return json.loads(done.stdout)
-        error = f"gh api {path}: exit status {done.returncode}: {done.stderr.strip()}"
-        if pause is None:
-            raise GuardError(error)
-        print(f"{error}; trying again in {pause} s", flush=True)
-        time.sleep(pause)
+    for pause in RETRY_PAUSES:
+        try:
+            return call(path)
+        except GuardError as e:
+            print(f"{e}; trying again in {pause} s", flush=True)
+            time.sleep(pause)
+    return call(path)
 
 
 def is_ancestor(a: str, b: str) -> bool:
@@ -65,24 +80,34 @@ def promoted(repo: str, run: dict) -> bool:
     jobs = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
     job = next((j for j in jobs if j["name"] == PROMOTE_JOB), None)
     if job is None:
-        raise GuardError(f"run {run['id']} succeeded, but GitHub lists no job {PROMOTE_JOB!r} for it")
-    return any(step["name"] == PROMOTE_STEP and step["conclusion"] == "success"
-               for step in job.get("steps") or [])
+        if run["conclusion"] == "success":
+            raise GuardError(f"run {run['id']} succeeded, but GitHub lists no job {PROMOTE_JOB!r} for it")
+        return False
+    if any(step["name"] == PROMOTE_STEP and step["conclusion"] == "success" for step in job.get("steps") or []):
+        return True
+    if job["status"] == "in_progress":
+        # Promote jobs run one at a time, and this one is running.
+        raise GuardError(f"GitHub says the promote job of run {run['id']} is still running: its answer is out of date")
+    return False
 
 
 def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, str, int] | None:
     """(head_sha, created_at, run id) of the newest earlier successful promotion.
 
-    Only a run that succeeded can have promoted: the Promote job is its last.
+    A run that has just promoted can still show no conclusion, and one can
+    be cancelled after promoting, so only failed runs are passed over
+    without reading their jobs.
     """
-    for page in range(1, MAX_PAGES + 1):
+    page = 0
+    while True:
+        page += 1
         runs = gh(f"repos/{repo}/actions/workflows/{workflow}/runs"
                   f"?branch=main&per_page={PER_PAGE}&page={page}")["workflow_runs"]
         if page == 1 and this_run not in [run["id"] for run in runs]:
             raise GuardError(f"GitHub does not list this run ({this_run}) among the {len(runs)} newest on main: "
                              "the list is out of date, or this is a re-run of an old run")
         for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
-            if run["id"] == this_run or run["event"] == "pull_request" or run["conclusion"] != "success":
+            if run["id"] == this_run or run["event"] == "pull_request" or run["conclusion"] in NOT_PROMOTED:
                 continue
             found = promoted(repo, run)
             print(f"run {run['id']} ({run['event']}, {run['head_sha'][:7]}, created {run['created_at']}) "
@@ -91,7 +116,6 @@ def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, 
                 return run["head_sha"], run["created_at"], run["id"]
         if len(runs) < PER_PAGE:
             return None
-    raise GuardError(f"none of the newest {MAX_PAGES * PER_PAGE} runs on main promoted an image")
 
 
 def should_promote(ours: tuple[str, str], last: tuple[str, str] | None,

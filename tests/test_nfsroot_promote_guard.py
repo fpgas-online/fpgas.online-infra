@@ -58,14 +58,14 @@ def test_an_unknown_promoted_commit_does_not_block():
 # The walk back to the last promotion (issue #252): a run the guard cannot
 # read stops the promotion and is named, it is never skipped.
 
-def a_run(number: int, conclusion: str = "success", event: str = "push") -> dict:
+def a_run(number: int, conclusion: str | None = "success", event: str = "push") -> dict:
     return {"id": number, "conclusion": conclusion, "event": event, "head_sha": f"{number:040d}",
             "created_at": f"2026-12-12T00:{number % 60:02d}:00Z"}
 
 
-def promote_job(conclusion: str = "success") -> dict:
+def promote_job(conclusion: str | None = "success", status: str = "completed") -> dict:
     return {"jobs": [{"name": "Server + Pi PXE Boot", "steps": []},
-                     {"name": guard.PROMOTE_JOB,
+                     {"name": guard.PROMOTE_JOB, "status": status,
                       "steps": [{"name": guard.PROMOTE_STEP, "conclusion": conclusion}]}]}
 
 
@@ -125,26 +125,62 @@ def test_a_successful_run_without_a_promote_job_is_refused(monkeypatch):
         guard.last_promotion("o/r", 1, 9)
 
 
-def test_the_walk_has_an_end(monkeypatch):
-    pages = [[a_run(9, None)] + [a_run(8, "failure")] * 99] + [[a_run(8, "failure")] * 100] * 20
-    github(monkeypatch, pages, {})
-    with pytest.raises(guard.GuardError, match=str(guard.MAX_PAGES * guard.PER_PAGE)):
+def test_a_run_that_promoted_counts_before_github_calls_it_finished(monkeypatch):
+    github(monkeypatch, [[a_run(9, None), a_run(8, None), a_run(7)]], {8: promote_job(), 7: promote_job()})
+    assert guard.last_promotion("o/r", 1, 9)[2] == 8
+
+
+def test_a_run_cancelled_after_promoting_counts(monkeypatch):
+    github(monkeypatch, [[a_run(9, None), a_run(8, "cancelled"), a_run(7)]], {8: promote_job(), 7: promote_job()})
+    assert guard.last_promotion("o/r", 1, 9)[2] == 8
+
+
+@pytest.mark.parametrize("jobs", [{"jobs": []}, promote_job(None, "queued")])
+def test_a_run_that_has_not_reached_its_promotion_is_passed(monkeypatch, jobs):
+    github(monkeypatch, [[a_run(9, None), a_run(8, None), a_run(7)]], {8: jobs, 7: promote_job()})
+    assert guard.last_promotion("o/r", 1, 9)[2] == 7
+
+
+def test_two_promote_jobs_at_once_is_refused(monkeypatch):
+    github(monkeypatch, [[a_run(9, None), a_run(8, None)]], {8: promote_job(None, "in_progress")})
+    with pytest.raises(guard.GuardError, match="run 8 is still running"):
         guard.last_promotion("o/r", 1, 9)
 
 
-def gh_results(monkeypatch, *results: tuple[int, str, str]) -> list[float]:
+def test_this_run_and_pull_requests_are_not_earlier_promotions(monkeypatch):
+    # This run promoted before, if its job is being run again.
+    github(monkeypatch, [[a_run(9), a_run(8, event="pull_request"), a_run(7)]],
+           {n: promote_job() for n in (9, 8, 7)})
+    assert guard.last_promotion("o/r", 1, 9)[2] == 7
+
+
+def test_the_newest_run_wins_whatever_the_order(monkeypatch):
+    github(monkeypatch, [[a_run(6), a_run(9, None), a_run(7)]], {7: promote_job(), 6: promote_job()})
+    assert guard.last_promotion("o/r", 1, 9)[2] == 7
+
+
+def gh_results(monkeypatch, *results: tuple[int, str, str] | None) -> list[float]:
+    """Each call gets the next result; None is a call that does not answer in time."""
     left, pauses = list(results), []
-    monkeypatch.setattr(guard.subprocess, "run",
-                        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, *left.pop(0)))
+
+    def run(cmd, **kwargs):
+        result = left.pop(0)
+        if result is None:
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return subprocess.CompletedProcess(cmd, *result)
+
+    monkeypatch.setattr(guard.subprocess, "run", run)
     monkeypatch.setattr(guard.time, "sleep", pauses.append)
     return pauses
 
 
-def test_a_failed_call_is_tried_again(monkeypatch, capsys):
-    pauses = gh_results(monkeypatch, (1, "", "gh: HTTP 502"), (0, '{"a": 1}', ""))
+@pytest.mark.parametrize("result, reason", [
+    ((1, "", "gh: HTTP 502"), "HTTP 502"), ((0, "<html>", ""), "not JSON"), (None, "no answer in")])
+def test_a_failed_call_is_tried_again(monkeypatch, capsys, result, reason):
+    pauses = gh_results(monkeypatch, result, (0, '{"a": 1}', ""))
     assert guard.gh("some/path") == {"a": 1}
     assert len(pauses) == 1
-    assert "HTTP 502" in capsys.readouterr().out
+    assert reason in capsys.readouterr().out
 
 
 def test_a_call_that_keeps_failing_gives_githubs_reason(monkeypatch):
