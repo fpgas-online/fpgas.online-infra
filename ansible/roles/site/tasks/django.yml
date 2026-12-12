@@ -193,8 +193,9 @@
     - Restart django services
 
 # Welland is where new work lands first, so its pages carry a banner that says
-# so. Written on EVERY host rather than only the ones that want it, so a host that is switched back gets an explicit False rather than
-# keeping a stale True that nothing would ever remove.
+# so. Written on EVERY host rather than only the ones that want it, so a host
+# that is switched back gets an explicit False rather than keeping a stale True
+# that nothing would ever remove.
 - name: Under-construction banner
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
