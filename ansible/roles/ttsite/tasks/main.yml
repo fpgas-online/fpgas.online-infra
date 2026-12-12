@@ -13,6 +13,8 @@
     fail_msg: "tt_commander_(legacy_)embed_sha256 must be the 64-hex sha256 when the matching version is set"
 
 - {name: Load the TT board catalogue, ansible.builtin.include_tasks: boards.yml}
-- {name: Configure the ttsite Django settings, ansible.builtin.include_tasks: django.yml}
+# The bundles before the settings that name them: a download that fails stops the play with Django still on the
+# version it has (#348).
 - {name: Install the Commander embed bundles, ansible.builtin.include_tasks: embed.yml}
+- {name: Configure the ttsite Django settings, ansible.builtin.include_tasks: django.yml}
 - {name: Configure the ttsite nginx vhost and certificate, ansible.builtin.include_tasks: nginx.yml}
