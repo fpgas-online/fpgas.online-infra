@@ -30,6 +30,7 @@ def load(name):
 release = load("fpgas-release-port-lease")
 event = load("fpgas-lease-event")
 publisher = load("fpgas-gateway-publish")
+checker = load("check_gateway_publish.py")
 
 # what roles/pxe/templates/ports.conf.j2 renders, two ports and the quarantine range
 PORTS_CONF = """\
@@ -443,6 +444,58 @@ def test_the_script_never_waits_for_a_broker_that_hangs(gateway_ports, gateway_s
         assert err.count("records dropped: 50 were waiting for the broker") == 1  # once a minute, not once a record
     else:
         assert "kernel8.img 10.21.2.48 not published: [Errno 11]" in err
+
+
+FAKE_SUB = """#!/bin/sh
+echo "$@" > sub.args
+touch broker.log
+exec tail -n +1 -f broker.log
+"""
+
+
+@pytest.fixture()
+def fake_broker(gateway_socket, tmp_path, monkeypatch):
+    """A broker that is a file: mosquitto_pub adds to it, mosquitto_sub follows it. The publishing can be broken."""
+    (tmp_path / "sub").write_text(FAKE_SUB)
+    (tmp_path / "sub").chmod(0o755)
+    monkeypatch.setattr(checker, "MOSQUITTO_SUB", str(tmp_path / "sub"))
+    monkeypatch.setattr(checker, "SOCKET", "gw.sock")
+    monkeypatch.setattr(checker, "WAIT", 4)
+    published = []
+
+    def publish(site, broker, kind, record):
+        published.append((site, broker, kind))
+        with open("broker.log", "a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+    monkeypatch.setattr(publisher, "publish", publish)
+    return published
+
+
+def test_verify_passes_when_a_record_comes_back_from_the_broker(gateway_socket, fake_broker, tmp_path):
+    serve(gateway_socket)
+    assert checker.check("welland", "10.21.0.1") is None
+    assert fake_broker[0] == ("welland", "10.21.0.1", "check")
+    assert (tmp_path / "sub.args").read_text() == "-h 10.21.0.1 -t fpgas/welland/gw/check\n"
+
+
+def test_verify_fails_when_the_records_do_not_reach_the_broker(gateway_socket, fake_broker, monkeypatch):
+    """The service runs and is active, which is all that verify looked at before (#357)."""
+    monkeypatch.setattr(publisher, "publish", lambda *a: None)
+    serve(gateway_socket)
+    assert "no record came back on fpgas/welland/gw/check in 4 s" in checker.check("welland", "10.21.0.1")
+
+
+def test_verify_fails_without_the_socket_or_the_broker(fake_broker, monkeypatch):
+    monkeypatch.setattr(checker, "SOCKET", "gone.sock")
+    assert "the record was not taken at gone.sock" in checker.check("welland", "10.21.0.1")
+    monkeypatch.setattr(checker, "SOCKET", "gw.sock")
+    monkeypatch.setattr(checker, "MOSQUITTO_SUB", "/usr/bin/false")
+    assert "mosquitto_sub ended with 1" in checker.check("welland", "10.21.0.1")
+
+
+def test_verify_uses_the_socket_and_the_config_of_the_real_scripts():
+    assert (checker.SOCKET, checker.EVENTS_CONF) == ("/run/fpgas-gateway-publish.sock", publisher.EVENTS_CONF)
+    assert checker.WAIT > publisher.TIMEOUT
 
 
 def test_a_full_queue_keeps_the_newest_records(gateway_socket, monkeypatch):

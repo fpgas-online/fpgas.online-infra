@@ -26,7 +26,7 @@ import traceback
 EVENTS_CONF = "/etc/fpgas/lease-events.conf"
 MOSQUITTO_PUB = "/usr/bin/mosquitto_pub"
 CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
-KINDS = ("lease", "netboot")
+KINDS = ("lease", "netboot", "check")  # check: the verify play's; the site ignores it
 TIMEOUT = 3
 QUEUE = 1000
 SAY_EVERY = 60  # seconds between two lines about dropped records
@@ -54,10 +54,10 @@ def read_config(path):
 
 
 def parse(data):
-    """(kind, record) of a message from fpgas-lease-event; ValueError for anything else."""
+    """(kind, record) of a message off the socket; ValueError for anything else."""
     message = json.loads(data)
     if not isinstance(message, dict) or message.get("kind") not in KINDS or not isinstance(message.get("record"), dict):
-        raise ValueError(f"not a lease or netboot record: {data[:200]!r}")
+        raise ValueError(f"not a record of the gateway: {data[:200]!r}")
     return message["kind"], message["record"]
 
 
