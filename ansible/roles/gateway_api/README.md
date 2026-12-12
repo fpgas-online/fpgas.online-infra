@@ -156,5 +156,5 @@ ports. Switch each on from the site, delete `/var/lib/fpgas-gw/switch-on.json`, 
 | the boards' host key | the Pis' root, where `fixpi` makes it |
 
 A converge restarts the service when one of its files, its packages or the switches' file is another than at its last start. The role
-writes that down in `/etc/fpgas-online/gw-started` once the service has answered, and removes it before it changes a file, so a converge that stopped before the restart is
+writes that down in `/etc/fpgas-online/gw-started` once the service has answered, and puts a note in its place before it changes a file, so a converge that stopped before the restart is
 made up for by the next. `web.yml` alone does not run this role.

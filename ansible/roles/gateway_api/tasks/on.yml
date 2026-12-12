@@ -21,6 +21,12 @@
     home: /nonexistent
     create_home: false
 
+- name: Create /etc/fpgas-online
+  ansible.builtin.file:
+    path: /etc/fpgas-online
+    state: directory
+    mode: "0755"
+
 - name: Take the record of what the service was started with
   ansible.builtin.include_tasks: take-record.yml
   vars:
@@ -45,12 +51,6 @@
     group: root
     mode: "0440"
     validate: /usr/sbin/visudo -cf %s
-
-- name: Create /etc/fpgas-online
-  ansible.builtin.file:
-    path: /etc/fpgas-online
-    state: directory
-    mode: "0755"
 
 # Root only: systemd reads it and gives the service what is in it.
 - name: Install where the switches are, and their communities

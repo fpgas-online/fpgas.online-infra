@@ -291,6 +291,9 @@ def test_a_record_is_gone_before_a_file_changes_and_back_only_after_the_restart(
     if after:
         assert loaded < [i for i, t in enumerate(steps) if after in t][0] < written
     assert f"'{record}.j2'" in steps[loaded]["when"][1]
+    # Never absent in between: no-nginx.yml reloads nginx because it is there.
+    note = tasks("take-record.yml")[-1]
+    assert note["ansible.builtin.copy"]["dest"] == "{{ __gateway_api_record }}" and "when" not in note
 
 
 def test_every_file_the_role_installs_goes_when_it_is_turned_off():

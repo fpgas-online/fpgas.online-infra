@@ -103,6 +103,29 @@ converge("nginx refuses a changed site: the one from before comes back", ok=Fals
 assert SITE.read_text() == before
 subprocess.run(["nginx", "-t"], check=True, capture_output=True)
 
+
+def refused_with_the_one_from_before():
+    """The site's file is gone, and nginx still gives the service out, as it has loaded it."""
+    TLS_OPTIONS.write_text("# good\n")
+    converge("a site with certbot's options", **NAMED)
+    TLS_OPTIONS.write_text("no such directive;\n")
+    for title in ("nginx refuses the new site and the one from before", "and once more"):
+        converge(title, ok=False, **NAMED)
+        assert not SITE.exists() and status("https://gw.test/api/ports") == "401"
+
+
+refused_with_the_one_from_before()
+converge("no name any more: nginx must give the service out no longer", **ON)
+assert status("https://gw.test/api/ports") == "000"
+verify(**ON)
+refused_with_the_one_from_before()
+converge("off after that: the same")
+assert status("https://gw.test/api/ports") == "000"
+verify()
+
+TLS_OPTIONS.unlink()
+converge("on again", **NAMED)
+assert status("https://gw.test/api/ports") == "401"
 NOTES.write_text('{"switch_on": [[1, 1]]}')
 assert "[[1, 1]]" in converge("off, with a port that may be off", ok=False)
 assert status("https://gw.test/healthz") == "000" and not SITE.exists()
