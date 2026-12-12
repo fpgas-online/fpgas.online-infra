@@ -11,6 +11,15 @@ site_certbot: true
 # opts in.
 site_under_construction: false
 
+# Where the site is, in the words its pages use, in full ("Welland, South
+# Australia") and short ("Welland"), and the addresses "Help out!" on the list
+# of boards writes to (the Django settings SITE_PLACE, SITE_PLACE_SHORT and
+# SITE_CONTACT_EMAILS). Each site names its own in its host_vars. Empty: the
+# pages leave the phrase or the link out, never another site's.
+site_place: ""
+site_place_short: ""
+site_contact_emails: []
+
 # pip requirement specs for the site and the PoE/switch package.  Override
 # site_package with `... .git@my-branch` to deploy a site branch for testing.
 site_package: "fpgas-online-site @ git+https://github.com/fpgas-online/fpgas.online-site.git"
