@@ -37,6 +37,11 @@
          + (gateway_api_tokens | selectattr('token', 'defined')
             | rejectattr('token', 'match', '^[A-Za-z0-9_-]{43}\Z') | map(attribute='name') | list) }}
 
+- name: The key to the boards has its lines
+  ansible.builtin.assert:
+    that: gateway_api_upload_key | length == 0 or gateway_api_upload_key | trim is match('-----BEGIN .*-----\n')
+    fail_msg: gateway_api_upload_key is not a private ssh key with its lines, as ssh-keygen writes it
+
 - name: The service's public name is its own
   ansible.builtin.assert:
     that: gateway_api_host != domain_name

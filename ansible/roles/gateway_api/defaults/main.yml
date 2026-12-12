@@ -31,3 +31,10 @@ gateway_api_allow_from: []
 # Request the certificate. The VM test has no public DNS, so it follows
 # site_certbot (false there).
 gateway_api_certbot: "{{ site_certbot | default(true) }}"
+
+# Sending files to boards: the private ssh key (from the vault) that the
+# boards' user `pi` accepts. Empty: the service takes no files.
+gateway_api_upload_key: ""
+# The largest file, in bytes. The same as the web site's own limit for an
+# upload (site_upload_max_body_size in roles/site).
+gateway_api_upload_max_bytes: 67108864

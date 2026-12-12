@@ -91,8 +91,43 @@ def test_the_service_reads_what_the_role_writes_from_a_sites_inventory(tmp_path,
                    "status-page": hashlib.sha256(OTHER.encode()).hexdigest()},
         "power": ["web"],
         "upload": ["web"],
+        "uploads": None,
     }
     assert TOKEN not in (files / "gw.yaml").read_text() + (files / "gw.env").read_text()
+
+
+@pytest.fixture(scope="module")
+def key(tmp_path_factory):
+    path = tmp_path_factory.mktemp("key") / "board-key"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
+    return path
+
+
+def test_the_service_reads_its_key_to_the_boards_and_their_host_key(tmp_path, key):
+    """Both files as the role's own tasks write them, in another place."""
+    (tmp_path / "root/etc/ssh").mkdir(parents=True)
+    (tmp_path / "root/etc/ssh/ssh_host_ed25519_key.pub").write_text(key.with_suffix(".pub").read_text())
+    writes = tasks("uploads.yml")
+    for task in writes[1:]:
+        (module,) = [m for m in ("ansible.builtin.template", "ansible.builtin.copy") if m in task]
+        task[module] = {k: v for k, v in task[module].items() if k not in ("owner", "group")}
+        task[module]["dest"] = str(tmp_path / pathlib.Path(task[module]["dest"]).name)
+        task.pop("notify")
+    writes[1]["ansible.builtin.template"]["src"] = str(ROLE / "templates/boards-known-hosts.j2")
+    private = key.read_text()
+    done = play(tmp_path, "fpgas.online", writes, nfs_root=str(tmp_path), gateway_api_upload_key=private + "\n\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert private.splitlines()[1] not in done.stdout
+    uploads = read(rendered(tmp_path, gateway_api_upload_key=private))["uploads"]
+    host_key = key.with_suffix(".pub").read_text().split()[1]
+    assert uploads == {"max_bytes": 67108864, "host_keys": [["10.21.*.*", host_key]]}
+
+
+def test_a_key_without_its_lines_is_refused_and_not_shown(tmp_path, key):
+    flat = key.read_text().replace("\n", " ")
+    done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_upload_key=flat)
+    assert done.returncode != 0 and "gateway_api_upload_key is not a private ssh key" in done.stdout
+    assert key.read_text().splitlines()[1] not in done.stdout
 
 
 def test_the_older_site_without_a_vlan_for_each_port_is_refused_before_anything_is_installed(tmp_path):
@@ -177,6 +212,17 @@ def test_only_the_addresses_that_the_site_names_may_call():
     assert "allow" not in with_addresses.split("listen 443 ssl;")[0].split("server {", 1)[1]  # ACME stays open
 
 
+def test_nginx_passes_a_file_on_as_it_arrives_and_leaves_its_size_to_the_service():
+    assert "proxy_request_buffering" not in site()
+    with_uploads = site(gateway_api_upload_key="k")
+    assert "proxy_request_buffering off;" in with_uploads and "client_max_body_size 0;" in with_uploads
+
+
+def test_nginx_waits_longer_than_the_service_takes():
+    (seconds,) = re.findall(r"proxy_read_timeout (\d+)s;", site())
+    assert int(seconds) > 10 + 120  # the service's README: for a request's body, and for a switch
+
+
 def test_the_name_of_the_web_site_is_refused(tmp_path):
     done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_host="welland.fpgas.online")
     assert done.returncode != 0 and "Give the service a name of its own" in re.sub(r"\s+", " ", done.stdout)
@@ -193,12 +239,14 @@ def test_a_change_of_the_switches_file_or_of_a_package_changes_the_file_that_res
 
 def test_every_file_the_role_installs_restarts_the_service_and_goes_when_it_is_turned_off():
     (removal,) = [t for t in tasks("off.yml") if "loop" in t]
-    for task in tasks("on.yml"):
+    (way_to_boards,) = tasks("no-uploads.yml")
+    removed = removal["loop"] + [f"/etc/fpgas-online/{name}" for name in way_to_boards["loop"]]
+    for task in tasks("on.yml") + tasks("uploads.yml"):
         if path := task.get("ansible.builtin.template", {}).get("dest"):
             assert task["notify"] == "Restart fpgas-gw", path
-            assert path in removal["loop"]
+            assert path in removed
         if path := task.get("ansible.builtin.copy", {}).get("dest"):
-            assert path in removal["loop"]
+            assert path in removed
 
 
 @pytest.mark.parametrize("name, mode", [("gw.env", "0600"), ("gw.yaml", "0640")])
@@ -209,5 +257,6 @@ def test_what_holds_secrets_is_closed_and_never_printed(name, mode):
 
 def test_it_is_off_unless_a_site_turns_it_on():
     assert DEFAULTS["gateway_api_enabled"] is False and DEFAULTS["gateway_api_tokens"] == []
+    assert DEFAULTS["gateway_api_upload_key"] == DEFAULTS["gateway_api_host"] == ""
     for path in (REPO / "ansible/inventory").rglob("*.yml"):
         assert "gateway_api_enabled" not in path.read_text(), path

@@ -37,6 +37,9 @@
     - /etc/fpgas-online/gw-inputs
     - "{{ gateway_api_venv | dirname }}"
 
+- name: Remove the service's way to the boards
+  ansible.builtin.include_tasks: no-uploads.yml
+
 - name: Let systemd forget the unit
   ansible.builtin.systemd_service:
     daemon_reload: true

@@ -1,0 +1,9 @@
+---
+# The service reads both only at its start, and only if gw.yaml names them.
+- name: Remove the key to the boards, and their host key
+  ansible.builtin.file:
+    path: "/etc/fpgas-online/{{ item }}"
+    state: absent
+  loop:
+    - board-key
+    - boards-known-hosts

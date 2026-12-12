@@ -22,6 +22,8 @@ for path in ("/var/log/netconsole", "/var/lib/fpgas-gw"):
     assert text.count(f" {path}\n") == 1, f"{path} must be in gw.yaml once"
     (here / path.rpartition("/")[2]).mkdir()
     text = text.replace(f" {path}\n", f" {here / path.rpartition('/')[2]}\n")
+for name in ("board-key", "boards-known-hosts"):
+    text = text.replace(f" /etc/fpgas-online/{name}\n", f" {here / name}\n")
 (here / "read.yaml").write_text(text)
 
 config = load_config(here / "read.yaml")
@@ -34,4 +36,8 @@ print(json.dumps({
     "tokens": {name: digest.hex() for name, digest in config.tokens.items()},
     "power": sorted(config.power_tokens),
     "upload": sorted(config.upload_tokens),
+    "uploads": config.uploads and {
+        "max_bytes": config.uploads.max_bytes,
+        "host_keys": [(addresses, key.get_base64()) for addresses, key in config.uploads.host_keys],
+    },
 }))

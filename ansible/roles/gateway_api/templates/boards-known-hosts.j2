@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# The Pi NFS root's ssh host key, for every address a board can have.
+{{ pib_network }}.*.* {{ (__gateway_api_host_key.content | b64decode).split()[:2] | join(' ') }}

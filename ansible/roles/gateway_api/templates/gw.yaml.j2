@@ -15,6 +15,12 @@ never_switch:
 never_switch: []
 {% endif %}
 lease_release: true
+{% if gateway_api_upload_key | length > 0 %}
+uploads:
+  key: /etc/fpgas-online/board-key
+  known_hosts: /etc/fpgas-online/boards-known-hosts
+  max_bytes: {{ gateway_api_upload_max_bytes }}
+{% endif %}
 # Digests only. The tokens are in the vault and on the web servers.
 tokens:
 {% for entry in gateway_api_tokens %}

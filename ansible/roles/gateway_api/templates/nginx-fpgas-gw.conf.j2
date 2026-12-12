@@ -50,6 +50,13 @@ server {
         proxy_set_header Host $host;
         # The service answers a request for power after at most 120 seconds, and 10 more for the request's body.
         proxy_read_timeout 150s;
+{% if gateway_api_upload_key | length > 0 %}
+
+        # A file goes to the board as it arrives. The service has its own limit (max_bytes) and says so in JSON; with a
+        # limit here the caller would get a page of nginx's in its place.
+        proxy_request_buffering off;
+        client_max_body_size 0;
+{% endif %}
     }
 }
 {% endif %}

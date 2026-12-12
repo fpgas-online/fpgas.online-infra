@@ -58,6 +58,14 @@
   no_log: true
   notify: Restart fpgas-gw
 
+- name: Give the service what it needs to send files to boards
+  ansible.builtin.include_tasks: uploads.yml
+  when: gateway_api_upload_key | length > 0
+
+- name: Leave the service no way to the boards when it sends them no files
+  ansible.builtin.include_tasks: no-uploads.yml
+  when: gateway_api_upload_key | length == 0
+
 - name: Install the service's configuration
   ansible.builtin.template:
     src: gw.yaml.j2
