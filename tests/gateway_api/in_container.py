@@ -35,7 +35,7 @@ def converge(title, **values):
 
 
 def verify(**values):
-    play([{"ansible.builtin.include_role": {"name": "gateway_api", "tasks_from": "verify/main.yml"}}], **values)
+    return play([{"ansible.builtin.include_role": {"name": "gateway_api", "tasks_from": "verify/main.yml"}}], **values)
 
 
 def pid():
@@ -133,4 +133,7 @@ NOTES.unlink()
 converge("off")
 verify()
 assert "changed=0" in converge("off again")
+subprocess.run(["useradd", "--system", "fpgas-gw"], check=True)
+said = verify(ok=False)
+assert "fpgas-gw:x:" in said and "there is [" not in said, said  # the user, and no file
 print("ALL AS EXPECTED")
