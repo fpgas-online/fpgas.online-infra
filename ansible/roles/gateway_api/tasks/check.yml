@@ -18,24 +18,10 @@
   vars:
     __gateway_api_without: "{{ switches | rejectattr('snmp_rw_community', 'defined') | map(attribute='index') | list }}"
 
-- name: Some web server may call the service
+- name: Every token is complete, and one that the service takes
   ansible.builtin.assert:
-    that:
-      - gateway_api_tokens | length > 0
-      - gateway_api_tokens | rejectattr('name', 'defined') | list | length == 0
-    fail_msg: gateway_api_tokens must have an entry with name, token and rights for each web server
-
-- name: Every token is one that `fpgas-gw token` made
-  ansible.builtin.assert:
-    that: __gateway_api_bad | length == 0
-    fail_msg: >-
-      gateway_api_tokens: the token of {{ __gateway_api_bad }} is missing, or is not 43 letters, digits, '-' and '_'
-      with nothing after them, as `fpgas-gw token <name>` prints it
-  vars:
-    __gateway_api_bad: >-
-      {{ (gateway_api_tokens | rejectattr('token', 'defined') | map(attribute='name') | list)
-         + (gateway_api_tokens | selectattr('token', 'defined')
-            | rejectattr('token', 'match', '^[A-Za-z0-9_-]{43}\Z') | map(attribute='name') | list) }}
+    that: gateway_api_tokens | gateway_api_token_faults | length == 0
+    fail_msg: "gateway_api_tokens: {{ gateway_api_tokens | gateway_api_token_faults | join('; ') }}"
 
 - name: The key to the boards has its lines
   ansible.builtin.assert:

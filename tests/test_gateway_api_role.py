@@ -135,17 +135,28 @@ def test_the_older_site_without_a_vlan_for_each_port_is_refused_before_anything_
     assert "A site with the older single-switch setup cannot use it" in re.sub(r"\s+", " ", done.stdout)
 
 
-@pytest.mark.parametrize("tokens, named", [
-    ([], "must have an entry"),
-    ([{"name": "web", "token": TOKEN + "\n", "rights": ["read"]}], "the token of ['web']"),
-    ([{"name": "web", "token": "", "rights": ["read"]}], "the token of ['web']"),
-    ([{"name": "web", "rights": ["read"]}], "the token of ['web']"),
+def entry(**values):
+    return {"name": "web", "token": TOKEN, "rights": ["read"]} | values
+
+
+@pytest.mark.parametrize("tokens, fault", [
+    ([], "it must be a list with an entry"),
+    ([entry(token=TOKEN + "\n")], "web: the token is missing, or is not 43"),
+    ([entry(token="")], "web: the token is missing, or is not 43"),
+    ([{"name": "web", "rights": ["read"]}], "web: the token is missing, or is not 43"),
+    ([{"name": "web", "token": TOKEN}], "web: rights must be"),
+    ([entry(rights=["power", "read"])], "web: rights must be"),
+    ([entry(rights="read")], "web: rights must be"),
+    ([entry(name=TOKEN + "T")], "entry 1: the name is missing, or is not"),
+    ([entry(), entry(token=OTHER)], "web: the name is there twice"),
+    ([entry(), entry(name="other")], "other: another entry has the same token"),
+    ([entry(), entry(name="other", token=OTHER, right="read")], "other: has more than"),
 ])
-def test_a_token_that_is_none_is_refused_and_not_shown(tmp_path, tokens, named):
+def test_a_token_that_the_service_would_not_take_is_refused_by_name_and_not_shown(tmp_path, tokens, fault):
     done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_tokens=tokens)
     assert done.returncode != 0
-    assert named in re.sub(r"\s+", " ", done.stdout)
-    assert TOKEN not in done.stdout + done.stderr
+    assert f"gateway_api_tokens: {fault}" in re.sub(r"\s+", " ", done.stdout)
+    assert TOKEN not in done.stdout + done.stderr and OTHER not in done.stdout + done.stderr
 
 
 def test_a_switch_without_a_community_is_refused(tmp_path):
