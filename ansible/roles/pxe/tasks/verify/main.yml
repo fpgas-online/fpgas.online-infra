@@ -180,8 +180,10 @@
   failed_when: pxe_v_refused.rc != 2
   when: switches is defined
 
-- name: Check the service that publishes the lease and netboot records is running, and its socket is there
-  ansible.builtin.command: "systemctl is-active {{ item }}"  # one unit a call: with two, one active is enough for rc 0
+# Read-only probe (noqa: command-instead-of-module): systemd_service needs an action, and service_facts lists no
+# sockets. One unit a call: with two, one active is enough for rc 0.
+- name: Check what publishes the lease and netboot records is active  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-active {{ item }}
   changed_when: false
   loop: [fpgas-gateway-publish.socket, fpgas-gateway-publish.service]
   when: switches is defined
