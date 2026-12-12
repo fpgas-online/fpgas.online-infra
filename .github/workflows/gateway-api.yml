@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/gateway-api.yml
       - ansible/filter_plugins/gateway_api.py
+      - ansible/inventory/group_vars/all/**
       - ansible/roles/certbot_reload/**
       - ansible/roles/gateway_api/**
       - ansible/roles/pxe/files/fpgas-release-port-lease
@@ -19,6 +20,7 @@ on:
     paths:
       - .github/workflows/gateway-api.yml
       - ansible/filter_plugins/gateway_api.py
+      - ansible/inventory/group_vars/all/**
       - ansible/roles/certbot_reload/**
       - ansible/roles/gateway_api/**
       - ansible/roles/pxe/files/fpgas-release-port-lease

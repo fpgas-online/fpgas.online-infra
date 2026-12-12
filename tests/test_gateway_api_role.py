@@ -368,3 +368,5 @@ def test_the_container_test_has_a_workflow_of_its_own_and_is_left_out_of_lint():
     assert [p for p in paths if not (REPO / p.removesuffix("/**")).exists()] == []
     for read in ("ansible/roles/gateway_api/**", "ansible/filter_plugins/gateway_api.py", "tests/gateway_api/**"):
         assert read in paths
+    linked = {str(f.resolve().relative_to(REPO.resolve()).parent) + "/**" for f in (REPO / "tests/inventory").rglob("*") if f.is_symlink()}
+    assert linked and linked <= set(paths)
