@@ -386,9 +386,10 @@ def test_a_sent_file_goes_to_the_sites_gw_netboot_topic(gateway_ports, monkeypat
     ran = []
     monkeypatch.setattr(event, "read_config", lambda path: ("welland", "10.21.0.1"))
     monkeypatch.setattr(event.subprocess, "run",
-                        lambda argv, **k: ran.append(argv) or types.SimpleNamespace(returncode=5, stderr="refused"))
+                        lambda argv, **k: ran.append((argv, k["timeout"])) or types.SimpleNamespace(returncode=5, stderr="refused"))
     assert event.main(["tftp", "52624", "10.21.2.48", "/srv/tftp/bootcode.bin"], {}, NOW) == 0
-    (argv,) = ran
+    ((argv, timeout),) = ran
+    assert timeout == event.NETBOOT_TIMEOUT < event.TIMEOUT  # the leases wait behind it
     assert argv[5:7] == ["-t", "fpgas/welland/gw/netboot"] and json.loads(argv[-1])["file"] == "bootcode.bin"
     assert "bootcode.bin 10.21.2.48 not published" in capsys.readouterr().err
 

@@ -39,6 +39,8 @@ ACK_SLACK = 15
 MOSQUITTO_PUB = "/usr/bin/mosquitto_pub"
 CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 TIMEOUT = 3
+# a boot sends tens of files and dnsmasq runs one script at a time: a file's record may not hold up the leases for long
+NETBOOT_TIMEOUT = 1
 ACTIONS = ("add", "old", "del")
 _RANGE = re.compile(r"dhcp-range=tag:(v([0-9]{4})),([^,]+),([^,]+),.*,([0-9]+)([smhd]?)")
 _MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
@@ -166,7 +168,7 @@ def main(args, env, now):
         site, broker = read_config(EVENTS_CONF)
         done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/{kind}",
                                "-m", json.dumps(doc)], env=CHILD_ENV, capture_output=True, text=True,
-                              timeout=TIMEOUT, check=False)
+                              timeout=NETBOOT_TIMEOUT if kind == "netboot" else TIMEOUT, check=False)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"fpgas-lease-event: {what} not published: {exc}", file=sys.stderr)
         return 0
