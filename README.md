@@ -137,8 +137,8 @@ systems. It boots a Debian server VM, applies the same `site.yml` used on real s
 PXE-boots a virtual Raspberry Pi from the resulting setup using patched QEMU from
 [fpgas-online/rpi-qemu](https://github.com/fpgas-online/rpi-qemu) (BCM2838 GENET
 ethernet emulation on `raspi4b`), and runs both verify playbooks. Only the inventory
-differs between test and production. [docs/ci.md](docs/ci.md) walks through every CI
-step, what it does and how long it takes.
+differs between test and production. [docs/ci.md](docs/ci.md) says what each
+CI job does, and what to do when one fails.
 
 **What the end-to-end test covers:**
 
