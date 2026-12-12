@@ -36,8 +36,8 @@ that is not a board the site offers, and a second cycle of the same port within 
 fpgas.online-infra PR #84, merged 2026-09-14. The NeTV2 hosts have no board page.
 
 **By the site itself.** When the check that runs as a Pi starts says that its Acorn's FPGA did not restart with it, the
-site power-cycles that Pi's port once (`fleet-consumer.service`, `fleet/recovery.py` in fpgas.online-site). The host's
-page says when and why. It does not do it again until that test has passed: if the next check fails for the same
+site power-cycles that Pi's port once (`fleet-consumer.service`, `fleet/recovery.py` in fpgas.online-site), with up to
+three tries when the switch does not confirm it. The host's page says when and why. It does not do it again until that test has passed: if the next check fails for the same
 reason, the board stays failed, so look for a second supply feeding the card. A gateway without per-port VLANs (ps1)
 does not do this.
 
@@ -48,7 +48,8 @@ $ sudo touch /etc/fpgas/no-site-power-cycle
 ```
 
 It works at once, and a converge leaves the file alone. A port that an unfinished power cycle of the site may have left
-off is still switched on. Remove the file to let the site do it again.
+off is still switched on, for one day after that cycle began; after that, switch it on yourself. Remove the file to let
+the site do it again. It does not go back to a Pi it passed over meanwhile: that Pi waits for its next failed check.
 
 **From the gateway**, as root, with the switch's SNMP write community. Both welland switches answer the
 standard PoE MIB (`pethPsePortAdminEnable`, `1.3.6.1.2.1.105.1.1.1.3.1.<port>`) over SNMP v2c: the
