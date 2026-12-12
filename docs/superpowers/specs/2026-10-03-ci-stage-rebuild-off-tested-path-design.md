@@ -204,8 +204,8 @@ base, and does a clean build. From then on, the label is set.
 
 ## What else changes
 
-- `docs/ci.md` §2.3, §2.4, §2.5, §2.7, §4 and §6.2 describe the current
-  order, and are updated in the implementing PR.
+- `docs/ci.md` ("The jobs" and "Scheduled runs") describes the current
+  order, and is updated in the implementing PR.
 - The comments at the top of `vm-test.yml` and `nfsroot-build.yml`, and
   the docstrings of `nfsroot_stages.py` and `nfsroot_warm.py`, describe it
   too.
