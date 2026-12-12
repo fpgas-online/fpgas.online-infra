@@ -39,7 +39,7 @@ Server (x86)                              Pi (ARM)
 1. Pi powers on, ROM requests DHCP from dnsmasq
 2. dnsmasq provides IP, TFTP server address
 3. Pi fetches `bootcode.bin`, `kernel8.img`, DTB, initramfs via TFTP
-4. Kernel boots with `root=/dev/nfs nfsroot=<server>:<path> overlayroot=tmpfs`
+4. Kernel boots with `root=/dev/needs-the-initramfs boot=nfs nfsroot=<server>:<path> overlayroot=tmpfs`; without its initramfs it panics and restarts
 5. NFS root mounted read-only, overlayfs provides tmpfs write layer
 6. All packages and services are already installed in the NFS root
 
@@ -146,7 +146,7 @@ differs between test and production.
 | `site.yml` | All server roles converge; Pi NFS root provisioned via nspawn+chroot+qemu-user-static |
 | `verify-server.yml` | Firewall, dnsmasq, TFTP layout, NFS exports, NFS root packages and config |
 | Pi PXE chain | DHCP lease, TFTP (bootcode, kernel, DTB, initramfs), kernel handoff |
-| Kernel boot | `root=/dev/nfs`, overlayroot `tmpfs` overlay, NFS client, systemd → `multi-user.target` |
+| Kernel boot | `boot=nfs`, overlayroot `tmpfs` overlay, NFS client, systemd → `multi-user.target` |
 | SSH reachability | `sshd` running on the Pi, reachable from the server via ProxyCommand |
 | `verify-pi.yml` | Mounts, per-port address, services, packages, JTAG tools, camera/TT services, nfsroot-watchdog, and fleet registration with the server (`/fleet/<serial>/` online with the current boot id) |
 

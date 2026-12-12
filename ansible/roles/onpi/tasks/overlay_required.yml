@@ -1,0 +1,9 @@
+---
+# A Pi whose writable overlay could not be made restarts instead of running on the read-only shared root (issue 337).
+# mkinitramfs copies it into every initramfs; the kernel maintenance after the role rebuilds the images older than it
+# (nspawn_pi tasks/kernels.yml). A script there that is not executable is left out without a word, hence the mode.
+- name: Make the initramfs refuse to start the Pi without its overlay
+  ansible.builtin.copy:
+    src: etc/initramfs-tools/scripts/init-bottom/fpgas-overlay-required
+    dest: /etc/initramfs-tools/scripts/init-bottom/fpgas-overlay-required
+    mode: "0755"

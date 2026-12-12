@@ -94,8 +94,33 @@ watchdog reboots it on its own; power-cycle it to have it back sooner.
 ## 6. It gets an address and its files, and still does not come up
 
 Then the kernel or the root fails after TFTP. The kernel's own log (3) or the USB console (4) shows where it
-stops. A Pi that fetches its files again every couple of minutes is in a boot loop. Leaving its port switched off
-needs the site owner's word; report it with what the journal shows.
+stops. A Pi that fetches its files again every couple of minutes is in a boot loop. Whether its
+initramfs ran tells two causes apart. The initramfs starts the kernel's network log (3), so look at the Pi's own file
+there (put in the Pi's address) and compare its newest line with the time the Pi last fetched its files (2):
+
+```console
+$ tail -n 3 /var/log/netconsole/10.21.2.46.log
+$ sudo journalctl -u dnsmasq --since -15min | grep 10.21.2.46 | tail -n 40
+```
+
+* **No new lines in the network log since the last fetch, or no file at all (older ones are kept as `.log.1` and so
+  on): the initramfs probably did not arrive.** The second command
+  then shows a `failed sending …/initramfs8` at each try (`initramfs7` for a Pi 3), some 30 seconds after the line
+  before it. Do not go by a line that comes directly after `Early terminate received`: the Pi only asked whether the
+  file is there. A Pi 3 or 4 logs that as `failed sending` and a Pi 5 as `sent`, at every normal start.
+  A kernel without its initramfs looks for a root device called `/dev/needs-the-initramfs`, panics, and restarts the
+  Pi after 30 seconds, until a download succeeds
+  ([the kernel command line](../netboot.md#the-kernel-command-line)). The panic is only on the Pi's HDMI output
+  (Pi 3 and 4) or its debug UART (Pi 5): neither the network log nor the USB console (4) starts without the initramfs.
+  Test the Pi's network link: lost packets there are the likely cause.
+* **New lines at each try: the initramfs runs.** If it cannot mount the root it tries for three minutes or more, then
+  restarts the Pi. The network log shows how far it came. Check that the gateway's NFS server runs and exports the
+  root. A line with `fpgas-overlay-required` in it says which of two things went wrong:
+  * `the root is 'not mounted'`: the Pi did not get the root from the gateway. Look at the NFS server as above.
+  * `the root is 'nfs'`: the root is there, and the writable layer over it could not be made. The reason is in the
+    lines from `overlayroot` before it, on the Pi's HDMI output or debug UART.
+
+Leaving its port switched off needs the site owner's word; report it with what the journal shows.
 
 ## 7. Serial from the gateway
 
