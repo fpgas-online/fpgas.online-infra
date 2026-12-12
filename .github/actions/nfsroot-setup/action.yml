@@ -16,6 +16,18 @@ outputs:
 runs:
   using: composite
   steps:
+    # The build runs the Pi's own 32-bit programs in the root. Not every
+    # ubuntu-24.04-arm machine can (#345), and the kernel refuses this
+    # personality on one that cannot.
+    - name: Check that this machine runs 32-bit ARM programs
+      shell: bash
+      run: |
+        lscpu
+        setarch linux32 true || {
+          echo "::error::This runner cannot run 32-bit ARM programs, which the Pi root build needs. Rerun the failed job: it gets another machine."
+          exit 1
+        }
+
     - uses: astral-sh/setup-uv@v5
       with:
         python-version: "3.12"
