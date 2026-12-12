@@ -1,8 +1,0 @@
----
-- name: Reload nginx
-  ansible.builtin.systemd:
-    name: nginx
-    state: reloaded
-
-# "Restart django services" is roles/site's. A second one here hid that one, and was skipped with this role on a
-# gateway without tt_boards, which so kept running the old code after a deploy.

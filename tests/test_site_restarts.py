@@ -32,11 +32,18 @@ def test_what_the_services_read_at_their_start_restarts_them_when_it_changes(rol
             assert any(handler.startswith("Restart ") for handler in ([notify] if isinstance(notify, str) else notify)), task["name"]
 
 
-def test_no_other_role_has_a_restart_handler_of_the_same_name():
-    """The last role's handler wins, and is skipped with its role: that left gunicorn and daphne running old code."""
-    for file in (ANSIBLE / "roles").glob("*/handlers/main.yml"):
-        names = [handler["name"] for handler in yaml.safe_load(file.read_text())]
-        assert ("Restart django services" in names) == (file.parts[-3] == "site"), file
+def test_each_handler_name_is_defined_once_in_the_web_play():
+    """Of two, the last role's is used, and is skipped with its role: on a gateway without tt_boards that left nginx, gunicorn
+    and daphne on their old configuration and code (issue 333). So what several roles notify is in `site`, which always runs."""
+    (play,) = yaml.safe_load((ANSIBLE / "web.yml").read_text())
+    defined = {}
+    for role in play["roles"]:
+        name = role if isinstance(role, str) else role["role"]
+        file = ANSIBLE / "roles" / name / "handlers/main.yml"
+        for handler in yaml.safe_load(file.read_text()) if file.exists() else []:
+            defined.setdefault(handler["name"], []).append(name)
+    assert defined["Reload nginx"] == defined["Restart django services"] == ["site"] and "site" in play["roles"]
+    assert {name: roles for name, roles in defined.items() if len(roles) > 1} == {}
 
 
 def test_a_run_that_ends_before_the_restarts_is_remembered():
