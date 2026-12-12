@@ -32,8 +32,9 @@ $ # the NFS root image the gateway serves now
 $ ssh <you>@gw.welland.fpgas.online cat /srv/nfs/rpi/bookworm/.image-digest
 ```
 
-Pin that same digest in step 3 to keep the image the Pis run. The Pis still reboot if any file in the root
-changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`), and the
+If that file does not exist, the last copy of a root did not finish: go on with
+[Updating the NFS root](../netboot/update-root.md), step 3. Otherwise pin that same digest in step 3 below to
+keep the image the Pis run. The Pis still reboot if any file in the root changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`), and the
 `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
 every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, its last
 task, "Show what changed in the Pi NFS root", says whether the generation was bumped and why. If the Pis must

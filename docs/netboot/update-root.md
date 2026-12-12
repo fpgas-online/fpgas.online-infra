@@ -18,6 +18,8 @@ scheduled run keeps it within about six hours of the repositories' packages.
 
 On the gateway the playbook's `img` role pulls the image and copies its `boot/` and `root/` into
 `/srv/nfs/rpi/bookworm` with rsync, recording the image's digest in `/srv/nfs/rpi/bookworm/.image-digest`.
+That file is removed before the copy and written after it, so without a run in progress a missing file means
+that the last copy did not finish.
 The `fixpi` role then adds what belongs to the site and is never in the image: the `pi` password, the
 `authorized_keys` files and the SSH host keys. Then `nfsroot_generation` bumps a generation number in the
 root if any file changed. (The root used to be built on the gateway through a `piroot` account; the
@@ -68,7 +70,11 @@ Without `-e img_nfsroot_image=…` the run pulls the rolling tag, which may have
 welland on 6 October 2026 a run pinned this way took 32 minutes and ended `failed=0`.
 
 If the run fails part-way, the update lock stays on the root on purpose and no Pi reboots into a half-made
-root; `verify-server.yml` fails while the lock exists. Fix the cause and run the playbook again.
+root; `verify-server.yml` fails while the lock exists. Fix the cause and run the playbook again,
+pinned to the new digest, or to the old one to go back: after a copy that died, either is copied whole. Only if
+the failed run came from a checkout without the task "Forget the extraction stamp until the copy is complete"
+(`roles/img/tasks/pull.yml`), repeat it with the same digest until it ends without an error, and go back after
+that: the old digest would copy nothing and release the half-made root to the Pis (#370).
 
 ## 4. Every Pi reboots
 
