@@ -47,9 +47,9 @@ From fpgas.online-infra main, read 2026-10-07: the roles `fpgas_apt` (the reposi
 `main.yml`, `fpga_verify.yml`, `litepcie.yml`, `tt.yml`, `stale_root.yml`) and `cam_pi`. They run in the CI
 build of the root, never on a running Pi.
 
-**The fpgas.online repositories.** `fpgas_apt` adds `https://fpgas.online/apt` (suite `bookworm`; its key is
-refused unless its fingerprint is `878EC72910E22EA0E989EAA9BEB0EC3124E538E4`; the key is dearmoured into
-`/usr/share/keyrings/fpgas-online.gpg` and the source is suite `bookworm`, component `main`), the
+**The fpgas.online repositories.** `fpgas_apt` adds `https://apt.fpgas.online` (a flat repository, `bookworm/ ./`; its
+key is refused unless its fingerprint is `878EC72910E22EA0E989EAA9BEB0EC3124E538E4`, and is kept as
+`/etc/apt/keyrings/apt.gpg`), the
 [fpgas.online-fpga-tools](https://github.com/fpgas-online/fpgas.online-fpga-tools) archive, the rpi-hwid
 archive and the nfsroot-watchdog archive, through the gateway's apt cache where there is one. How the main
 repository is built is on [Packages](https://docs.fpgas.online/en/latest/packages.html).
@@ -63,6 +63,7 @@ repository is built is on [Packages](https://docs.fpgas.online/en/latest/package
 | `fpgas-online-cam` | `cam_pi` | `fpgas-cam.service`, the camera stream ([Camera](https://github.com/fpgas-online/fpgas.online-cam/blob/main/docs/camera.md)). |
 | `nfsroot-watchdog` | `onpi`, `stale_root.yml` | Reboots the Pi on its own after a root update ([Updating the NFS root](netboot/update-root.md)). |
 | `openfpgaloader-fpgasonline-git`, `openocd-fpgasonline-git` | `onpi`, `apt.yml` | openFPGALoader and OpenOCD with the fpgas.online patches: the `rp1pio` cable (JTAG through the Pi 5's and CM5's RP1 PIO), the NeTV2 and Tiny Tapeout FPGA boards, `--flash-info`, and an upstream new enough for `--read-dna`. They replace the retired `openfpgaloader-rp1pio` and `openocd-rp1pio` from mithro/rp1-jtag. |
+| `rpiboot` | `onpi`, `apt.yml` | Raspberry Pi's own tool for USB device boot: from this Pi, it loads a bootloader into a Compute Module or Zero that waits for one on its USB port. |
 | `python3-rpi-hwid` | `onpi`, `apt.yml` | The hardware identity probe the boot check uses (for example to tell a Tiny Tapeout ASIC host from an FPGA one). |
 
 `fpgas-online-setup-pi` also pulls in, through `depends:` in its `nfpm.yaml`, packages that no `onpi` task
@@ -81,6 +82,10 @@ Tapeout site. The daemon reads no site catalogue: the root carries no `/etc/fpga
 (`tt.yml` removes it, and stops if the root's `fpgas-online-tt` is older than 0.0.post64; `onpi/tasks/tt.yml`,
 read 2026-10-07). Which versions a given root holds is read in the root itself, on a gateway fpgas.online-infra deploys.
 `cat /srv/nfs/rpi/bookworm/.image-digest` names the image the served root was extracted from.
+`/etc/fpgas-online/nfsroot-build.json` in the root names the build it came from: when that build packed the root,
+the commit it ran on and the dated tag it pushed. A build whose inputs did not change pushes no new root, only new
+tags on the last one, so the file can name an older tag than the one that was pulled. A root from an image built
+before the file was added has none. Every Pi sends it with its registration.
 `dpkg-query --admindir=/srv/nfs/rpi/bookworm/root/var/lib/dpkg -W <package>` gives a package's version in that root.
 
 **From Debian** (`onpi`, `tasks/apt.yml`, and `cam_pi`):

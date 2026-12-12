@@ -130,7 +130,7 @@ dead for the whole boot:
 
 Re-enabling the port made the gadget enumerate immediately (`0525:a4a7`,
 `ttyACM2/3` at `1-1.2.2`) and the log resumed streaming. Note the board had by
-then been up for two minutes with `systemd.log_level=debug`, and the ring
+then been up for two minutes with `systemd.log_level=debug`, the setting of that time, and the ring
 buffer had already wrapped past `Booting Linux` — which is exactly why the hub
 host captures from enumeration rather than reading on demand.
 
