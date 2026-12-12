@@ -62,10 +62,10 @@ separate controllers (the VL805 on a Pi 4, the RP1 on a Pi 5), so nothing is los
 dwc2 is the only USB there is, and on a 3B+ that includes the Ethernet. The fleet Pis take their power over PoE,
 so the USB-C port is free. Orange Pi H3 boards need nothing here: `musb` autoloads (`tweeks.yml`).
 
-**`core_freq`** is not set. `config.txt.j2` carries it commented out, as `# core_freq=250`. The infra
-technical-debt notes (`TECHDEBT.md`, items 2 and 3) say why the value is contested. Dropping the core clock to
-250 was an attempt at the intermittent (roughly 1 in 50) stuck-boot problem, on the theory that PoE power was
-marginal, and it may have helped a little. But one Pi with a camera fails with a camera error at 250 or at
+**`core_freq`** is not set. The infra technical-debt notes (`TECHDEBT.md`, items 2 and 3) say why the value is
+contested. Dropping the core clock to 250 was an attempt at the intermittent (roughly 1 in 50) stuck-boot
+problem, on the theory that PoE power was marginal, and it may have helped a little. But one Pi with a camera
+fails with a camera error at 250 or at
 anything below 500, and `core_freq=500` fixed that. The note ends undecided: 500 might bring the PoE boot
 problem back, or the PoE problem might never have been real. The decision whether to set `core_freq=500` is
 therefore still open, and one of the two failure modes stays possible either way (`TECHDEBT.md`, read 2026-10-07).
