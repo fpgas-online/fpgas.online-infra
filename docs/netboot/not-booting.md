@@ -100,13 +100,14 @@ there (put in the Pi's address) and compare its newest line with the time the Pi
 
 ```console
 $ tail -n 3 /var/log/netconsole/10.21.2.46.log
-$ sudo journalctl -u dnsmasq --since -15min | grep initramfs8 | grep 10.21.2.46
+$ sudo journalctl -u dnsmasq --since -15min | grep 10.21.2.46 | tail -n 40
 ```
 
 * **No new lines in the network log since the last fetch, or no file at all (older ones are kept as `.log.1` and so
   on): the initramfs probably did not arrive.** The second command
-  then shows `failed sending …/initramfs8` at each try. A `sent …/initramfs8` line does not prove that the file
-  arrived: a Pi 5 first asks for a file and breaks off (`Early terminate received`), and that is logged as `sent` too.
+  then shows a `failed sending …/initramfs8` at each try (`initramfs7` for a Pi 3), some 30 seconds after the line
+  before it. Do not go by a line that comes directly after `Early terminate received`: the Pi only asked whether the
+  file is there. A Pi 3 or 4 logs that as `failed sending` and a Pi 5 as `sent`, at every normal start.
   A kernel without its initramfs looks for a root device called `/dev/needs-the-initramfs`, panics, and restarts the
   Pi after 30 seconds, until a download succeeds
   ([the kernel command line](../netboot.md#the-kernel-command-line)). The panic is only on the Pi's HDMI output
