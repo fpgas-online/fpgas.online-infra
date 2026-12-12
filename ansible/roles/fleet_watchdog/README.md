@@ -44,12 +44,17 @@ It is off by default (`fleet_watchdog_enabled: false`).
 
 So the role writes nothing into the Pi root, and turning it on restarts no Pi.
 
+The service reads these at its start. A converge of `site.yml` restarts it when one of them changed; `web.yml` alone does
+not run this role.
+
 ## When the Pis' root is updated
 
 A root update can break the login on every Pi at once, until each has rebooted in its own time slot
 ([`nfsroot_generation`](../nfsroot_generation/README.md)). The service therefore restarts nothing while the update lock
-is there, nor for an hour after the new root is published. A Pi that still runs the old root after that, and refuses the
-login, is reported and left alone: somebody pinned it.
+is there, nor for an hour after the new root is published.
+
+A Pi that answers and refuses the login is running, so it is only reported, at any time. When too many do, the service
+counts that as a fault of its own.
 
 ## The setup port
 

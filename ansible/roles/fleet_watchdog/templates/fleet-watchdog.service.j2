@@ -17,8 +17,8 @@ StateDirectory=fleet-watchdog
 ExecStart={{ fleet_watchdog_venv }}/bin/fpgas-fleet-watchdog --config /etc/fpgas/watchdog.yml
 Restart=always
 RestartSec=30
-# A stop waits for the power cycle in progress: 30 s off, then up to 60 s
-# until the switch says that the port is on again.
+# A stop waits only while a port is off: 30 s, then until the switch says
+# that the port is on again.
 TimeoutStopSec=150
 # The stop signal goes to the service alone: an ssh or snmp command of its own
 # that is cut short would read as a board or a switch that does not answer.

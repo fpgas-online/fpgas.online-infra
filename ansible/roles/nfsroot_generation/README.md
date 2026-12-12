@@ -43,7 +43,9 @@ journal and the kernel log.
   `touch {{ nfs_root }}/root/etc/nfsroot-watchdog/inhibit`. Remove it to
   release the fleet.
 - **Converge without rebooting anyone**: `-e nfsroot_generation_bump=never`.
-  Boards keep their stale handles until they next reboot for another reason.
+  Boards keep their stale handles until they next reboot for another reason. The [board restart
+  service](../fleet_watchdog/README.md) is not told about such an update. It only reports a board that then refuses
+  its login, and never restarts it.
 - **Force a fleet reboot**: `-e nfsroot_generation_bump=always`.
 - **Dry run on the boards**: `onpi_nfsroot_watchdog_dry_run: true` (roles/onpi).
 - **Hand edits in the chroot**: wrap them so the boards wait and then pick

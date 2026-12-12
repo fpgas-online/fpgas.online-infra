@@ -3,7 +3,6 @@
 import base64
 import configparser
 import pathlib
-import re
 import sys
 
 import jinja2
@@ -30,7 +29,6 @@ def render(name, **more):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
     env.filters.update(port_vlans.FilterModule().filters())
     env.filters["b64decode"] = lambda s: base64.b64decode(s).decode()
-    env.tests["match"] = lambda value, pattern: re.match(pattern, value) is not None  # ansible's own test
     return env.from_string((ROLE / "templates" / name).read_text()).render({**VARS, **more})
 
 
@@ -57,16 +55,17 @@ def test_the_setup_port_of_every_switch_is_left_alone():
     assert config["exclude"] == {1: [1], 2: [1]}
 
 
-def test_a_change_of_the_switches_files_or_of_the_program_changes_the_file_that_restarts_the_service():
-    def inputs(env="aa", switches="bb", commit="1111"):
+def test_a_change_of_the_switches_files_or_of_a_package_changes_the_file_that_restarts_the_service():
+    def inputs(env="aa", switches="bb", commit="1111", library="0.1.post34"):
         files = [("/etc/fpgas/poe.env", env), ("/etc/fpgas/switches.yml", switches)]
         results = [{"item": path, "stat": {"checksum": checksum}} for path, checksum in files]
-        lines = ["click==8.1.0", f"fpgas-online-poe @ git+https://github.com/fpgas-online/fpgas.online-poe.git@{commit}"]
-        read = {"__fleet_watchdog_inputs": {"results": results}, "__fleet_watchdog_packages": {"stdout_lines": lines}}
+        program = f"fpgas-online-poe @ git+https://github.com/fpgas-online/fpgas.online-poe.git@{commit}"
+        freeze = f"{program}\npython-netgear-switch-library=={library}"
+        read = {"__fleet_watchdog_inputs": {"results": results}, "__fleet_watchdog_packages": {"stdout": freeze}}
         return render("watchdog_inputs.j2", **read)
 
     assert inputs() == inputs()
-    assert len({inputs(), inputs(env="ab"), inputs(switches="bc"), inputs(commit="2222")}) == 4
+    assert len({inputs(), inputs(env="ab"), inputs(switches="bc"), inputs(commit="2222"), inputs(library="0.1.post35")}) == 5
 
 
 def test_the_root_is_the_one_nfsroot_generation_publishes():
