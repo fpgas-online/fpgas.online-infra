@@ -277,13 +277,21 @@
     fail_msg: "switch-poller.service: {{ site_v_switch_poller.stdout_lines }} (expected active, with a watchdog)"
   when: switches is defined and (fleet_broker | default(false))
 
+- name: Verify the services that speak to the switches have their settings
+  ansible.builtin.include_tasks: switch_settings.yml
+  vars:
+    site_v_switch_services: [gunicorn, switch-poller, fleet-consumer]
+  when: switches is defined and (fleet_broker | default(false))
+
 # The netconsole directory reaches the running site (roles/site/tasks/django.yml): read from
-# the live gunicorn process, not the file it was written to.
-- name: Read the running gunicorn's environment
+# the live gunicorn process, not the file it was written to. That one line only: the rest of the
+# environment holds the switches' communities, which a run with -v would print.
+- name: Read the running gunicorn's netconsole setting
   ansible.builtin.shell:
     cmd: |
       set -o pipefail
-      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ
+      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ \
+        | sed -n '/^FPGAS_NETCONSOLE_DIR=/p'
     executable: /bin/bash
   changed_when: false
   register: site_v_gunicorn_environ

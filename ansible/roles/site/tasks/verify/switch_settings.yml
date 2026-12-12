@@ -1,0 +1,46 @@
+---
+# Every service that speaks to the switches runs with their settings (/etc/fpgas/poe.env, written in gunicorn.yml).
+# Without them a service stays active and only logs an error when it is asked to switch a port. Read from the running
+# processes, not from the file or the unit: a service nobody restarted goes on with what it started with.
+# The communities are secrets: what is printed is names, and the values are compared under no_log.
+- name: Read which switch settings the running services have
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value {{ item }})/environ \
+        | sed -n 's/^\(FPGAS_SWITCH[A-Z0-9_]*\)=.*/\1/p'
+    executable: /bin/bash
+  changed_when: false
+  register: site_v_switch_names
+  loop: "{{ site_v_switch_services }}"
+
+- name: Assert no running service lacks a switch setting
+  ansible.builtin.assert:
+    that: site_v_missing | length == 0
+    fail_msg: "{{ item.item }} runs without {{ site_v_missing | join(', ') }} (from /etc/fpgas/poe.env)"
+  vars:
+    site_v_missing: "{{ (['FPGAS_SWITCHES_CONFIG'] + site_v_communities) | difference(item.stdout_lines) | sort }}"
+    site_v_communities: >-
+      {{ switches | selectattr('snmp_rw_community', 'defined') | map(attribute='index')
+         | map('regex_replace', '^', 'FPGAS_SWITCH_COMMUNITY_') | list }}
+  loop: "{{ site_v_switch_names.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Read the switch settings of the running services
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value {{ item }})/environ | grep '^FPGAS_SWITCH'
+    executable: /bin/bash
+  changed_when: false
+  register: site_v_switch_values
+  loop: "{{ site_v_switch_services }}"
+  no_log: true
+
+# Its failure is censored, so the name has to say what is wrong.
+- name: Assert the running services have the present communities (a failure is a service not restarted since a change)
+  ansible.builtin.assert:
+    that: "('FPGAS_SWITCH_COMMUNITY_' ~ item.1.index ~ '=' ~ item.1.snmp_rw_community) in item.0.stdout_lines"
+  loop: "{{ site_v_switch_values.results | product(switches | selectattr('snmp_rw_community', 'defined')) | list }}"
+  no_log: true
