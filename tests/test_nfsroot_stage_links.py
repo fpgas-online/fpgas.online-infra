@@ -43,7 +43,7 @@ spec = importlib.util.spec_from_file_location("nfsroot_kernels", {helper!r})
 nk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nk)
 nk.dpkg_kernel_packages = lambda nfs_root: {{}}
-nk.initramfs_links = lambda nfs_root, version: nk.root_links(nfs_root)
+nk.initramfs_contents = lambda nfs_root, version: (nk.root_links(nfs_root), nk.root_scripts(nfs_root))
 sys.exit(nk.main())
 """
 

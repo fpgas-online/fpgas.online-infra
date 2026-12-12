@@ -30,7 +30,8 @@ The roles suppress the blanket rebuild for the duration of the chroot session
   check              fail the run if the kernel set or /boot drifts back
   check-links        fail the run if an initramfs does not carry the root's
                      .link files, or they do not name every model's onboard
-                     NIC eth-uplink
+                     NIC eth-uplink, or if it would not run a script of
+                     /etc/initramfs-tools/scripts
 
 What is never removed
 ---------------------
@@ -104,6 +105,13 @@ INITRAMFS_INPUT_DIRS = (
 # etc/systemd/network replaces the one from usr/lib/systemd/network.
 INITRAMFS_LINK_DIR = "usr/lib/systemd/network"
 ROOT_LINK_DIRS = ("usr/lib/systemd/network", "etc/systemd/network")
+
+# Our own boot scripts (onpi's fpgas-overlay-required, #337), in directories by
+# boot stage. mkinitramfs copies every file of them to scripts/ in the image,
+# and names those that will run in the stage's ORDER file: one that is not
+# executable is copied, left out of ORDER, and nothing is said.
+ROOT_SCRIPT_DIR = "etc/initramfs-tools/scripts"
+INITRAMFS_SCRIPT_DIR = "scripts"
 
 # The name the NIC carrying the NFS root must get in every initramfs.
 UPLINK_NAME = "eth-uplink"
@@ -413,6 +421,24 @@ def root_links(nfs_root: Path) -> dict[str, bytes]:
     return links
 
 
+def root_scripts(nfs_root: Path) -> dict[str, bytes]:
+    """<stage>/<name> -> content of the root's own initramfs scripts."""
+    directory = nfs_root / "root" / ROOT_SCRIPT_DIR
+    return {str(p.relative_to(directory)): p.read_bytes() for p in sorted(directory.glob("*/*")) if p.is_file()}
+
+
+def scripts_that_run(image: Path) -> dict[str, bytes]:
+    """<stage>/<name> -> content of the scripts an unpacked initramfs runs: those its ORDER files name."""
+    directory = image / INITRAMFS_SCRIPT_DIR
+    scripts = {}
+    for order in sorted(directory.glob("*/ORDER")):
+        for line in order.read_text().splitlines():
+            name = line.split()[0].removeprefix(f"/{INITRAMFS_SCRIPT_DIR}/") if line.startswith("/") else None
+            if name and (directory / name).is_file():
+                scripts[name] = (directory / name).read_bytes()
+    return scripts
+
+
 def link_match(content: bytes) -> dict[str, str]:
     """The [Match] section of a .link file, key -> value (a repeated key's values joined by spaces)."""
     section, match = "", {}
@@ -473,8 +499,9 @@ def link_names(content: bytes) -> list[str]:
     return names
 
 
-def initramfs_links(nfs_root: Path, version: str) -> dict[str, bytes]:
-    """name -> content of the .link files inside one kernel's initramfs.
+def initramfs_contents(nfs_root: Path, version: str) -> tuple[dict[str, bytes], dict[str, bytes]]:
+    """What one kernel's initramfs holds: its .link files (``link_files``) and the scripts it runs
+    (``scripts_that_run``).
 
     Unpacked with the root's own unmkinitramfs, in the chroot, so whatever
     compression and archive layout the root's initramfs-tools chose is read
@@ -497,11 +524,10 @@ def initramfs_links(nfs_root: Path, version: str) -> dict[str, bytes]:
                 f"unmkinitramfs /boot/initrd.img-{version} failed (rc {result.returncode}): "
                 f"{result.stdout}{result.stderr}".strip()
             )
-        for base in (Path(tmp) / "main", Path(tmp)):
-            directory = base / INITRAMFS_LINK_DIR
-            if directory.is_dir():
-                return link_files(directory)
-        return {}
+        image = Path(tmp) / "main"
+        if not image.is_dir():
+            image = Path(tmp)
+        return link_files(image / INITRAMFS_LINK_DIR), scripts_that_run(image)
 
 
 def link_problems(
@@ -510,7 +536,7 @@ def link_problems(
     """What is wrong with the initramfs images' .link files.
 
     ``expected`` is the root's set (``root_links``); ``found`` is version ->
-    that version's initramfs set (``initramfs_links``).  Every image must
+    that version's initramfs set (``initramfs_contents``).  Every image must
     carry exactly the root's files (drop-ins included), byte for byte, and
     those files must name every model's onboard NIC eth-uplink
     (``coverage_problems``): otherwise a board boots with names the root does
@@ -530,20 +556,33 @@ def link_problems(
     return problems
 
 
+def script_problems(expected: dict[str, bytes], found: dict[str, dict[str, bytes]]) -> list[str]:
+    """Each of the root's scripts (``root_scripts``) that an image (version -> ``scripts_that_run``) would not
+    run as it is in the root."""
+    problems = []
+    for version, scripts in sorted(found.items()):
+        for name, content in sorted(expected.items()):
+            if name not in scripts:
+                problems.append(f"initrd.img-{version} does not run /{ROOT_SCRIPT_DIR}/{name}: is it executable?")
+            elif scripts[name] != content:
+                problems.append(f"initrd.img-{version} has another /{ROOT_SCRIPT_DIR}/{name}: the image is stale")
+    return problems
+
+
 def cmd_check_links(args: argparse.Namespace) -> int:
     nfs_root = Path(args.nfs_root)
-    expected = root_links(nfs_root)
-    found = {}
+    expected, scripts = root_links(nfs_root), root_scripts(nfs_root)
+    found, found_scripts = {}, {}
     for version in sorted(rootfs_kernels(nfs_root)):
         try:
-            found[version] = initramfs_links(nfs_root, version)
+            found[version], found_scripts[version] = initramfs_contents(nfs_root, version)
         except RuntimeError as error:
             print(f"nfsroot-kernels: FAIL {error}", file=sys.stderr)
             return 1
     if not found:
         print("nfsroot-kernels: FAIL no kernel in the root to check", file=sys.stderr)
         return 1
-    problems = link_problems(expected, found)
+    problems = link_problems(expected, found) + script_problems(scripts, found_scripts)
     for problem in problems:
         print(f"nfsroot-kernels: FAIL {problem}", file=sys.stderr)
     if problems:
@@ -551,7 +590,8 @@ def cmd_check_links(args: argparse.Namespace) -> int:
     print(
         f"nfsroot-kernels: OK every initramfs ({' '.join(sorted(found))}) carries the root's "
         f".link files ({' '.join(sorted(expected))}), which name the onboard NIC of "
-        f"{', '.join(UPLINK_ID_PATHS)} {UPLINK_NAME}"
+        f"{', '.join(UPLINK_ID_PATHS)} {UPLINK_NAME}, and runs the root's own scripts "
+        f"({' '.join(sorted(scripts)) or 'none'})"
     )
     return 0
 
@@ -835,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser(
         "check-links",
-        help="assert every initramfs carries the root's .link files (needs the chroot)",
+        help="assert every initramfs carries the root's .link files and runs its scripts (needs the chroot)",
     ).set_defaults(func=cmd_check_links)
 
     check = sub.add_parser("check", help="assert the root has not drifted back")

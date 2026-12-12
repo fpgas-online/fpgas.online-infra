@@ -64,10 +64,13 @@
 # that lost a model, would boot that model with other names. It checks the
 # file against each model's device path; it does not boot one. The VM test
 # boots only the Pi 4B, and only boards prove the 3B+, Pi 5 and Orange Pi.
+# It also fails if an image would not run one of the root's own scripts in
+# /etc/initramfs-tools/scripts: mkinitramfs leaves one out that is not
+# executable, and says nothing (#350).
 # It reads /boot/initrd.img-<version>, not the copies the boards fetch
 # (boot/initramfs*, sunxi/initrd.img).
 # Not on the upgraded RasPiOS stage (nspawn_pi_check_links, defaults/main.yml).
-- name: Assert every initramfs carries the root's .link files
+- name: Assert every initramfs carries the root's .link files and runs its scripts
   ansible.builtin.command:
     cmd: >-
       /usr/local/sbin/nfsroot-kernels

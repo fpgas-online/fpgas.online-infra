@@ -468,7 +468,7 @@ def test_drop_ins_are_compared_too(tmp_path):
     assert len(problems) == 1 and "missing ['11-eth-uplink.link.d/mtu.conf']" in problems[0], problems
 
 
-def test_initramfs_links_unpacks_with_the_roots_own_tools(tmp_path, monkeypatch):
+def test_initramfs_contents_unpacks_with_the_roots_own_tools(tmp_path, monkeypatch):
     """unmkinitramfs runs in the chroot, into a directory under the root's /tmp that is gone afterwards;
     the main archive is read from <dir>/main when early archives come first."""
     (tmp_path / "root" / "tmp").mkdir(parents=True)
@@ -484,16 +484,17 @@ def test_initramfs_links_unpacks_with_the_roots_own_tools(tmp_path, monkeypatch)
         (out / "early" / "kernel").mkdir(parents=True)
         (out / "main" / "usr/lib/systemd/network").mkdir(parents=True)
         (out / "main" / "usr/lib/systemd/network" / "11-eth-uplink.link").write_bytes(UPLINK_LINK)
+        add_image_scripts(out / "main", {"init-bottom/ours": b"#!/bin/sh\n"}, runs=["init-bottom/ours"])
         return Result()
 
     monkeypatch.setattr(nk.subprocess, "run", fake_run)
-    links = nk.initramfs_links(tmp_path, "6.12.96+rpt-rpi-v7")
-    assert links == {"11-eth-uplink.link": UPLINK_LINK}
+    contents = nk.initramfs_contents(tmp_path, "6.12.96+rpt-rpi-v7")
+    assert contents == ({"11-eth-uplink.link": UPLINK_LINK}, {"init-bottom/ours": b"#!/bin/sh\n"})
     assert calls[0][3] == "/boot/initrd.img-6.12.96+rpt-rpi-v7" and calls[0][4].startswith("/tmp/nfsroot-kernels-")
     assert list((tmp_path / "root" / "tmp").iterdir()) == []
 
 
-def test_initramfs_links_fails_loud_when_unpacking_fails(tmp_path, monkeypatch):
+def test_initramfs_contents_fails_loud_when_unpacking_fails(tmp_path, monkeypatch):
     (tmp_path / "root" / "tmp").mkdir(parents=True)
 
     class Result:
@@ -501,7 +502,39 @@ def test_initramfs_links_fails_loud_when_unpacking_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(nk.subprocess, "run", lambda cmd, **kw: Result())
     with pytest.raises(RuntimeError, match="premature end of archive"):
-        nk.initramfs_links(tmp_path, "6.12.96+rpt-rpi-v7")
+        nk.initramfs_contents(tmp_path, "6.12.96+rpt-rpi-v7")
+
+
+def add_image_scripts(image, scripts, runs):
+    """An unpacked initramfs's scripts/, with ORDER as mkinitramfs wrote it on Debian bookworm, 12 December 2026."""
+    for name, content in scripts.items():
+        path = image / "scripts" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    for name in runs:
+        with (image / "scripts" / name).with_name("ORDER").open("a") as order:
+            order.write(f'/scripts/{name} "$@"\n[ -e /conf/param.conf ] && . /conf/param.conf\n')
+
+
+@pytest.mark.parametrize(("scripts", "runs", "problem"), [
+    ({"init-bottom/overlayroot": b"o", "init-bottom/ours": b"new"}, ["init-bottom/overlayroot", "init-bottom/ours"], None),
+    ({"init-bottom/overlayroot": b"o", "init-bottom/ours": b"new"}, ["init-bottom/overlayroot"], "is it executable?"),
+    ({"init-bottom/overlayroot": b"o"}, ["init-bottom/overlayroot"], "is it executable?"),
+    ({}, [], "is it executable?"),
+    ({"init-bottom/ours": b"old"}, ["init-bottom/ours"], "the image is stale"),
+    ({"init-top/ours": b"new"}, ["init-top/ours"], "is it executable?"),
+], ids=["runs", "not-executable", "absent", "no-scripts", "old", "other-stage"])  # fmt: skip
+def test_an_initramfs_that_would_not_run_our_script_is_a_problem(tmp_path, scripts, runs, problem):
+    ours = tmp_path / "root/etc/initramfs-tools/scripts/init-bottom/ours"
+    ours.parent.mkdir(parents=True)
+    ours.write_bytes(b"new")
+    add_image_scripts(tmp_path / "image", scripts, runs)
+    said = nk.script_problems(nk.root_scripts(tmp_path), {"6.12": nk.scripts_that_run(tmp_path / "image")})
+    if problem is None:
+        assert said == []
+    else:
+        assert len(said) == 1 and problem in said[0]
+        assert "initrd.img-6.12 " in said[0] and "/etc/initramfs-tools/scripts/init-bottom/ours" in said[0]
 
 
 def test_check_links_command(tmp_path, monkeypatch):
@@ -511,7 +544,17 @@ def test_check_links_command(tmp_path, monkeypatch):
     class Args:
         nfs_root = str(root)
 
-    monkeypatch.setattr(nk, "initramfs_links", lambda nfs_root, version: {"11-eth-uplink.link": UPLINK_LINK})
+    links, script = {"11-eth-uplink.link": UPLINK_LINK}, "init-bottom/ours"
+    monkeypatch.setattr(nk, "initramfs_contents", lambda nfs_root, version: (links, {}))
     assert nk.cmd_check_links(Args()) == 0
-    monkeypatch.setattr(nk, "initramfs_links", lambda nfs_root, version: {})
+    monkeypatch.setattr(nk, "initramfs_contents", lambda nfs_root, version: ({}, {}))
+    assert nk.cmd_check_links(Args()) == 1
+    ours = tmp_path / "root" / nk.ROOT_SCRIPT_DIR / script
+    ours.parent.mkdir(parents=True)
+    ours.write_bytes(b"new")
+    monkeypatch.setattr(nk, "initramfs_contents", lambda nfs_root, version: (links, {script: b"new"}))
+    assert nk.cmd_check_links(Args()) == 0
+    # one image of two without it is enough
+    monkeypatch.setattr(nk, "initramfs_contents",
+                        lambda nfs_root, version: (links, {} if "armmp" in version else {script: b"new"}))
     assert nk.cmd_check_links(Args()) == 1
