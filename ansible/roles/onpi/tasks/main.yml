@@ -19,6 +19,7 @@
 - {name: Enable the fleet agent units, ansible.builtin.include_tasks: fleet.yml}
 - {name: Configure the Pi tftpd, ansible.builtin.include_tasks: tftpd.yml}
 - {name: "Let systemd-networkd manage the network, IPv4 and IPv6", ansible.builtin.include_tasks: networkd.yml}
+- {name: Announce the interface name over LLDP, ansible.builtin.include_tasks: lldpd.yml}
 - {name: Give every I2C bus its /dev node, ansible.builtin.include_tasks: i2c.yml}
 # No ssh keys here: the site owns the root's authorized_keys (fixpi
 # authorized_keys.yml), and the image ships none.
