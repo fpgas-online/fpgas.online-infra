@@ -43,7 +43,8 @@ def pid():
 
 
 def community():
-    return pathlib.Path(f"/proc/{pid()}/environ").read_bytes()
+    """What the running service has in its environment. Read as its user: root may not, in a plain container."""
+    return subprocess.run(["cat", f"/proc/{pid()}/environ"], user="fpgas-gw", extra_groups=[], check=True, capture_output=True).stdout
 
 
 def status(url):
