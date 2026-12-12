@@ -66,8 +66,7 @@ SSH surviving tells you nothing: both templates accept it unconditionally on the
 ## 3. Deploy: the whole playbook
 
 A deploy runs the whole playbook, scoped only with `--limit` (which host) and `-e` (a pinned value); never
-`--tags` or `--skip-tags`. fpgas.online-infra issue #157 removed the tags on 2026-10-02, after a deploy that
-used them left tweed out of step with `main`; an older recipe with `--tags` now runs nothing it names.
+`--tags` or `--skip-tags`. The playbooks carry no tags, so a run with `--tags` runs none of the roles.
 
 ```console
 $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
@@ -135,8 +134,8 @@ per-port state on hosts with `switches:` (a `v*` interface in `networkctl list`,
 need. The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `server_user`, `site`, then `ttsite`
 where `tt_boards` is defined, then `wssh`, `stream_server` and, where it is switched on, `webrtc`.
 
-Three roles have no verify tasks at all: `netif`, `vlan_ports` and `switch_vlans` ship no `tasks/verify/` directory
-(checked on main, 2026-10-07). The per-port network is covered only by the inline assertions in the `nbp` play, and
+Some of the server's roles have no `tasks/verify/` directory: `netif`, `vlan_ports`, `switch_vlans`, `mqtt`,
+`nfsroot_generation` and `ssh_key_fetch`. The per-port network is covered only by the inline assertions in the `nbp` play, and
 nothing checks the NIC naming or the switch converge directly.
 
 **A reinstalled host.** `ansible/ssh.cfg` gives the automation its own `known_hosts` with

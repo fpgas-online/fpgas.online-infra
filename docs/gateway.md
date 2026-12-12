@@ -19,8 +19,7 @@ switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)).
   reinstalled host's new key.
 
 <a id="the-tags-do-not-match-the-role-names"></a>
-- Tags: there are none any more. fpgas.online-infra issue #157 removed them on 2026-10-02; a recipe with
-  `--tags` from before then runs nothing it names ([Deploying to a gateway](gateway/deploy.md)).
+- Tags: the playbooks have none, and a deploy runs the whole playbook ([Deploying to a gateway](gateway/deploy.md)).
 
 <a id="rebuilding-from-scratch"></a>
 - [Rebuilding a gateway from bare metal](gateway/rebuild.md).
