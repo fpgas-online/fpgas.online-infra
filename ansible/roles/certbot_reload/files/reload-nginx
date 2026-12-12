@@ -1,0 +1,10 @@
+#!/bin/sh
+# Installed by Ansible (roles/certbot_reload). certbot runs every executable
+# in /etc/letsencrypt/renewal-hooks/deploy/ after it renews a certificate.
+# nginx reads certificates only when it starts or reloads, so without this it
+# serves the old one until that expires. Absolute paths: the snap certbot's
+# PATH is not the system's. A configuration nginx rejects is left alone and
+# the hook fails, which certbot reports.
+set -e
+/usr/sbin/nginx -t -q
+/usr/bin/systemctl reload nginx

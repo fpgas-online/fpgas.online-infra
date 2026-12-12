@@ -1,0 +1,47 @@
+---
+# nginx serves the certificate that is on disk for certbot_reload_name, and
+# the hook that keeps it so is installed. Included by the verify tasks of
+# each role that requests a certificate. An expiry date would not do: a stale
+# certificate is valid for a month after certbot has replaced it.
+- name: Look for the deploy hook that reloads nginx
+  ansible.builtin.stat:
+    path: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
+  register: certbot_reload_v_hook
+
+- name: Assert certbot will reload nginx after a renewal
+  ansible.builtin.assert:
+    that: certbot_reload_v_hook.stat.exists and certbot_reload_v_hook.stat.executable
+    fail_msg: >-
+      /etc/letsencrypt/renewal-hooks/deploy/reload-nginx is missing or not
+      executable: nginx will serve each certificate until it expires,
+      whatever certbot renews.
+
+- name: Fingerprint of the certificate on disk for {{ certbot_reload_name }}
+  ansible.builtin.command: >-
+    openssl x509 -noout -fingerprint -sha256
+    -in /etc/letsencrypt/live/{{ certbot_reload_name }}/fullchain.pem
+  changed_when: false
+  register: certbot_reload_v_disk
+
+- name: Ask nginx for its certificate for {{ certbot_reload_name }}
+  ansible.builtin.command:
+    cmd: openssl s_client -connect 127.0.0.1:443 -servername {{ certbot_reload_name }}
+    stdin: ""
+  changed_when: false
+  register: certbot_reload_v_handshake
+
+- name: Fingerprint of the certificate nginx serves for {{ certbot_reload_name }}
+  ansible.builtin.command:
+    cmd: openssl x509 -noout -fingerprint -sha256
+    stdin: "{{ certbot_reload_v_handshake.stdout }}"
+  changed_when: false
+  register: certbot_reload_v_served
+
+- name: Assert nginx serves the certificate on disk
+  ansible.builtin.assert:
+    that: certbot_reload_v_served.stdout == certbot_reload_v_disk.stdout
+    fail_msg: >-
+      nginx serves another certificate for {{ certbot_reload_name }}
+      ({{ certbot_reload_v_served.stdout }}) than the one on disk
+      ({{ certbot_reload_v_disk.stdout }}): it has not been reloaded since
+      certbot renewed it.
