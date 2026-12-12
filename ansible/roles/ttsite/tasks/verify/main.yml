@@ -98,6 +98,7 @@
       - "{{ 'https' if ttsite_certbot else 'http' }}://127.0.0.1{{ item }}"
   register: ttsite_v_socket
   changed_when: false
+  check_mode: false  # read-only
   failed_when: ttsite_v_socket.stdout != '101'
   loop: [/ws/pistat/pi-sw1-p1/, /ws/switches/]
 
