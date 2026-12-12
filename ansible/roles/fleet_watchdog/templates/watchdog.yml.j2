@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# fpgas-fleet-watchdog (fpgas.online-poe). A key it does not know stops it.
+switches_config: /etc/fpgas/switches.yml
+pib_network: "{{ pib_network }}"
+ssh_key: /home/{{ user_name }}/.ssh/id_rsa
+known_hosts: /etc/fpgas/watchdog_known_hosts
+state_dir: /var/lib/fleet-watchdog

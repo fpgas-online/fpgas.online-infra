@@ -1,0 +1,43 @@
+# `fleet_watchdog`
+
+Installs `fleet-watchdog.service` on a gateway with a VLAN per port. The service looks at every board port, and
+restarts a board that does not answer or whose camera sends no video, by a power cycle at the switch port. What it does
+and when it holds back is in [fpgas.online-poe's README](https://github.com/fpgas-online/fpgas.online-poe#fpgas-fleet-watchdog).
+
+Putting devices back to their default state at regular times is not its job.
+
+## Turn it on
+
+It is off by default (`fleet_watchdog_enabled: false`).
+
+1. Make sure that the Pis' root has the camera unit of
+   [fpgas.online-cam PR 29](https://github.com/fpgas-online/fpgas.online-cam/pull/29). Without it, a camera that sends
+   nothing can look healthy.
+2. On the gateway, let it look once. It names the boards that do not work and changes nothing. `systemd-run` gives it
+   the switches' communities, which only root can read:
+
+   ```bash
+   sudo systemd-run --pipe --wait -p User=<the server account> -p EnvironmentFile=/etc/fpgas/poe.env \
+     /opt/fpgas-switch/venv/bin/fpgas-fleet-watchdog --config /etc/fpgas/watchdog.yml --once --dry-run --verbose
+   ```
+
+   Each board it names must be one that does not work. If it names most of them, the fault is in the login or the
+   network, not in the boards.
+3. Set `fleet_watchdog_enabled: true` in the gateway's `host_vars`, and converge.
+
+## Look at it
+
+- `journalctl -u fleet-watchdog` has one summary line for each sweep, and a line for each board that does not work.
+- `systemctl is-failed fleet-watchdog` says `failed` when it has given up. Remove the cause, then
+  `sudo systemctl reset-failed fleet-watchdog` and `sudo systemctl start fleet-watchdog`.
+
+## Where its parts come from
+
+| Part | From |
+|---|---|
+| the program | `switch_vlans`, which installs fpgas.online-poe |
+| the switches and their SNMP communities | `/etc/fpgas/poe.env`, written by `site` |
+| the login to the Pis | the server account's key, which `fixpi` puts in the root |
+| the Pis' host key | read from the root; every netbooted Pi has the same one |
+
+So the role writes nothing into the Pi root, and turning it on restarts no Pi.

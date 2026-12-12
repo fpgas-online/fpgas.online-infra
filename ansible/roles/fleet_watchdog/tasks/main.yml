@@ -1,0 +1,42 @@
+---
+# Runs after the Pi NFS root update (site.yml): the boards' ssh host key is
+# read from the root, which a fresh server has only then. Everything else is
+# there already: the program (roles/switch_vlans installs fpgas.online-poe),
+# the switches and their communities (/etc/fpgas/poe.env, roles/site), and
+# the login to the Pis (the server account's key, roles/fixpi). So this role
+# changes nothing in the Pi root.
+
+- name: Read the Pi NFS root's ssh host key
+  ansible.builtin.slurp:
+    src: "{{ nfs_root }}/root/etc/ssh/ssh_host_ed25519_key.pub"
+  register: __fleet_watchdog_host_key
+
+# Every netbooted Pi has the root's one host key. Pinned, so that a board
+# with another key is a login that fails, not one that is trusted.
+- name: Install the boards' known_hosts
+  ansible.builtin.template:
+    src: known_hosts.j2
+    dest: /etc/fpgas/watchdog_known_hosts
+    mode: "0644"
+  notify: Restart fleet-watchdog
+
+- name: Install the watchdog's configuration
+  ansible.builtin.template:
+    src: watchdog.yml.j2
+    dest: /etc/fpgas/watchdog.yml
+    mode: "0644"
+  notify: Restart fleet-watchdog
+
+- name: Install the fleet-watchdog systemd unit
+  ansible.builtin.template:
+    src: fleet-watchdog.service.j2
+    dest: /etc/systemd/system/fleet-watchdog.service
+    mode: "0644"
+  notify: Restart fleet-watchdog
+
+- name: Start or stop fleet-watchdog, as the site has it
+  ansible.builtin.systemd_service:
+    name: fleet-watchdog
+    daemon_reload: true
+    enabled: "{{ fleet_watchdog_enabled }}"
+    state: "{{ 'started' if fleet_watchdog_enabled else 'stopped' }}"

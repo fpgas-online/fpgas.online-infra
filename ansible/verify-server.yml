@@ -83,6 +83,12 @@
         name: apt_cache
         tasks_from: verify/main.yml
 
+    - name: Verify fleet-watchdog
+      ansible.builtin.include_role:
+        name: fleet_watchdog
+        tasks_from: verify/main.yml
+      when: switches is defined
+
     # VLAN-per-port scheme verification — only applies to hosts with
     # `switches:` defined (tweed). Hosts on the legacy MAC-table scheme
     # (ps1.fpgas.online, CI test-vm) don't have per-port

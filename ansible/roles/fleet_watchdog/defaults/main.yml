@@ -1,0 +1,10 @@
+---
+# Restarts boards that do not work, by a power cycle at the switch port
+# (fpgas.online-poe, fpgas-fleet-watchdog). Off until a site turns it on:
+# README.md says what has to be true first. Every other setting keeps the
+# service's own default (fpgas.online-poe, src/fleet_watchdog/config.py).
+fleet_watchdog_enabled: false
+
+# The venv roles/switch_vlans installs fpgas.online-poe into
+# (switch_vlans_cli_venv, its default).
+fleet_watchdog_venv: /opt/fpgas-switch/venv
