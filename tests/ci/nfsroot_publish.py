@@ -318,7 +318,8 @@ def write_build_file(dated: str) -> None:
     Every Pi sends the file with its registration (fpgas.online-setup-pi,
     fleet-scripts/collect.py), so the site can say which image a board
     booted. A warm build starts from an image that holds its own file:
-    always replaced. The image's digest cannot be in it, since the file is
+    always replaced. --reuse builds nothing, so the tags it adds lead to a
+    root that names the build that made it. The image's digest cannot be in it, since the file is
     part of what the digest covers; the gateway has it in .image-digest.
     """
     image = dated.rpartition(":")[2]

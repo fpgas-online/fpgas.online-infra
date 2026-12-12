@@ -5,6 +5,7 @@ which root image a board booted (fpgas.online-site issue 43).
 """
 import datetime
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -20,13 +21,16 @@ FILE = "root/etc/fpgas-online/nfsroot-build.json"
 
 @pytest.fixture
 def root(tmp_path, monkeypatch):
-    """A root in a directory of this test, with `sudo` dropped from the commands, and no push."""
+    """A root in a directory of this test, with `sudo` dropped from the commands, and no push: so not the file's
+    owner (root, through sudo) nor its way into a layer, which is plan_layers' (test_nfsroot_layers.py)."""
+    umask = os.umask(0o022)  # the build runner's
     (tmp_path / "root" / "etc").mkdir(parents=True)
     monkeypatch.setattr(nfsroot_publish, "NFSROOT", str(tmp_path))
     monkeypatch.setenv("GITHUB_SHA", "14934402f0c0ffee14934402f0c0ffee14934402")
     real = nfsroot_publish.run
     monkeypatch.setattr(nfsroot_publish, "run", lambda cmd, **kw: real(cmd[1:] if cmd[0] == "sudo" else cmd, **kw))
-    return tmp_path
+    yield tmp_path
+    os.umask(umask)
 
 
 @pytest.fixture
