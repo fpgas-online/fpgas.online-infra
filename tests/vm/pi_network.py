@@ -288,7 +288,7 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
         # The network this is answered over goes away 2 s later: the answer may be lost with it (#355). Asked once
         # only, as the unit cannot be made twice; whether the swap happened is read from the address below.
         try:
-            pi(swap, timeout=20, again=False)
+            pi(swap, timeout=60, again=False)
         except (OSError, EOFError, paramiko.SSHException) as e:
             print(f"[net] negative control: the Pi's answer to the swap was lost: {type(e).__name__}: {e}")
         proof, lifetimes = "", []

@@ -16,7 +16,7 @@ and each part in its own repository's README. The design and what was built diff
 | §8: six demos built with `tt_fpga.py harden`, and KianV if it fits | Five demos, built by `tools/build.py` in tinytapeout-fpga-demos. |
 | Not here | The VGA library, the idle display and the safe state of chip boards. |
 | §5.4, §11 phases 3 and 4: KianV booting Linux, Verilog compiled for the visitor (`POST /build`, called phase 2 in §5.3), designs that use the Pmod HAT | Not built; see [fpgas.online-tt issue 28](https://github.com/fpgas-online/fpgas.online-tt/issues/28). |
-| §13: open items | 1 (the KianV UART) is part of issue 28. 2 (which firmware is on which port) is gone: each boot check reads it from the board. 3 (telling the Tiny Tapeout team) is recorded nowhere as done. 4: the Pi root is 32-bit (armhf). |
+| §13: open items | 1 (the KianV UART) is part of issue 28. 2 (which firmware is on which port) is gone: each boot check reads it from the board. 3 (telling the Tiny Tapeout team) is recorded nowhere as done. 4: the Pi root's userland is 32-bit (armhf). |
 
 A Tiny Tapeout–branded front end to the Welland fpgas.online hardware: the
 TT ASIC demo boards on s3300 ports 1–10 (TT01–TT10), specialised KianV
