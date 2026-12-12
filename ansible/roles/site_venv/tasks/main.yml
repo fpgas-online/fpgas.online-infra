@@ -1,0 +1,29 @@
+---
+# Make the virtualenv site_venv_path hold the fpgas.online site and the packages that its tests ran with, and nothing else:
+# gateway-requirements.txt of fpgas.online-site, from the commit that is installed. Used for the site itself and for the
+# switch CLI (roles/switch_vlans), so a gateway has one fpgas.online-poe.
+#
+#   site_venv_path         the virtualenv
+#   site_venv_restart_due  optional: a file that exists from the first change until the services restarted
+#
+# Registers site_venv_result, which is changed when a package changed or when the restarts of an earlier run are still due.
+
+- name: Find the commits to install, once for the whole run
+  ansible.builtin.include_tasks: source.yml
+  when: site_venv_commit is not defined
+
+- name: Create the virtualenv {{ site_venv_path }}
+  ansible.builtin.command:
+    cmd: python3 -m venv {{ site_venv_path }}
+    creates: "{{ site_venv_path }}/bin/pip"
+
+- name: Install what the site's list names into {{ site_venv_path }}
+  ansible.builtin.script:
+    cmd: >-
+      pinned_venv.py --list {{ site_venv_source_dir }}/site/gateway-requirements.txt
+      --site {{ ('fpgas-online-site @ git+' ~ site_venv_site_repo ~ '@' ~ site_venv_commit) | quote }}
+      {{ ('--override ' ~ (site_venv_poe_override | quote)) if site_venv_poe_override else '' }}
+      {{ ('--restart-due ' ~ site_venv_restart_due) if site_venv_restart_due is defined else '' }}
+    executable: "{{ site_venv_path }}/bin/python"
+  register: site_venv_result
+  changed_when: site_venv_result.stdout_lines | default(['skipped in check mode']) | last != 'unchanged'

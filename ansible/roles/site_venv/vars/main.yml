@@ -1,0 +1,3 @@
+---
+site_venv_site_repo: https://github.com/fpgas-online/fpgas.online-site.git
+site_venv_poe_form: '^fpgas-online-poe(?:\[cli\])? @ git\+(https://[^@\s]+\.git)@(\S+)$'

@@ -1,0 +1,3 @@
+---
+# Where the commits to install are checked out: site/ and, for a test of a fpgas.online-poe branch, poe/.
+site_venv_source_dir: /opt/fpgas-site-source
