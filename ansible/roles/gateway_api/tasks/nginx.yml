@@ -3,9 +3,11 @@
 # on port 80 first, so that http-01 can be answered, then with TLS. One
 # difference: without a certificate the service is not given out at all,
 # because its callers send tokens.
-- name: Install nginx
+- name: Install nginx, and curl, which asks it in verify/on.yml
   ansible.builtin.apt:
-    name: nginx-extras
+    name:
+      - curl
+      - nginx-extras
 
 # Debian's certbot must not replace the snap's (roles/site/tasks/certbot.yml).
 - name: Check for an existing certbot
