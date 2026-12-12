@@ -1,0 +1,17 @@
+---
+# An interactive login to a Pi, over ssh or in the web terminal, joins the shared tmux session `default`, so
+# that everybody on a board sees the same windows (#310). fpgas-online-setup-pi brings the files that do it, in
+# /etc/skel. bash stays the login shell: .bash_profile hands a login on a terminal to zsh, whose .zprofile
+# starts tmux. A command or a script given to ssh, scp and sftp run in bash, as ever.
+#
+# The pi user and its home are older than that package (fixpi/netboot.yml creates them, and a warm build starts
+# from a whole root), so /etc/skel alone never reached them. A package without one of the files stops the build.
+- name: Put the shared session's files in the pi user's home
+  ansible.builtin.copy:
+    src: "/etc/skel/{{ item }}"
+    remote_src: true
+    dest: "/home/pi/{{ item }}"
+    owner: pi
+    group: pi
+    mode: "0644"
+  loop: "{{ onpi_shared_session_files }}"

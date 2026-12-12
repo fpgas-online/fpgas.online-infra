@@ -789,6 +789,29 @@
           terminal's password login fails. fixpi/userconf.yml writes it
           into the NFS root on the gateway.
 
+    # onpi/shell.yml. Only the files: a login to try it would open a window on a board somebody may be using.
+    # The VM test logs in for real (tests/vm/shared_session.py).
+    - name: Compare the pi user's session files with the package's
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - >-
+            getent passwd pi; getent passwd pi | grep -q ':/bin/bash$' || exit 1;
+            for f in .bash_profile .zprofile .zshrc .tmux.conf; do sudo -n cmp "/etc/skel/$f" "/home/pi/$f" || exit 1; done
+      changed_when: false
+      failed_when: false
+      check_mode: false  # read-only
+      register: verify_pi_shared_session
+
+    - name: Assert the pi user's interactive logins join the shared tmux session
+      ansible.builtin.assert:
+        that: verify_pi_shared_session.rc == 0
+        fail_msg: >-
+          pi's login shell is not bash, or a file that makes a login join the shared tmux session differs from
+          the one in /etc/skel. If somebody changed it on this Pi, a restart brings it back.
+          {{ verify_pi_shared_session.stdout }} {{ verify_pi_shared_session.stderr }}
+
     # The automation account (fixpi: netboot.yml builds it into the image,
     # authorized_keys.yml authorizes the key per site): a fresh SSH login as
     # it with the automation key, then sudo with no password (-n fails
