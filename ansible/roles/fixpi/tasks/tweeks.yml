@@ -16,7 +16,9 @@
 #    state: absent
 #
 
-- name: Remove etc/hostname (dhclient will get hostname from server)
+# No static name: the kernel's DHCP at boot, then systemd-networkd
+# (UseHostname=), set the per-port name the gateway gives (pi-sw<s>-p<p>).
+- name: Remove etc/hostname (the hostname comes from DHCP)
   ansible.builtin.file:
     path: "{{ nfs_root }}/root/etc/hostname"
     state: absent
@@ -48,11 +50,31 @@
     mode: "0644"
     directory_mode: "0755"
 
-- name: Resolve.conf
-  ansible.builtin.template:
-    src: templates/resolve.conf.j2
-    dest: "{{ nfs_root }}/root/etc/resolve.conf"
+# /etc/resolve.conf (sic) was written here for years and read by nothing:
+# the resolver reads /etc/resolv.conf, which ci-nfsroot.yml writes.
+- name: Remove the misnamed /etc/resolve.conf
+  ansible.builtin.file:
+    path: "{{ nfs_root }}/root/etc/resolve.conf"
+    state: absent
+
+# The root's time zone is UTC, as the gateway's is (fpgas.online-infra #288).
+# Raspberry Pi OS ships Europe/London, so the Pis' logs, shell prompts and the
+# camera clock overlay read an hour ahead of the gateway's UTC in summer. The
+# site names its own display zone (site_timezone); the boards keep UTC.
+- name: Set the root's time zone to UTC
+  ansible.builtin.copy:
+    content: "Etc/UTC\n"
+    dest: "{{ nfs_root }}/root/etc/timezone"
     mode: "0644"
+
+- name: Point the root's localtime at UTC
+  ansible.builtin.file:
+    src: /usr/share/zoneinfo/Etc/UTC
+    dest: "{{ nfs_root }}/root/etc/localtime"
+    state: link
+    force: true
+    # The target is inside the root, not on the host running the play.
+    follow: false
 
 - name: Add time to bash prompt
   ansible.builtin.lineinfile:
@@ -69,15 +91,31 @@
 # overlay_map.dtb, so the same two lines disable both radios on Pi 4 and Pi 5.
 #   disable-wifi:  Pi 4 disables &mmc/&mmcnr, Pi 5 disables &sdio2 (WLAN never enumerates)
 #   disable-bt:    Pi 4 disables &bt, Pi 5 disables &bluetooth
-- name: Config.txt disable onboard Wi-Fi and Bluetooth, enable uart
+# No enable_uart and no uart_2ndstage (#261, Tim 2026-10-08: no console
+# login, kernel or boot messages on the header GPIO pins). uart_2ndstage=1
+# made the firmware log to the primary UART, GPIO 14/15 on a Pi 3B+/4; on a
+# Pi 5, enable_uart=1 with no cable on the debug connector routes kernel debug
+# output to GPIO 14/15. The header UART does not need either: with disable-bt
+# the Pi 3B+/4 PL011 is the primary UART and enable_uart already defaults to 1
+# there, and the Pi 5's comes from dtoverlay=uart0-pi5 below. (Raspberry Pi
+# docs, config_txt_boot.adoc and configuration_interfaces.adoc; the
+# coordinator's scratch data/welland/console-design/FACTS.md.)
+- name: Config.txt disable onboard Wi-Fi and Bluetooth
   ansible.builtin.lineinfile:
     dest: "{{ nfs_root }}/boot/config.txt"
     line: "{{ item }}"
   with_items:
     - dtoverlay=disable-wifi
     - dtoverlay=disable-bt
-    - enable_uart=1
-    - uart_2ndstage=1
+
+- name: Config.txt drop the firmware UART logging lines
+  ansible.builtin.lineinfile:
+    dest: "{{ nfs_root }}/boot/config.txt"
+    regexp: "^{{ item }}="
+    state: absent
+  with_items:
+    - enable_uart
+    - uart_2ndstage
 
 # Write-protect the bootloader EEPROM. The EEPROM (SPI flash) is the one piece
 # of per-board state that a netbooted Pi does NOT revert on reboot, so it is the
@@ -129,6 +167,26 @@
       dtoverlay=uart0-pi5
       cmdline=cmdline-pi5.txt
       [all]
+# Full power on every port (Tim, 18 Oct 2026: "make sure that the rpi devices
+# are booting on all ports with proper configuration which enables full power
+# mode"). A Pi 5 limits its USB ports to 600 mA unless its supply says it can
+# give 5 A or config.txt forces the high limit; usb_max_current_enable=1 forces
+# 1.6 A ("The high level is automatically enabled if the power supply claims 5A
+# max-current OR usb_max_current_enable=1 is forced in config.txt", Raspberry
+# Pi documentation, configuration/reference.adoc, /chosen/power). The other way,
+# PSU_MAX_CURRENT=5000, is a bootloader EEPROM setting, and the fleet's EEPROMs
+# are write-protected. A Pi 3B+ or Pi 4 gives its USB ports 1.2 A with no
+# setting (the same documentation's power supply table), so nothing is set for
+# them. The setup port's tree is derived from this file and keeps the line.
+- name: Config.txt full USB current on Pi 5
+  ansible.builtin.blockinfile:
+    dest: "{{ nfs_root }}/boot/config.txt"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK: pi5 usb max current"
+    block: |
+      [pi5]
+      usb_max_current_enable=1
+      [all]
+
 # USB gadget console (fpgas-online-setup-pi usb-console/): the Pi 4 and Pi 5
 # USB-C port is a dwc2 OTG controller that the firmware leaves in host mode;
 # in peripheral mode a laptop on that port gets the kernel log + a getty.
@@ -199,16 +257,17 @@
     name: serial-getty@ttyAMA0.service
   when: fixpi_server_monitor | default(true)
 
-# ifupdown is unused on the netbooted root (kernel ip=dhcp + NetworkManager):
-# networking.service fails on every Pi and ifupdown-pre.service (udevadm
-# settle) waits its full 2 min on the Orange Pi H3 before anything else starts
-# (spike 2026-08-28: userspace 2 m 16 s, of which ifupdown-pre 2 m 02 s).
-- name: Mask ifupdown units in NFS root
+# ifupdown is not in the root: systemd-networkd manages the network
+# (onpi/tasks/networkd.yml, which purges ifupdown). Until 14 Oct 2026 its
+# units were masked here (networking.service failed on every Pi, and
+# ifupdown-pre.service waited 2 min on the Orange Pi H3 at every boot), with a
+# static eth1/eth-fpga stanza that the mask kept from ever applying. A root
+# converged from an older one still carries the masks and the stanza.
+- name: Remove the ifupdown masks and the eth1/eth-fpga stanza
   ansible.builtin.file:
-    src: /dev/null
-    dest: "{{ nfs_root }}/root/etc/systemd/system/{{ item }}"
-    state: link
-    force: true
+    path: "{{ nfs_root }}/root/{{ item }}"
+    state: absent
   loop:
-    - networking.service
-    - ifupdown-pre.service
+    - etc/systemd/system/networking.service
+    - etc/systemd/system/ifupdown-pre.service
+    - etc/network/interfaces.d/eth1.conf

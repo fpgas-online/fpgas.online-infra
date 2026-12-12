@@ -69,6 +69,12 @@
       - ack
       - tcpdump
       - i2c-tools
+      # The radios' tools, for a Pi on the setup / config port, where the
+      # radios are left on (docs/pi/setup-port.md; fpgas-setup-port.service
+      # runs rfkill).
+      - rfkill
+      - iw
+      - wpasupplicant
       # Advertises this Pi's hostname on its link so the switch's LLDP
       # neighbour table names which Pi is on which port -- confirms the
       # assumed cabling instead of trusting it (fpgas.online-setup-pi#6;
@@ -141,6 +147,19 @@
       - openfpgaloader-fpgasonline-git
       - openocd-fpgasonline-git
     state: latest
+
+# The hardware identity probe (`rpi-hwid tinytapeout --json
+# --no-stop-service` is how fpgas-verify tells a Tiny Tapeout ASIC host from
+# an FPGA one). From the mithro/rpi-hwid archive (roles/fpgas_apt/tasks/
+# rpi-hwid.yml), state: latest for the same reason as the fpga-tools pair
+# above. Recommends stay off: they are the label generator's (reportlab,
+# pillow, fonts, ...), which the Pi never runs; the one the probe needs,
+# i2c-tools, is in "Install packages" above.
+- name: Install python3-rpi-hwid  # noqa: package-latest
+  ansible.builtin.apt:
+    name: python3-rpi-hwid
+    state: latest
+    install_recommends: false
 
 #      - raspberrypi-kernel-headers
 
