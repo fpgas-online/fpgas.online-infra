@@ -11,13 +11,14 @@ lines 6 and 25).
 `fpgas-switch-setup`, the command-line tool in [fpgas.online-poe](https://github.com/fpgas-online/fpgas.online-poe),
 reads the `switches:` list from `/etc/fpgas/switches.yml` on the gateway, reads the switch's state over SNMP,
 and writes only the difference: it creates the VLANs, sets the trunk ports' memberships, sets each access
-port's VLAN, and takes the access ports out of every other VLAN. Four rules bound what it can break (fpgas.online-poe
-`README.md`):
+port's VLAN, takes the access ports out of every other VLAN, and deletes per-port VLANs that are no longer wanted.
+Four rules bound what it can break (fpgas.online-poe `README.md`):
 
 - It creates and deletes only VLANs **2101 to 2348**. In any other VLAN it only takes access ports out.
 - Taking a port out rewrites that VLAN's whole port list, trunk and uplink ports included, so it compares those
-  ports after every such write. If one changed, it puts it back and stops.
-- VLAN 5, which carries the switches' own addresses (`management_vlan`), is written last.
+  ports after every such write. If one changed, it tries to put it back, says whether
+  that worked, and stops.
+- VLAN 5, which carries the switches' own addresses (`management_vlan`), comes after every other membership change.
 - It writes the trunks before the access ports, so a Pi's port is never put in a VLAN that cannot yet reach
   the gateway.
 
@@ -29,8 +30,9 @@ port's VLAN, and takes the access ports out of every other VLAN. Four rules boun
 (`ansible/inventory/host_vars/fpgas.online.yml` in fpgas.online-infra, main, read 2026-10-07; cabling
 confirmed from the switches' own LLDP on 2026-08-22.)
 
-Both are 52-port units. Both are managed over the house network's VLAN 5. Switch 2 gets it tagged over the trunk
-from switch 1 (its port 51), so a fault on that trunk also cuts off switch 2's management. Which
+Both are 52-port units. Both are managed over the house network's VLAN 5. On 9 October 2026 switch 2
+got it tagged over the trunk from switch 1 (its port 51) and its house uplink, port 52, had no link; while that is so,
+a fault on the trunk also cuts off switch 2's management. Which
 board is on which port is on the [Welland page](https://docs.fpgas.online/en/latest/sites/welland.html).
 
 The trunk ports differ from the design spec of 2026-08-14, which reserves ports 49-52 for trunks and sketches
@@ -79,12 +81,26 @@ back without it ([fpgas.online-poe issue 27](https://github.com/fpgas-online/fpg
 | `0` | In step, or applied | Nothing |
 | `2` | Check mode found differences; nothing was written | Read them, then `--apply` |
 | `1` | An error; the actions printed before it are done | Fix what it names, run again |
-| `3` | The switch was written to and is not as planned: a trunk or uplink port changed, the switch could not be read after a write, or it still differs at the end | Read the message before running again: it lists the trunk ports as they were. A second run does not put a trunk port back |
+| `3` | The switch was written to and is not as planned | Read the message before running again, see below |
+
+The message of exit code 3 is on stderr; in a deploy it is in the output of the failed task "Converge switch VLAN config".
+Its first line says which of three things happened:
+
+| The message starts with | It also lists | What to do |
+|---|---|---|
+| `trunk or uplink ports changed during:` | each changed port, what it was and what it became, then `put back` or `NOT put back` | `put back`: find out why before running again. `NOT put back`: set the listed ports back to what they were, first. A second run does not do that for a VLAN outside 2101 to 2348 |
+| `the switch cannot be read after:` | the trunk and uplink ports of that VLAN as they were before | Check that the switch answers, then that those ports are still as listed, and only then run again |
+| `switch not converged after apply` | the actions still pending and the board ports still in another VLAN | Run it again; if the same actions stay pending, the switch does not take them |
+
+If switch 2 stops answering on 10.1.5.11 during a converge, suspect first that VLAN 5 no longer reaches it over the
+trunk. The boards are in other VLANs on the same trunk, so they can keep working. Setting it right then needs a way into
+the switch that does not use VLAN 5 on that trunk.
 
 Two things look like faults and are not (the prototype runbook in fpgas.online-infra,
 `docs/superpowers/specs/2026-08-14-vlan-per-port-prototype-runbook.md`): the switches sometimes answer a VLAN
 write with `Error in packet` or `commitFailed` although it applied (the tool reads the switch and goes on when the
-write took effect), and each SNMP operation takes about two seconds, so a 48-port converge runs for several minutes.
+write took effect), and a first converge is slow: each SNMP operation takes about two seconds, and the tool reads all VLANs again after
+every membership write. It prints each action once it is done.
 
 ## Afterwards
 

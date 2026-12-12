@@ -102,7 +102,7 @@ so the web tier never touches the private Pi network (read 2026-10-07).
 
 The design spec's first goal: *a device on one switch port can exchange traffic only with the gateway;
 devices on different ports cannot talk to each other directly through the switch*. A Pi-facing port is an
-untagged access port in its own VLAN only, removed from VLAN 1, so VLAN 1 means "unconfigured". Every per-port
+untagged access port in its own VLAN only, removed from every other, so VLAN 1 means "unconfigured". Every per-port
 VLAN reaches tweed tagged over the trunk, where nftables' `forward` chain drops VLAN-to-VLAN traffic. IPv4
 between Pis hairpins through the gateway (proxy ARP for the `/16`) and is dropped there; so is IPv6.
 
@@ -118,8 +118,7 @@ What a fault looks like (from the design spec):
 
 - **Trunk misconfiguration**: no DHCP at all for that switch.
 
-- **Converge stopped half-way**: running it again finishes the job, unless it ended with exit code 3: then read what it printed
-  first ([Converging the switches](network/switches.md#exit-codes)).
+- **Converge stopped half-way**: running it again finishes the job. After exit code 3, read what it printed before that ([Converging the switches](network/switches.md#exit-codes)).
 
 - **Pi moved between ports**: it becomes the new port's host; its old lease expires.
 

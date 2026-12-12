@@ -144,7 +144,8 @@ Purpose: provision the per-port VLAN plan onto both switches via
 `switch_setup.cli:main`). Verified exit codes (from
 `fpgas.online-poe/src/switch_setup/cli.py`): **0** = in sync / apply
 succeeded, **2** = check mode found pending actions (drift), **1** = error
-(e.g. missing SNMP community).
+(e.g. missing SNMP community). Since December 2026 also **3**: see
+[Converging the switches](../../network/switches.md#exit-codes).
 
 On tweed (or wherever `/etc/fpgas/switches.yml` will live — the
 `switch-vlans` Ansible role installs it there from host_vars, but you can
@@ -210,10 +211,10 @@ takes several minutes; this is expected, not a hang.
 
 **Rollback**: the tool only ever creates/deletes VLANs in the
 2101–2348 range (`OWN_RANGE` in `switch_setup/plan.py`) plus the
-membership/PVID/VLAN-1-exclusion state of the access ports it owns. VLAN
-5 (management) and the house-uplink port are never in its write set — a
-mid-run crash or a full rollback cannot touch switch management
-connectivity. To roll back a switch's config entirely: edit
+membership/PVID/VLAN-1-exclusion state of the access ports it owns. When
+this was written, VLAN 5 (management) and the house-uplink port were never in
+its write set, so a crash or a rollback could not touch switch management;
+that no longer holds. To roll back a switch's config entirely: edit
 `/etc/fpgas/switches.yml` to remove that switch's access ports (or set
 `access_ports: 0`) and re-run with `--apply` — the diff engine deletes the
 now-undesired VLANs in `OWN_RANGE` (same mechanism proven safe by the
