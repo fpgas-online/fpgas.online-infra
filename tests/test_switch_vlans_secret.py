@@ -6,6 +6,7 @@ and whether any process on the machine has one on its command line while it runs
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -29,10 +30,11 @@ for p in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
         continue
     shown += [text for part in ("made$up", 'made"up') if part in text]
 (pathlib.Path({here!r}) / f"switch{{switch}}.json").write_text(json.dumps([given, sys.argv[1:], shown]))
-if switch in {fails!r}:
-    sys.exit(f"snmpset -c {{given}} {{switch}}: Timeout: No Response")
 if switch in {changes!r}:
-    print("set_pvid 5 2105")
+    print("set_pvid 5 2105", given)
+if switch in {fails!r}:
+    print(f"snmpset -c {{given}} {{switch}}: Timeout: No Response", file=sys.stderr)
+    sys.exit(3)
 '''
 
 
@@ -77,6 +79,12 @@ def test_each_switch_is_set_up_with_its_own_community(converge):
 def test_what_the_tool_changed_counts_as_a_change(converge):
     rc, out, _ = converge(changes=("2",))
     assert rc == 0 and "changed=1" in out
+    assert out.count("set_pvid 5 2105 [community]") == 1 and "(item=switch 2) =>" in out
+
+
+def test_a_run_that_stops_half_way_shows_what_it_had_done_and_why_it_stopped(converge):
+    rc, out, _ = converge(fails=("2",), changes=("2",))
+    assert rc != 0 and "set_pvid 5 2105 [community]" in out and "Timeout: No Response" in out
 
 
 def test_a_failure_names_the_switch_and_the_tools_error_without_the_community(converge):
@@ -84,6 +92,31 @@ def test_a_failure_names_the_switch_and_the_tools_error_without_the_community(co
     assert rc != 0 and set(calls) == {1, 2}
     assert "switch 2 (192.0.2.2)" in out and "Timeout: No Response" in out
     assert "switch 1 (192.0.2.1): " not in out
+
+
+def tasks_in(node):
+    """Every task of a parsed task file or playbook, blocks and plays included."""
+    for item in node if isinstance(node, list) else []:
+        if isinstance(item, dict):
+            yield item
+            for part in ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks", "handlers"):
+                yield from tasks_in(item.get(part))
+
+
+def test_no_task_loops_over_whole_switch_entries():
+    """A loop's item is printed when it fails, and a switch's entry has its community."""
+    class Loader(yaml.SafeLoader):
+        pass
+
+    Loader.add_multi_constructor("!", lambda loader, suffix, node: None)  # !vault
+    found = []
+    for f in [*(REPO / "ansible").glob("*.yml"), *(REPO / "ansible/roles").rglob("*.yml")]:
+        for task in tasks_in(yaml.load(f.read_text(), Loader)):
+            loops = [str(v) for k, v in task.items() if k == "loop" or k.startswith("with_")]
+            # whole entries: `switches` with no filter that takes one attribute out of them
+            if any(re.search(r"\bswitches\b(?!\s*\|\s*map\(attribute=)", v) and "{{" in v for v in loops) and not task.get("no_log"):
+                found.append((str(f.relative_to(REPO)), task.get("name")))
+    assert not found
 
 
 @pytest.mark.parametrize("without", [{}, {"snmp_rw_community": ""}])

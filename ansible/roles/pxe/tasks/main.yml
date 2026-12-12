@@ -68,12 +68,14 @@
     that:
       - setup_port is integer
       - setup_port >= 1
-      - setup_port <= item.access_ports
-    fail_msg: "setup_port {{ setup_port }} is not an access port of switch {{ item.index }} (1..{{ item.access_ports }})"
+      - setup_port <= pxe_access_ports
+    fail_msg: "setup_port {{ setup_port }} is not an access port of switch {{ item }} (1..{{ pxe_access_ports }})"
     quiet: true
-  loop: "{{ switches }}"
+  vars:
+    pxe_access_ports: "{{ (switches | selectattr('index', 'equalto', item) | first).access_ports }}"
+  loop: "{{ switches | map(attribute='index') | list }}"  # numbers only: an entry has the switch's write community
   loop_control:
-    label: "switch {{ item.index }}"
+    label: "switch {{ item }}"
   when: switches is defined and setup_port is defined
 
 - name: Create the setup port's TFTP root
