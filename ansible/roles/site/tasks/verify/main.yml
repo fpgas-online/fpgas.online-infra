@@ -176,6 +176,13 @@
       TLS over IPv6 for {{ domain_name }} did not serve its own certificate.
       s_client said: {{ site_v_v6cert.stdout_lines | select('search', '^(subject|issuer)=') | join('; ') | default('no certificate', true) }}
 
+- name: Verify nginx serves the certificate on disk
+  ansible.builtin.include_role:
+    name: certbot_reload
+    tasks_from: verify/main.yml
+  vars:
+    certbot_reload_name: "{{ domain_name }}"
+
 # Fleet self-registration (fpgas.online-infra#47): broker + consumer +
 # pages, only on hosts that opted in via fleet_broker.
 # Read-only probe (noqa: command-instead-of-module): systemd_service needs an
