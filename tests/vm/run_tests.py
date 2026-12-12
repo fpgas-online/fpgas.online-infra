@@ -24,6 +24,7 @@ from tests.vm.cloud_init import create_seed_iso
 from tests.vm import pi_network
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
+from tests.vm.ssh_command import run_command
 from tests.vm.vswitch import AccessPortSwitch
 from tests.vm.vm_manager import (
     DEBIAN_CLOUD_URL,
@@ -343,16 +344,14 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
     # the trunk NIC) before any role runs.
     try:
         ssh = server.wait_for_ssh(port=SSH_PORT, key_path=key_path, timeout=300)
-        _in, out, _err = ssh.exec_command("cloud-init status --wait", timeout=600)
-        status = out.read().decode(errors="replace").strip()
-        rc = out.channel.recv_exit_status()
+        rc, status, _err = run_command(ssh, "cloud-init status --wait", 600)
         ssh.close()
-    except TimeoutError:
-        print("ERROR: Server VM SSH did not become available.")
+    except TimeoutError as e:
+        print(f"ERROR: Server VM SSH did not become available, or its first boot did not end: {e}")
         print(f"Serial log: {server.serial_log}")
         server.shutdown()
         return None
-    print(f"[server] cloud-init: {status} (rc={rc})")
+    print(f"[server] cloud-init: {status.strip()} (rc={rc})")
     if rc != 0:
         print(f"ERROR: cloud-init did not finish cleanly. Serial log: {server.serial_log}")
         server.shutdown()
@@ -437,6 +436,7 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 
     if args.inventory != "production" and not (
         check_server_user_rename(server, key_path) and check_jump_key_options(server, key_path)
+        and check_cert_renewal(server, key_path)
     ):
         if not args.keep_vm:
             server.shutdown()
@@ -526,6 +526,41 @@ def check_jump_key_options(server: VMManager, key_path: Path) -> bool:
     return True
 
 
+# What a renewal does to the server, without Let's Encrypt: new files under
+# live/<name>/, then every executable in certbot's deploy hook directory. The
+# fingerprint nginx serves must still be the old one before the hooks run
+# (nothing else reloads nginx) and the new one after them (the old workers
+# may answer for a moment, hence the retries).
+CERT_RENEWAL_CHECK = """set -e
+name=test.fpgas.online
+live=/etc/letsencrypt/live/$name
+disk() { sudo openssl x509 -noout -fingerprint -sha256 -in $live/fullchain.pem; }
+served() { openssl s_client -connect 127.0.0.1:443 -servername $name </dev/null | openssl x509 -noout -fingerprint -sha256; }
+test -n "$(disk)" || { echo "no certificate on disk for $name"; exit 1; }
+test "$(served)" = "$(disk)" || { echo "nginx does not serve the certificate on disk to begin with"; exit 1; }
+old=$(disk)
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=$name -keyout $live/privkey.pem -out $live/fullchain.pem
+test "$(served)" = "$old" || { echo "nginx changed its certificate before the hooks ran"; exit 1; }
+for hook in /etc/letsencrypt/renewal-hooks/deploy/*; do sudo "$hook"; done
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  if test "$(served)" = "$(disk)"; then echo "renewed certificate served after try $try"; exit 0; fi
+  sleep 1
+done
+echo "nginx still serves $(served), not the renewed $(disk)"
+exit 1
+"""
+
+
+def check_cert_renewal(server: VMManager, key_path: Path) -> bool:
+    """Check a renewed certificate reaches nginx through certbot's deploy hooks (issue #304)."""
+    out = server_run(server, key_path, CERT_RENEWAL_CHECK)
+    print(f"[server] certificate renewal check:\n{out}")
+    if not out.startswith("rc=0\n"):
+        print("ERROR: nginx does not serve a certificate certbot has renewed")
+        return False
+    return True
+
+
 def verify_server(args, server: VMManager, log_path: Path | None = None) -> bool:
     """Run verify-server.yml against the converged server VM."""
     rc = run_ansible("verify-server.yml", server.ansible_inventory, "test-vm", server.ansible_extra,
@@ -576,10 +611,8 @@ def server_run(server: VMManager, key_path: Path, cmd: str, timeout: int = 120) 
     """Run a shell command on the server VM; return rc + stdout + stderr."""
     ssh = server.wait_for_ssh(port=SSH_PORT, key_path=key_path)
     try:
-        _in, out, err = ssh.exec_command(cmd, timeout=timeout)
-        rc = out.channel.recv_exit_status()
-        return (f"rc={rc}\n{out.read().decode(errors='replace')}"
-                f"{err.read().decode(errors='replace')}")
+        rc, out, err = run_command(ssh, cmd, timeout)
+        return f"rc={rc}\n{out}{err}"
     finally:
         ssh.close()
 
@@ -601,23 +634,22 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
     """A function running a shell command on the Pi as pi; returns rc + stdout + stderr.
 
     One ssh connection, kept: each handshake with the emulated Pi takes tens of
-    seconds. A command whose connection broke (the cable was out) reconnects
-    and runs once more."""
+    seconds. A command whose connection broke (the cable was out), or that has
+    not ended within its timeout, reconnects and runs once more, unless
+    `again` is False: for one that must not run twice."""
     held = {}
 
-    def run(cmd: str, timeout: int = 180) -> str:
+    def run(cmd: str, timeout: int = 180, again: bool = True) -> str:
         for attempt in (1, 2):
             if "ssh" not in held:
                 held["ssh"] = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path,
                                               proxy_jump=proxy, timeout=300)
             try:
-                _in, out, err = held["ssh"].exec_command(cmd, timeout=timeout)
-                rc = out.channel.recv_exit_status()
-                return (f"rc={rc}\n{out.read().decode(errors='replace')}"
-                        f"{err.read().decode(errors='replace')}")
+                rc, out, err = run_command(held["ssh"], cmd, timeout)
+                return f"rc={rc}\n{out}{err}"
             except (paramiko.SSHException, OSError, EOFError):
                 held.pop("ssh").close()
-                if attempt == 2:
+                if attempt == 2 or not again:
                     raise
         raise AssertionError("unreachable")
 
@@ -637,8 +669,9 @@ def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str
         except TimeoutError:
             continue
         try:
-            _in, out, _err = ssh.exec_command("cat /proc/sys/kernel/random/boot_id", timeout=60)
-            now = out.read().decode().strip()
+            now = run_command(ssh, "cat /proc/sys/kernel/random/boot_id", 60)[1].strip()
+        except (paramiko.SSHException, OSError, EOFError):  # it went away again (TimeoutError is an OSError)
+            continue
         finally:
             ssh.close()
         if now and now != first:

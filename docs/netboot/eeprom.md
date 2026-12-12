@@ -23,7 +23,9 @@ On a running board, `vcgencmd bootloader_config` and `sudo rpi-eeprom-update` sh
 
 A protected Pi 5 that is offered a new bootloader over the network writes nothing and reports nothing, so read the bootloader's date after any update.
 
-The build is checked in CI too: `ansible/verify-server.yml` asserts that the built NFS-root `config.txt` contains `eeprom_write_protect=1`.
+The service that would update the bootloader by itself at every boot (`rpi-eeprom-update.service`) is masked in the NFS root. That also covers the setup port, which boots without the write protection.
+
+The build is checked in CI too: `ansible/verify-server.yml` asserts that the built NFS-root `config.txt` contains `eeprom_write_protect=1`, and that the service is masked.
 
 ## Upgrading a locked Pi 4
 

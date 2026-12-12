@@ -78,13 +78,6 @@
     access_time: preserve
     modification_time: preserve
 
-- name: Get fixed sshswitch
-  ansible.builtin.get_url:
-    url: "https://raw.githubusercontent.com/RPi-Distro/raspberrypi-sys-mods/{{ dist }}/debian/raspberrypi-sys-mods.sshswitch.service"
-    dest: "{{ nfs_root }}/root/etc/systemd/system/multi-user.target.wants/sshswitch.service"
-    mode: "0644"
-  when: false
-
 - name: Sshd password settings
   ansible.builtin.copy:
     src: "files/etc/ssh/sshd_config.d/password.conf"

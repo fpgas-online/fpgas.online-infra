@@ -77,6 +77,10 @@
       ansible.builtin.include_role:
         name: nspawn_pi
         tasks_from: stop.yml
+      vars:
+        # No fpgas-online-setup-pi in this stage yet, so no .link file names
+        # an uplink: ci-nfsroot.yml checks the finished root (#305).
+        nspawn_pi_check_links: false
 
     # noqa: command-instead-of-module -- a copy between two directories on the
     # build host itself; synchronize is built for controller<->host transfers and

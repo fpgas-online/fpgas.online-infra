@@ -139,7 +139,7 @@
   notify:
     - Restart fleet-consumer
 
-# The switch poller's topic site name, and the PoE views' and poller's lease release (the script and its sudoers
+# The switch poller's topic site name, and the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
 # rule exist on per-port hosts only: roles/pxe, lease_events.yml).
 - name: Switch poller and lease release settings (per-port hosts)
   ansible.builtin.lineinfile:
@@ -156,6 +156,7 @@
   notify:
     - Restart django services
     - Restart switch-poller
+    - Restart fleet-consumer
 
 # The zone the site's pages give clock times in (site PR #74's management
 # dashboards). Without it they fall back to the gateway's own zone, UTC, which
@@ -192,10 +193,10 @@
   notify:
     - Restart django services
 
-# Welland runs ahead of the stable ps1 site, so its pages carry a banner
-# pointing visitors there. Written on EVERY host rather than only the ones that
-# want it, so a host that is switched back gets an explicit False rather than
-# keeping a stale True that nothing would ever remove.
+# Welland is where new work lands first, so its pages carry a banner that says
+# so. Written on EVERY host rather than only the ones that want it, so a host
+# that is switched back gets an explicit False rather than keeping a stale True
+# that nothing would ever remove.
 - name: Under-construction banner
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
