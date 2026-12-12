@@ -2,8 +2,8 @@
 # Per-port hosts only (included when switches is defined): the gateway's half of coord-56.
 #
 # - fpgas-lease-event is dnsmasq's dhcp-script: every per-port lease event, renewals included, is published to the
-#   site as a lease record (MQTT, the fleet broker). It replaces send_stat.py, which send_stat.conf named but nothing
-#   ever installed on the gateway (#194).
+#   site as a lease record, and every netboot file sent to a port as a netboot record (MQTT, the fleet broker). It
+#   replaces send_stat.py, which send_stat.conf named but nothing ever installed on the gateway (#194).
 # - fpgas-release-port-lease releases one port's leases with dnsmasq's own tools. The site's account may run it, and
 #   nothing else, through the sudoers rule below; fpgas.online-poe calls it on a power cycle, a power-off, a link
 #   going down, and for a lease found on a port that is down. While that account also has NOPASSWD:ALL

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""dnsmasq's dhcp-script on the gateway: publish each per-port lease event to the site.
+"""dnsmasq's dhcp-script on the gateway: publish each per-port lease event and netboot file sent to the site.
 
 dnsmasq runs it (as nobody: dhcp-scriptuser in /etc/dnsmasq.d/lease-events.conf) as
 ``<action> <mac, or the client DUID for IPv6> <address> [<hostname>]`` with DNSMASQ_* variables in the environment
@@ -8,9 +8,14 @@ per-port interface becomes one record with acked_at set: the gateway's heartbeat
 how a renewal is told from dnsmasq re-reading its leases at start).
 
 The record goes to the site's MQTT broker on topic fpgas/<site>/gw/lease (site and broker address from
-/etc/fpgas/lease-events.conf), with the field names the Pi's own network-state record uses. Events on the quarantine
-pool and the other actions (init, tftp, arp-add, arp-del, relay-snoop, and any new one) publish nothing. A lease's
-port comes from its address through ports.conf, never from DNSMASQ_INTERFACE (see port_table()).
+/etc/fpgas/lease-events.conf), with the field names the Pi's own network-state record uses. A lease's port comes from
+its address through ports.conf, never from DNSMASQ_INTERFACE (see port_table()).
+
+dnsmasq also runs it as ``tftp <size> <address> <path>`` when a TFTP transfer has finished. Each one on a per-port
+address goes out on fpgas/<site>/gw/netboot: how far a device got that never registers (fpgas.online-site #196).
+
+Events on the quarantine pool and the other actions (init, arp-add, arp-del, relay-snoop, and any new one) publish
+nothing.
 
 dnsmasq waits for its script, so this is short: one mosquitto_pub with a timeout, no retry. A record that cannot be
 published is written to stderr (dnsmasq's journal) and the event is otherwise lost; the next renewal sends another.
@@ -107,6 +112,26 @@ def record(args, env, now, ports):
     }
 
 
+def netboot_record(args, now, ports):
+    """The netboot record for dnsmasq's `tftp` call (a transfer that finished), or None for any other call and for an
+    address that is no port's own. The file goes by its name alone: where the gateway keeps it is nobody's business."""
+    if len(args) != 4 or args[0] != "tftp" or not _DIGITS.fullmatch(args[1]):
+        return None
+    try:
+        ip = ipaddress.ip_address(args[2])
+    except ValueError:
+        return None
+    name = os.path.basename(args[3])
+    if ip not in ports or not name:
+        return None
+    iface = ports[ip][0]
+    switch, port = divmod(int(iface[1:]) - 2000, 100)
+    if switch < 1 or port < 1:
+        return None
+    return {"schema": 1, "switch": switch, "port": port, "hostname": f"pi-sw{switch}-p{port}", "at": iso(now),
+            "file": name, "bytes": int(args[1]), "address": args[2], "interface": iface}
+
+
 def read_config(path):
     """(site, broker address) from `site=<name>` and `broker=<address>` lines of the lease-events config."""
     found = {}
@@ -130,20 +155,24 @@ def main(args, env, now):
         # no ports.conf, no way to tell which port a lease is on: nothing is published
         print(f"fpgas-lease-event: {PORTS_CONF}: {exc}", file=sys.stderr)
         return 0
-    doc = record(args, env, now, ports)
+    if args[:1] == ["tftp"]:
+        kind, doc = "netboot", netboot_record(args, now, ports)
+    else:
+        kind, doc = "lease", record(args, env, now, ports)
     if doc is None:
         return 0
+    what = f"{doc.get('event') or doc['file']} {doc['address']}"
     try:
         site, broker = read_config(EVENTS_CONF)
-        done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/lease",
+        done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/{kind}",
                                "-m", json.dumps(doc)], env=CHILD_ENV, capture_output=True, text=True,
                               timeout=TIMEOUT, check=False)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        print(f"fpgas-lease-event: {doc['event']} {doc['address']} not published: {exc}", file=sys.stderr)
+        print(f"fpgas-lease-event: {what} not published: {exc}", file=sys.stderr)
         return 0
     if done.returncode != 0:
-        print(f"fpgas-lease-event: {doc['event']} {doc['address']} not published: mosquitto_pub exited "
-              f"{done.returncode}: {done.stderr.strip()[:200]}", file=sys.stderr)
+        print(f"fpgas-lease-event: {what} not published: mosquitto_pub exited {done.returncode}: "
+              f"{done.stderr.strip()[:200]}", file=sys.stderr)
     return 0
 
 

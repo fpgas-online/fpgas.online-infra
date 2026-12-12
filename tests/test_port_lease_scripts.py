@@ -294,6 +294,24 @@ def test_anything_but_a_per_port_lease_event_is_not_published(args, env):
     assert event.record(args, env, NOW, PORTS) is None
 
 
+def test_a_netboot_file_that_was_sent_is_a_record_of_its_port():
+    assert event.netboot_record(["tftp", "52624", "10.21.2.48", "/srv/tftp/5a3b/bootcode.bin"], NOW, PORTS) == {
+        "schema": 1, "switch": 2, "port": 48, "hostname": "pi-sw2-p48", "at": "2026-10-14T01:23:20+00:00",
+        "file": "bootcode.bin", "bytes": 52624, "address": "10.21.2.48", "interface": "v2248"}
+
+
+@pytest.mark.parametrize("args", [
+    ["tftp", "52624", "10.21.0.130", "/srv/tftp/bootcode.bin"],  # the quarantine pool is no port's
+    ["tftp", "52624", "not-an-address", "/srv/tftp/bootcode.bin"],
+    ["tftp", "many", "10.21.2.48", "/srv/tftp/bootcode.bin"],
+    ["tftp", "0", "10.21.2.48", "/srv/tftp/"],
+    ["tftp", "52624", "10.21.2.48"],
+    ["add", "b8:27:eb:e3:e7:e4", "10.21.2.48", "pi-sw2-p48"],
+])
+def test_anything_but_a_file_sent_to_a_port_is_no_netboot_record(args):
+    assert event.netboot_record(args, NOW, PORTS) is None
+
+
 @pytest.fixture()
 def gateway_ports(tmp_path, monkeypatch):
     """The event script's ports.conf: the gateway's two port shapes, and port 30 of switch 2 beside port 2."""
@@ -362,6 +380,17 @@ def test_the_event_script_publishes_to_the_sites_gw_lease_topic(gateway_ports, m
     (argv, timeout), = ran
     assert argv[:7] == ["/usr/bin/mosquitto_pub", "-h", "10.21.0.1", "-q", "1", "-t", "fpgas/welland/gw/lease"]
     assert timeout == event.TIMEOUT
+
+
+def test_a_sent_file_goes_to_the_sites_gw_netboot_topic(gateway_ports, monkeypatch, capsys):
+    ran = []
+    monkeypatch.setattr(event, "read_config", lambda path: ("welland", "10.21.0.1"))
+    monkeypatch.setattr(event.subprocess, "run",
+                        lambda argv, **k: ran.append(argv) or types.SimpleNamespace(returncode=5, stderr="refused"))
+    assert event.main(["tftp", "52624", "10.21.2.48", "/srv/tftp/bootcode.bin"], {}, NOW) == 0
+    (argv,) = ran
+    assert argv[5:7] == ["-t", "fpgas/welland/gw/netboot"] and json.loads(argv[-1])["file"] == "bootcode.bin"
+    assert "bootcode.bin 10.21.2.48 not published" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("text", ["site=welland\n", "broker=10.21.0.1\n", "site=Wel land\nbroker=10.21.0.1\n",
