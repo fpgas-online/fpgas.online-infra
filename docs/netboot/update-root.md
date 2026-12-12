@@ -28,7 +28,8 @@ root if any file changed. (The root used to be built on the gateway through a `p
 ## 1. Before: record what is there
 
 Write down the digest the gateway serves now, so you can go back, and which Pis are up, with their check
-results, so you can compare after:
+results, so you can compare after. If the digest file does not exist, the last copy did not finish: go to
+[If the run fails part-way](#if-the-run-fails-part-way).
 
 ```console
 $ ssh <you>@gw.welland.fpgas.online cat /srv/nfs/rpi/bookworm/.image-digest
@@ -69,12 +70,31 @@ Write down the commit you run this from: the checks before the next update, and 
 Without `-e img_nfsroot_image=…` the run pulls the rolling tag, which may have moved since you looked. At
 welland on 6 October 2026 a run pinned this way took 32 minutes and ended `failed=0`.
 
-If the run fails part-way, the update lock stays on the root on purpose and no Pi reboots into a half-made
-root; `verify-server.yml` fails while the lock exists. Fix the cause and run the playbook again,
-pinned to the new digest, or to the old one to go back: after a copy that died, either is copied whole. Only if
-the failed run came from a checkout without the task "Forget the extraction stamp until the copy is complete"
-(`roles/img/tasks/pull.yml`), repeat it with the same digest until it ends without an error, and go back after
-that: the old digest would copy nothing and release the half-made root to the Pis (#370).
+### If the run fails part-way
+
+The root may now be half old and half new. The update lock stays on it on purpose: for 24 hours no Pi reboots
+itself into it. A Pi whose power is cycled does boot from it, so cycle none, and repeat the run soon.
+`verify-server.yml` fails while the lock exists.
+
+Fix the cause, then run the whole playbook again (the command above):
+
+- **To go on,** pin the same digest as the failed run.
+- **To go back,** pin the old digest, the one you wrote down in step 1. But first be sure that every run that
+  failed since the last good one came from a checkout with the task "Forget the extraction stamp until the copy is
+  complete" in `roles/img/tasks/pull.yml`. If one did not, or you do not know, go on first, until a run ends without
+  an error, and go back after that. Otherwise the run may copy nothing and release the half-made root to the Pis
+  (#370).
+
+If nobody wrote the old digest down, list the published images. Each has dated tags that end in the commit it was
+built from, such as `bookworm-armhf-20261212-2404c53`. Take the newest one from before the gateway's last good
+deploy whose commit is on `main`:
+
+```console
+$ gh api "orgs/fpgas-online/packages/container/nfsroot/versions?per_page=100" \
+    --jq '.[] | "\(.created_at) \(.name) \(.metadata.container.tags | join(","))"'
+```
+
+If that leaves a doubt, go on to the new image instead of back to a guess.
 
 ## 4. Every Pi reboots
 

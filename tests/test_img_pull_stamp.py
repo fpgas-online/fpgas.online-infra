@@ -3,7 +3,7 @@
 Runs the role's real tasks (ansible/roles/img/tasks/pull.yml, without the apt
 install) with ansible-playbook and the real rsync against a scratch root.
 podman is played by a script whose "images" are directories. A copy can be
-made to die after its first file, as a lost connection or a full disk would.
+made to die after its first file, as it would on a full disk.
 """
 
 import os
