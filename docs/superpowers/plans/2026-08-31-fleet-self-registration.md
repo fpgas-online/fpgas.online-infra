@@ -1,6 +1,6 @@
 # Fleet Self-Registration Implementation Plan (MQTT revision)
 
-Status: carried out; kept as a record (merged 2026-12-12). Do not execute this plan again.
+Status: carried out; kept as a record. Do not execute this plan again.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 

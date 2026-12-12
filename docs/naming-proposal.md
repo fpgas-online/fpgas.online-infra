@@ -1,9 +1,13 @@
 # Naming proposal
 
 Status: the names are settled (section 6); the renames are not done. Of the
-steps in section 5, only step 5 (the dead `fixpi` code) is carried out
-(PR #314, 2026-12-12). The inventory was read on 2026-09-29: read `main`
-again before starting a step, because roles and files have been added since.
+steps in section 5, the four that delete dead code are carried out: 2 (PR
+#175), 3 (#178), 4 (#180) and 5 (#314). The inventory was read on 2026-09-29:
+read `main` again before starting a step, because roles and files have been
+added and removed since.
+Wherever the text relies on PR #45 (the `timesync` and `nfsroot_clock` roles),
+that pull request is closed and its remaining points are issue #320: chrony is
+still in `pxe`, and the Pis use timesyncd.
 Based on `origin/main` at `4de0b24` (2026-09-29). Second draft: every proposed
 name was checked for confusion (see the "confusion check" column and the last
 section). Third draft: the owner's decisions are applied (section 6).
@@ -106,7 +110,7 @@ What each rule rests on. `ADOC` is `https://raw.githubusercontent.com/ansible/an
 
 ## 2. Inventory and proposals
 
-### 2.1 Roles (29 today, 32 after the split and the two new roles)
+### 2.1 Roles
 
 "Runs" says where: **gw** = gateway (site.yml), **web** = web tier (web.yml), **CI** = the image build (`ci-nfsroot*.yml`; `chroot` = inside the root through the chroot connection).
 
@@ -632,9 +636,9 @@ Each step is one small PR that stands alone and is based on main. **One role per
 | # | PR | contents | blast |
 |---|---|---|---|
 | 1 | naming conventions + guard | add section 1 to CLAUDE.md; add `tasks/retired-vars.yml` with an empty map and import it in every entry playbook (section 4); add the inventory-prefix test (decision 16) with an allow-list of today's 12 offenders (`firewall_dns_query_sources`, `firewall_internal_networks`, `firewall_rules`, `fixpi_generate_host_keys`, `fixpi_server_monitor`, `img_host`, `img_name`, `img_path`, `nfs_root`, `ttsite_certbot`, `ttsite_domain`, `webrtc_additional_hosts`), which later steps empty | X C (base stage rebuild: the stage playbooks import the guard) |
-| 2 | delete dead site tasks | `site/tasks/{pib,js_player,pibdemos,pibup,pibfpgas,switch}.yml`; fold `index.yml` | X |
-| 3 | delete dead onpi tasks | `onpi/tasks/{arty_*,tmux,pistat}.yml` | C (new image, no content change) |
-| 4 | delete dead inventory | orphan host_vars, `[pxe]` group, the unused vars in 2.5.1 (incl. `domain`), `nspawn_pi_sshd_port`, unused pxe handlers + `interfaces-static.j2`, wssh gunicorn copies, verify-pi's dead `:pi` | X |
+| 2 (done) | delete dead site tasks | `site/tasks/{pib,js_player,pibdemos,pibup,pibfpgas,switch}.yml`; fold `index.yml` | X |
+| 3 (done) | delete dead onpi tasks | `onpi/tasks/{arty_*,tmux,pistat}.yml` | C (new image, no content change) |
+| 4 (done) | delete dead inventory | orphan host_vars, `[pxe]` group, the unused vars in 2.5.1 (incl. `domain`), `nspawn_pi_sshd_port`, unused pxe handlers + `interfaces-static.j2`, wssh gunicorn copies, verify-pi's dead `:pi` | X |
 | 5 (done) | delete dead fixpi code | `resolve.conf.j2` + its task + its `nfsroot_manifest.py` entry (decision 8); `eth1.conf`; `manage.yml` + the stub scripts; the sshswitch task; `verify/pi.yml`. **Keep a task that installs `chroot-mount-pi-fs.bash`** (move it out of `manage.yml`): the CI build's useradd, nfs-common and sunxi tasks call it from `PATH`. Drop the `maintenance.sh`/`production.sh` checks from `verify/main.yml`, or verify-server fails on the fresh VM | C |
 | 5a | handler bug fixes + test (decision 15) | a bug-fix PR, before any handler is renamed: `site`'s "Reload nginx" → `state: reloaded`; `cam_pi`'s "Reload-systemd" takes onpi's `command` body; `site`'s "Restart dnsmasq" gets its `state: restarted` back; add `tests/test_handler_names.py` (2.6) | C (new image: `cam_pi` is an image input) |
 | 6 | handler names | the 2.6 renames, including `Reload sshd` in `sshd` and the two `apt_cache` names without their suffix | X |
@@ -644,7 +648,7 @@ Each step is one small PR that stands alone and is based on main. **One role per
 | 10 | `wssh` → `webssh` | role only; the unit stays `wssh` | X |
 | 11 | `netif` → `nics` | | X |
 | 12 | `nfs` → `nfs_server` | | X |
-| 13 | (dropped) | PR #45 moves chrony out of `pxe` into `timesync` and lands before step 14 (decision 11) | – |
+| 13 | (dropped) | PR #45 was to move chrony out of `pxe` into `timesync` before step 14 (decision 11). It is closed, so chrony is still in `pxe`: issue #320 | – |
 | 14 | `pxe` → `dnsmasq` | + `dhcp_range`, `pxe_test_clients`; the `send_stat.conf` drop-in task moves in from `site/tasks/pistat.yml`, and `site`'s "Restart dnsmasq" handler goes (decision 19) | D |
 | 15 | `site` → `website` | + `site_*` → `website_*`, `static_dir` → `django_static_dir`, group_vars `site.yml` → `website.yml`, task files; `website_poe_package_override` commented out in the defaults | D C |
 | 16 | `ttsite` → `tt_website` | + `ttsite_*`, `ttsite_domain` → `tt_fqdn`, drop `ttsite_pi_network`; `tt-boards.yaml.j2` moves to `ansible/templates/`, its three readers use the bare name, and `nfsroot_inputs.py` INPUTS follows (decision 19) | D C |

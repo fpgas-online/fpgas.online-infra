@@ -1,7 +1,7 @@
 # CI-built Pi NFS root published to GHCR — design
 
 **Date:** 2026-08-31
-**Status:** Implemented; kept as a record (merged 2026-12-12). The build is `.github/workflows/nfsroot-build.yml` and `ansible/ci-nfsroot.yml`, the gateway pulls the image through the `img` role, and Welland has run the pulled root since 2026-09-25. Where this text and the code disagree, the code is right.
+**Status:** Implemented; kept as a record. The build is `.github/workflows/nfsroot-build.yml` and `ansible/ci-nfsroot.yml`, the gateway pulls the image through the `img` role, and Welland has run the pulled root since 2026-09-25. Where this text and the code disagree, the code is right.
 **Related:** apt repo secretless pull model, PR #28 (Orange Pi netboot design), todo#4 (trixie upgrade)
 
 ## Problem
