@@ -1,0 +1,57 @@
+#!/usr/bin/python3
+"""Stands in for systemctl in a container without systemd: runs fpgas-gw as its unit says, and nginx."""
+import os
+import pathlib
+import pwd
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+words = [w for w in sys.argv[1:] if not w.startswith("-") and "State" not in w]
+verb, name = (words + ["daemon-reload"])[0], (words + [""])[1].removesuffix(".service")
+unit = pathlib.Path(f"/etc/systemd/system/{name}.service")
+pid_file, enabled = pathlib.Path(f"/run/{name}.pid"), pathlib.Path(f"/run/{name}.enabled")
+
+
+def running():
+    stat = pathlib.Path(f"/proc/{pid_file.read_text().strip()}/stat") if pid_file.exists() else pid_file
+    return stat.exists() and ") Z " not in stat.read_text()
+
+
+def start():
+    if name == "nginx":
+        return subprocess.run(["nginx"], check=True)
+    said = dict(re.findall(r"^(\w+)=(.*)$", unit.read_text(), re.M))
+    lines = pathlib.Path(said["EnvironmentFile"]).read_text().splitlines()
+    env = dict(shlex.split(line)[0].split("=", 1) for line in lines if not line.startswith("#"))
+    user, state = pwd.getpwnam(said["User"]), "/var/lib/" + said["StateDirectory"]
+    os.makedirs(state, exist_ok=True)
+    os.chown(state, user.pw_uid, user.pw_gid)
+    with open("/run/fpgas-gw.log", "a") as log:
+        process = subprocess.Popen(shlex.split(said["ExecStart"]), env=env | {"PATH": os.environ["PATH"]}, user=user.pw_uid,
+                                   group=user.pw_gid, extra_groups=[], start_new_session=True, stdout=log, stderr=log)
+    pid_file.write_text(str(process.pid))
+
+
+if verb in ("stop", "restart") and running():
+    os.kill(int(pid_file.read_text()), signal.SIGTERM)
+    while running():
+        time.sleep(0.1)
+if verb in ("start", "restart", "reload") and not running():
+    start()
+elif verb == "reload":
+    sys.exit(subprocess.run(["nginx", "-s", "reload"]).returncode)
+elif verb == "enable":
+    enabled.touch()
+elif verb == "disable":
+    enabled.unlink()
+elif verb == "is-enabled":
+    sys.exit(0 if enabled.exists() else 1)
+elif verb == "show":
+    print("LoadState=loaded\n" if "-p" not in sys.argv else "", end="")
+    print(f"ActiveState={'active' if running() else 'inactive'}\nUnitFileState={'enabled' if enabled.exists() else 'disabled'}")
+elif verb == "reset-failed":
+    sys.exit(f"Unit {name}.service not loaded.")
