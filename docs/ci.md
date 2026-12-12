@@ -59,8 +59,9 @@ GitHub starts scheduled runs late and skips many. Do not count on a particular h
 |---|---|
 | `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository. Then run `uv run ansible-galaxy collection install -r requirements.yml` once, and `uv run ansible-lint` in `ansible/`. Without the collections `ansible-lint` leaves playbooks out and can pass here while CI fails. |
 | `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. In CI a skipped test fails the job. |
+| `nfsroot / stages` or `nfsroot / build`, at "Set up the build" | If the log says `This runner cannot run 32-bit ARM programs`, GitHub gave the job a machine without 32-bit support: run the failed job again. |
 | `nfsroot / stages` | The job log. It downloads Raspberry Pi OS and its packages: if a server did not answer, run it again. |
-| `nfsroot / build` | The failed Ansible task in the job log. If it says `Exec format error`, GitHub gave the job a machine that cannot run 32-bit code: run the failed job again ([issue 329](https://github.com/fpgas-online/fpgas.online-infra/issues/329)). |
+| `nfsroot / build` | The failed Ansible task in the job log. |
 | `Server + Pi PXE Boot`, at "Install qemu-rpi packages" | The log names the installed version and the fix it lacks: the package repository of [rpi-qemu](https://github.com/fpgas-online/rpi-qemu) has an older build, or did not answer. |
 | `Server + Pi PXE Boot`, while `site.yml` runs | The failed Ansible task in the job log. If it is the image fetch, look at `nfsroot / build` first. |
 | `Server + Pi PXE Boot`, after that | The end of the job log has the last lines of each serial console: the gateway's, the Pi's and its boot loader's. The whole consoles are in the run's `serial-logs` artifact. |

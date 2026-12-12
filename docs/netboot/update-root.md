@@ -34,7 +34,9 @@ $ # the Pis that answer: the gateway's neighbour entries on the per-port interfa
 $ ssh <you>@gw.welland.fpgas.online "ip -4 neigh show | grep -E ' dev v2[0-9]+ ' | grep -v FAILED"
 ```
 
-Then run `verify-pi.yml` on those addresses (step 5) and keep its output.
+Then run `verify-pi.yml` on those addresses (step 5) and keep its output. Run it from the commit the served root
+was deployed with, not from today's `main`: a check that the served root does not meet yet stops the run on
+every Pi, and the checks after it are skipped.
 
 ## 2. Choose the image and pin it
 
@@ -101,5 +103,6 @@ fails rather than passing. Compare with the results from step 1: a board that fa
 
 ## To go back
 
-Run step 3 again with the digest you wrote down in step 1; the Pis reboot onto it the same way. This has
-not been done at welland yet: every update so far went forward.
+Run step 3 again with the digest you wrote down in step 1; the Pis reboot onto it the same way. Check them with
+`verify-pi.yml` from the same commit as in step 1. Going back has not been done at welland yet: every update so
+far went forward.
