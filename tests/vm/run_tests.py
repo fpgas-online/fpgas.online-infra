@@ -139,6 +139,9 @@ def piroot_check(server: VMManager, key_path: Path, present: bool) -> bool:
     return True
 
 
+PASSWORD_LOGIN_ATTEMPTS = 3
+
+
 def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump: str) -> bool:
     """Log in to the Pi as `pi` with the shared password, as the web terminal does.
 
@@ -147,24 +150,40 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     above says nothing about that path -- useradd creates the account with
     its password locked, and only fixpi/userconf.yml writing the hash into
     the NFS root makes it usable.
+
+    The emulated Pi is slow, and verify-pi loads it at the same time: each
+    step gets 60 s (paramiko's default for the banner is 15 s), and a
+    connection that breaks is tried again. A refused password is not.
     """
-    sock = open_proxied_socket(proxy_jump, key_path, host, 22)
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    try:
-        client.connect(
-            host, port=22, username="pi", password=password,
-            look_for_keys=False, allow_agent=False,
-            timeout=5, auth_timeout=10, sock=sock,
-        )
-    except paramiko.ssh_exception.AuthenticationException as exc:
-        print(f"[pi] password login as pi FAILED: {exc}")
-        return False
-    _in, out, _err = client.exec_command("id -un", timeout=30)
-    who = out.read().decode(errors="replace").strip()
-    client.close()
-    print(f"[pi] password login as pi OK (id -un: {who})")
-    return who == "pi"
+    for attempt in range(1, PASSWORD_LOGIN_ATTEMPTS + 1):
+        sock = None
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            sock = open_proxied_socket(proxy_jump, key_path, host, 22)
+            client.connect(
+                host, port=22, username="pi", password=password,
+                look_for_keys=False, allow_agent=False,
+                banner_timeout=60, auth_timeout=60, sock=sock,
+            )
+            _in, out, _err = client.exec_command("id -un", timeout=60)
+            who = out.read().decode(errors="replace").strip()
+        except (paramiko.SSHException, OSError, EOFError) as exc:
+            # paramiko raises AuthenticationException for a connection lost
+            # during the login too: only on a live one did the Pi refuse.
+            if isinstance(exc, paramiko.AuthenticationException) and client.get_transport().is_active():
+                print(f"[pi] password login as pi FAILED: {exc}")
+                return False
+            print(f"[pi] password login as pi: no answer on attempt {attempt} of "
+                  f"{PASSWORD_LOGIN_ATTEMPTS}: {type(exc).__name__}: {exc}")
+        else:
+            print(f"[pi] password login as pi OK (id -un: {who})")
+            return who == "pi"
+        finally:
+            client.close()
+            if sock is not None:
+                sock.get_transport().close()  # the connection to the jump host
+    return False
 
 
 def run_ansible(playbook: str | Path, inventory: Path, limit: str, extra_args: list[str] | None = None,
