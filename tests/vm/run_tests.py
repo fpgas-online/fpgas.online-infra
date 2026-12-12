@@ -24,6 +24,7 @@ from tests.vm.cloud_init import create_seed_iso
 from tests.vm import pi_network
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
+from tests.vm.ssh_command import exit_status
 from tests.vm.vswitch import AccessPortSwitch
 from tests.vm.vm_manager import (
     DEBIAN_CLOUD_URL,
@@ -345,7 +346,7 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
         ssh = server.wait_for_ssh(port=SSH_PORT, key_path=key_path, timeout=300)
         _in, out, _err = ssh.exec_command("cloud-init status --wait", timeout=600)
         status = out.read().decode(errors="replace").strip()
-        rc = out.channel.recv_exit_status()
+        rc = exit_status(out.channel, 60)
         ssh.close()
     except TimeoutError:
         print("ERROR: Server VM SSH did not become available.")
@@ -613,7 +614,7 @@ def server_run(server: VMManager, key_path: Path, cmd: str, timeout: int = 120) 
     ssh = server.wait_for_ssh(port=SSH_PORT, key_path=key_path)
     try:
         _in, out, err = ssh.exec_command(cmd, timeout=timeout)
-        rc = out.channel.recv_exit_status()
+        rc = exit_status(out.channel, timeout)
         return (f"rc={rc}\n{out.read().decode(errors='replace')}"
                 f"{err.read().decode(errors='replace')}")
     finally:
@@ -637,8 +638,8 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
     """A function running a shell command on the Pi as pi; returns rc + stdout + stderr.
 
     One ssh connection, kept: each handshake with the emulated Pi takes tens of
-    seconds. A command whose connection broke (the cable was out) reconnects
-    and runs once more."""
+    seconds. A command whose connection broke (the cable was out), or that has
+    not ended within its timeout, reconnects and runs once more."""
     held = {}
 
     def run(cmd: str, timeout: int = 180) -> str:
@@ -648,7 +649,7 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
                                               proxy_jump=proxy, timeout=300)
             try:
                 _in, out, err = held["ssh"].exec_command(cmd, timeout=timeout)
-                rc = out.channel.recv_exit_status()
+                rc = exit_status(out.channel, timeout)
                 return (f"rc={rc}\n{out.read().decode(errors='replace')}"
                         f"{err.read().decode(errors='replace')}")
             except (paramiko.SSHException, OSError, EOFError):
