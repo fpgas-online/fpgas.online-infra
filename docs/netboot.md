@@ -277,7 +277,7 @@ The `noauto` on `/boot/firmware` has consequences all over the build: [What is i
 A Pi never runs without that layer. Debian's `overlayroot` starts the system on the read-only root when it cannot make
 the layer, so a script of ours runs after it in the initramfs (`fpgas-overlay-required`, installed by `onpi`). It
 writes what is wrong to the console and, on a Raspberry Pi, the network log, and restarts the board.
-The root build fails if any kernel's initramfs would not run it (`nfsroot-kernels check-links`, `roles/nspawn_pi`).
+The root build fails if the root has this script and any kernel's initramfs would not run it (`nfsroot-kernels check-links`, `roles/nspawn_pi`).
 
 Automation has to account for this. The hardware verification script in `fpgas.online-test-designs` power-cycles a
 Pi to recover a Fomu whose DFU bootloader has timed out, and after the Pi comes back (roughly two minutes) it

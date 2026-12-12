@@ -468,9 +468,10 @@ def test_drop_ins_are_compared_too(tmp_path):
     assert len(problems) == 1 and "missing ['11-eth-uplink.link.d/mtu.conf']" in problems[0], problems
 
 
-def test_initramfs_contents_unpacks_with_the_roots_own_tools(tmp_path, monkeypatch):
+@pytest.mark.parametrize("early", [True, False])
+def test_initramfs_contents_unpacks_with_the_roots_own_tools(tmp_path, monkeypatch, early):
     """unmkinitramfs runs in the chroot, into a directory under the root's /tmp that is gone afterwards;
-    the main archive is read from <dir>/main when early archives come first."""
+    the main archive is read from <dir>/main when early archives come first, and from <dir> when none do."""
     (tmp_path / "root" / "tmp").mkdir(parents=True)
     calls = []
 
@@ -481,10 +482,12 @@ def test_initramfs_contents_unpacks_with_the_roots_own_tools(tmp_path, monkeypat
         calls.append(cmd)
         assert cmd[:2] == ["chroot", str(tmp_path / "root")] and cmd[2] == "unmkinitramfs"
         out = tmp_path / "root" / cmd[4].lstrip("/")
-        (out / "early" / "kernel").mkdir(parents=True)
-        (out / "main" / "usr/lib/systemd/network").mkdir(parents=True)
-        (out / "main" / "usr/lib/systemd/network" / "11-eth-uplink.link").write_bytes(UPLINK_LINK)
-        add_image_scripts(out / "main", {"init-bottom/ours": b"#!/bin/sh\n"}, runs=["init-bottom/ours"])
+        main = out / "main" if early else out
+        if early:
+            (out / "early" / "kernel").mkdir(parents=True)
+        (main / "usr/lib/systemd/network").mkdir(parents=True)
+        (main / "usr/lib/systemd/network" / "11-eth-uplink.link").write_bytes(UPLINK_LINK)
+        add_image_scripts(main, {"init-bottom/ours": b"#!/bin/sh\n"}, runs=["init-bottom/ours"])
         return Result()
 
     monkeypatch.setattr(nk.subprocess, "run", fake_run)
