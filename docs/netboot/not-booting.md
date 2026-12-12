@@ -48,17 +48,17 @@ so means the Pi is rebooting in a loop: the kernel starts and something later fa
 The kernel sends its log to the gateway over UDP while it boots ([The kernel command
 line](../netboot.md#the-kernel-command-line)). The gateway stores it, one file for each address:
 `/var/log/netconsole/<Pi address>.log`. The Pi on switch 2, port 46 is `10.21.2.46`. On the gateway, follow its file
-while you power-cycle it:
+while you power-cycle it (`-F` waits for the file if the Pi has none yet):
 
 ```console
-$ tail -f /var/log/netconsole/10.21.2.46.log
+$ tail -F /var/log/netconsole/10.21.2.46.log
 ```
 
 Each line starts with the gateway's time, to the microsecond and with the offset from UTC, and then has the kernel's
 own text. The Pi's clock is not set that early, so the time is when the gateway received the line.
 
 The file holds that day's earlier boots on the port too. To read one boot, print the lines from the time you powered the
-Pi, here 09:30 on 18 October 2026:
+Pi, by the gateway's clock. Here that is 09:30 on 18 October 2026:
 
 ```console
 $ awk '$1 >= "2026-10-18T09:30"' /var/log/netconsole/10.21.2.46.log
@@ -68,7 +68,7 @@ $ awk '$1 >= "2026-10-18T09:30"' /var/log/netconsole/10.21.2.46.log
   `10.21.2.46.log.1`, the others compressed.
 - **No file, or no new lines:** the kernel did not start, or its network did not come up. Go back to
   [step 2](#2-did-it-fetch-its-files), or read the [USB-C console](#4-a-console-on-the-pis-usb-c-port-pi-4-and-pi-5).
-- **No new lines from any Pi:** the receiver stopped. `sudo systemctl status netconsole-recv` says whether it runs,
+- **No new lines from any Pi:** the receiver stopped. It listens on `10.21.0.1`, UDP port 6666. `sudo systemctl status netconsole-recv` says whether it runs,
   and `sudo journalctl -u netconsole-recv` says why not. A Pi that floods the log until its file is 100 MB is named
   there too.
 

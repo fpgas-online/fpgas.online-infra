@@ -3,7 +3,7 @@
 **You operate the welland fleet and need a Pi with nothing locked: to flash its bootloader EEPROM, use its Wi-Fi
 or Bluetooth, or change a board's SPI flash.** Plug the Pi into **port 1 of either fleet switch** and power it
 (or power-cycle that port). It boots the fleet's root with the restrictions below lifted (the table says which,
-and the one that does not lift on a locked Pi 5), and the site never offers it to visitors: its page and its dashboard row say **failed, setup port**. Move it to any other port and its
+and the one that is not expected to lift on a locked Pi 5), and the site never offers it to visitors: its page and its dashboard row say **failed, setup port**. Move it to any other port and its
 next boot is a normal fleet boot again; nothing it did on port 1 stays on the Pi except what was written to its
 EEPROM or to a board's flash.
 
@@ -42,7 +42,7 @@ fleet's tree. dnsmasq's per-interface `tftp-root` is what gives the port its own
 | Wi-Fi off: `dtoverlay=disable-wifi` (wlan0 never appears) | `config.txt`, `roles/fixpi/tasks/tweeks.yml` | Line left out: wlan0 appears |
 | Bluetooth off: `dtoverlay=disable-bt` | `config.txt`, `tweeks.yml` | Line left out. On a Pi 3B+ or Pi 4 Bluetooth then has the PL011 UART, and the header UART (the mini UART) stays off, because `enable_uart` is unset and defaults to 0 when the mini UART is the primary UART (Raspberry Pi `config.txt` documentation). A Pi 5's header UART (`dtoverlay=uart0-pi5`) is unchanged |
 | Radio soft block (rfkill) | Raspberry Pi OS's saved rfkill state, restored by `systemd-rfkill` | Not restored (`systemd.restore_state=0`); the udev rule `90-fpgas-setup-port-rfkill.rules` writes `soft=0` on each radio as it appears. `rfkill`, `iw` and `wpasupplicant` are in the root (every Pi's) |
-| Bootloader EEPROM write protection: `eeprom_write_protect=1` | `config.txt`, `tweeks.yml` | `eeprom_write_protect=0`. **Does not unlock a locked Pi 5:** see below |
+| Bootloader EEPROM write protection: `eeprom_write_protect=1` | `config.txt`, `tweeks.yml` | `eeprom_write_protect=0`. **Not expected to unlock a locked Pi 5:** see below |
 | Header SPI and I2C buses off (`dtparam=spi=on` and `dtparam=i2c_arm=on` are not set) | Raspberry Pi OS's `config.txt`, which the fleet serves as it is | Both added: `/dev/spidev0.*` and the header I2C bus appear |
 | Root, `sudo` | `roles/fixpi/tasks/netboot.yml` | Already unrestricted on every Pi: `pi ALL=(ALL) NOPASSWD: ALL`. Nothing to lift |
 | Device node owners and modes (I2C, GPIO, SPI) | Raspberry Pi OS's own; fpgas.online adds no udev rule (`roles/onpi/tasks/i2c.yml` only loads `i2c-dev`) | Not changed: `pi` reaches every node through `sudo`, as on every Pi |
@@ -56,7 +56,8 @@ fleet's tree. dnsmasq's per-interface `tftp-root` is what gives the port its own
 ## The Pi 5 bootloader EEPROM
 
 The setup port serves `eeprom_write_protect=0`, which keeps an unlocked Pi 5 unlocked. Do not expect it to unlock a
-Pi 5 that is already locked: one stayed locked through four starts with that setting. Check the Pi with the read-only
+Pi 5 that is already locked: one stayed locked through four starts with that setting. Nothing fpgas.online runs
+writes the flash's status register from Linux. Check the Pi with the read-only
 steps on [Raspberry Pi 5: check](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5-check.html). If it
 reads locked, upgrade it [with a card, by hand](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5-upgrade.html).
 

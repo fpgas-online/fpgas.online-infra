@@ -41,7 +41,8 @@ up for the life of a session, but never across a reboot.
 **Full power.** On a Pi 5 `usb_max_current_enable=1` lets the USB ports draw 1.6 A between them. Without it the limit
 is 600 mA, unless the power supply says it can give 5 A
 ([Raspberry Pi's power supply documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply)).
-A PoE HAT does not say that. A Pi 3B+ or a Pi 4 gives its USB ports 1.2 A with no setting, so nothing is set for them.
+The other way to set it, `PSU_MAX_CURRENT` in the bootloader EEPROM, is closed: the fleet's EEPROMs are locked.
+A Pi 3B+ or a Pi 4 gives its USB ports 1.2 A with no setting, so nothing is set for them.
 
 The setting raises the ports' limit, not what the PoE HAT can supply. A USB load near 1.6 A can pull the Pi's supply
 down. On the Pi, these say which limit is set and whether the supply dropped:
@@ -66,7 +67,7 @@ technical-debt notes (`TECHDEBT.md`, items 2 and 3) say why the value is contest
 marginal, and it may have helped a little. But one Pi with a camera fails with a camera error at 250 or at
 anything below 500, and `core_freq=500` fixed that. The note ends undecided: 500 might bring the PoE boot
 problem back, or the PoE problem might never have been real. The decision whether to set `core_freq=500` is
-therefore still open, and one of the two failure modes stays possible either way (`TECHDEBT.md`, read 2026-10-07).
+therefore still open, and one of the two failure modes stays possible either way (`TECHDEBT.md`).
 
 **Edits to the root itself.** `tweeks.yml` also edits the root, mostly to stop units failing where nobody can
 see them. It deletes `console-setup.service` from `multi-user.target.wants` (a failed console-setup on every

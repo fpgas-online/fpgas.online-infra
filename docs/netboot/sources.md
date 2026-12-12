@@ -31,4 +31,4 @@
 
 ## Related pages
 
-[Welland](https://docs.fpgas.online/en/latest/sites/welland.html) (tweed on trixie, Pi 5 console, stale NFS handles), [The ps1 gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html) (one trixie root), [Compute blades](https://docs.fpgas.online/en/latest/sites/ps1-boards.html) (`console=tty1` on the trixie root), [Packages](https://docs.fpgas.online/en/latest/packages.html).
+[Welland](https://docs.fpgas.online/en/latest/sites/welland.html) (tweed on trixie, Pi 5 console, stale NFS handles), [The ps1 gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html) (one trixie root), [ps1](https://docs.fpgas.online/en/latest/sites/ps1.html) (`console=tty1` on the trixie root), [Packages](https://docs.fpgas.online/en/latest/packages.html).

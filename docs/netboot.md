@@ -6,8 +6,7 @@ find out why a Pi does not boot, go to the pages listed under [The tasks](#the-t
 
 A fleet Pi boots from the network, not from an SD card. (The Orange Pis boot the same root by another route, through a hub host: [Orange Pi H3 hosts](https://docs.fpgas.online/en/latest/setup/orange-pi.html).) Its boot ROM asks for DHCP,
 fetches its firmware and kernel over TFTP, and mounts one shared, read-only NFS root from the site's gateway,
-with a tmpfs on top that is thrown away at every reboot. This page describes what fpgas.online-infra builds
-(main, read 2026-10-07). ps1's gateway was not built by it as it stands. The [ps1 site
+with a tmpfs on top that is thrown away at every reboot. This page describes what fpgas.online-infra builds. ps1's gateway was not built by it as it stands. The [ps1 site
 page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 provides.
 
 ## The tasks
@@ -69,7 +68,7 @@ On a MAC-table gateway, `/srv/tftp` holds one link per Pi serial number pointing
 (`roles/fixpi/tasks/netboot.yml`); adding a Pi means adding its entry to `switch.nos` in the gateway's
 `host_vars` and converging, so its link is made. `/srv/tftp` also holds a `bootcode.bin` link at the top, to the
 root's `boot/bootcode.bin`, because (the task's comment in `netboot.yml`) "pi netboot not too smart".
-Each entry in `switch.nos` is `{port, mac, sn, model, loc, cable_color}` (the shape in `host_vars/ps1.fpgas.online.yml`, main, read 2026-10-07).
+Each entry in `switch.nos` is `{port, mac, sn, model, loc, cable_color}`, as in `host_vars/ps1.fpgas.online.yml`.
 
 ## The kernel command line
 
@@ -125,7 +124,7 @@ It also puts the Pi 4's and Pi 5's USB-C port in gadget mode
 boot.
 
 The PS1 Compute Blades boot a separate trixie root and have `console=tty1` with `serial-getty@ttyAMA0` inactive:
-[Compute blades](https://docs.fpgas.online/en/latest/sites/ps1-boards.html) (from the earlier docs page, not re-checked).
+[the ps1 site page](https://docs.fpgas.online/en/latest/sites/ps1.html).
 
 <a id="the-network-after-boot"></a>
 ## The network after boot: systemd-networkd
@@ -261,21 +260,13 @@ The `noauto` on `/boot/firmware` has consequences all over the build: [What is i
 > including anything copied to `/home/pi`. A bitstream that loaded a minute ago fails to open after a reboot
 > because the file is not there any more: openFPGALoader prints `Open file … FAIL`. Copy it again.
 
-Automation has to account for this. The hardware verification script in `fpgas.online-test-designs` power-cycles a
-Pi to recover a Fomu whose DFU bootloader has timed out, and after the Pi comes back (roughly two minutes) it
-re-uploads every file, because the tmpfs is empty again, and re-runs its pre-test, because the `serial-getty` mask
-is lost too (from the earlier docs page, not re-checked).
+A script that power-cycles a Pi has to copy its files again and repeat its setup when the Pi is back.
 
 A Pi that booted before the root was replaced keeps file handles into the old files: every replaced file
 answers `Stale file handle` (`ESTALE`). That broke `dpkg-query`, and, since `authorized_keys` was among the
 replaced files, key-based SSH, on every board at once (measured on `pi-sw2-p33` at welland on 2026-09-24;
 `roles/nfsroot_generation/README.md`). A Pi has to reboot to use a new root: [Updating the NFS
 root](netboot/update-root.md) is how that happens.
-
-An earlier case: on 2026-08-30 an upgrade of `fpgas-online-cam` took the cameras off air on eleven boards with
-`ESTALE` on the replaced files, and days later the Tiny Tapeout hosts still had `dpkg-query` reporting a stale file
-handle. Only a reboot clears it. See [Known
-faults](https://docs.fpgas.online/en/latest/sites/welland.html) on the Welland page (from the earlier docs page, not re-checked).
 
 ## EEPROM write protect
 
@@ -305,7 +296,7 @@ The setting takes effect from the `config.txt` a board boots with: the fleet's s
 
 Values: `1` protects the whole flash, `0` clears the protection, `-1` (the default) does nothing. How to check
 a board and how to upgrade a locked one: [a Raspberry Pi 5](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5.html), [a Compute
-Module](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-compute-module.html), and [how the lock works](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom.html).
+Module](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-compute-module.html), and [how the lock works](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-lock.html).
 
 <a id="verify"></a>
 <a id="legitimately-updating-an-eeprom-later"></a>
