@@ -11,7 +11,7 @@
 # The result is in /run/fpgas-online/verify.json and is published as the fleet-event stage
 # `fpga-verified`; anything but "pass" leaves the unit failed. A Pi with no board attached reports
 # "missing": it still boots and takes ssh, so someone can log in and see why (fpgas-<board>-debug), but
-# the site does not offer it (site_require_fpga_verified).
+# the site does not offer it (it lists only Pis that registered, checked in and passed this boot).
 #
 # It replaces the Acorn-only fpgas-acorn-verify.service, whose check is now the Acorn module of
 # fpgas-verify (fpgas-online-acorn-tools), in the same run so no boot goes unchecked.
@@ -19,7 +19,7 @@
 # state: latest for the same reason as the JTAG tools in apt.yml: the dist-upgrade there never removes a
 # package, and the mode package depends on exactly its own version of each board's tools, and those on
 # exactly the bitstreams they were built with, so upgrading it moves them all. From the fpgas.online apt
-# repo, so onpi includes this with the fpgas-apt tag.
+# repo.
 #
 # The stopgap on main before this (roles/onpi/tasks/acorn.yml, 65c3a21a) pinned fpgas-online-acorn-tools
 # at 0.0.post621 and put a dpkg hold on it. A root built with that keeps the hold, and the mode package
@@ -41,6 +41,28 @@
   ansible.builtin.apt:
     name: "{{ onpi_fpga_verify_package }}"
     state: latest
+
+# fpgas-verify publishes its result only where configuration says so (the owner's rule of 2026-10-05:
+# "--no-publish should be the default when run manually, fpgas.online infrastructure should turn on /
+# provide the publish config"). The fleet's root says so here. The file must be in the root BEFORE a
+# package with that default is installed, or every board stops reporting and the site lists none; the
+# package that changes the default is released only after a root with this file is on the fleet.
+# A package that does not know the key ignores it.
+- name: Create the boot check's site configuration directory
+  ansible.builtin.file:
+    path: /etc/fpgas-verify
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Tell the boot check it runs on the fleet (publish its result)
+  ansible.builtin.copy:
+    src: etc/fpgas-verify/fleet.ini
+    dest: /etc/fpgas-verify/fleet.ini
+    owner: root
+    group: root
+    mode: "0644"
 
 # The mode package's postinst enables it too; this says so here, and verify-pi.yml asserts it.
 - name: Run the FPGA boot check on every boot

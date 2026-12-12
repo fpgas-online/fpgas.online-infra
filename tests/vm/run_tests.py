@@ -10,6 +10,8 @@ a diskless aarch64 Pi VM from the server, and verifies everything works.
 
 import argparse
 import concurrent.futures
+import os
+import shlex
 import subprocess
 import sys
 import time
@@ -19,6 +21,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
+from tests.vm import pi_network
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.vswitch import AccessPortSwitch
@@ -39,6 +42,8 @@ from tests.vm.vm_manager import (
 REPO_ROOT = Path(__file__).parent.parent.parent
 ANSIBLE_DIR = REPO_ROOT / "ansible"
 TEST_INVENTORY = REPO_ROOT / "tests" / "inventory" / "test-hosts"
+# The dry run of roles/server_user ahead of site.yml (see the playbook).
+SERVER_USER_CHECK = Path(__file__).parent / "server_user_check.yml"
 
 SSH_PORT = 2222
 # Switch 1, port 1: 2000 + 100*1 + 1 (see ansible/filter_plugins/port_vlans.py).
@@ -162,10 +167,12 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     return who == "pi"
 
 
-def run_ansible(playbook: str, inventory: Path, limit: str, extra_args: list[str] | None = None,
+def run_ansible(playbook: str | Path, inventory: Path, limit: str, extra_args: list[str] | None = None,
                 log_path: Path | None = None) -> int:
     """Run an ansible-playbook command and return exit code.
 
+    playbook is a name under ansible/, or a path to a harness playbook
+    elsewhere (its roles come from ansible/roles, via ANSIBLE_ROLES_PATH).
     With log_path the output goes to that file instead of stdout: used for a
     playbook that runs alongside another one, printed once it has finished.
     """
@@ -187,12 +194,13 @@ def run_ansible(playbook: str, inventory: Path, limit: str, extra_args: list[str
     print(f"\n{'='*60}")
     print(f"Running: {' '.join(cmd)}")
     print(f"{'='*60}\n")
+    env = {**os.environ, "ANSIBLE_ROLES_PATH": str(ANSIBLE_DIR / "roles")}
     # Open /dev/null for stdin to avoid Ansible's non-blocking IO detection issue
     if log_path is None:
-        return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
+        return subprocess.run(cmd, stdin=subprocess.DEVNULL, env=env).returncode
     with open(log_path, "w") as log:
         return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=log,
-                              stderr=subprocess.STDOUT).returncode
+                              stderr=subprocess.STDOUT, env=env).returncode
 
 
 def wait_for_pi_boot(pi: VMManager, timeout: int = 300) -> tuple[bool, str | None]:
@@ -381,15 +389,14 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
     # The key and become come from the inventory and ansible.cfg, as in
     # production (tests/inventory/group_vars/all/controller.yml names the
     # key generated above).
-    if args.skip_tags:
-        extra.extend(["--skip-tags", args.skip_tags])
 
     # A check-mode run of the server account role first: the rename is
     # pending, and --check must report it rather than fail (and change
     # nothing -- the rename check after site.yml proves the real run did
-    # the whole job).
+    # the whole job). A playbook of that one role, not a tagged web.yml
+    # (issue #157): see tests/vm/server_user_check.yml.
     if args.inventory != "production":
-        rc = run_ansible("web.yml", inventory, "test-vm", extra + ["--check", "--tags", "server_user"])
+        rc = run_ansible(SERVER_USER_CHECK, inventory, "test-vm", extra + ["--check"])
         if rc != 0 or not check_server_user_untouched(server, key_path):
             print(f"ERROR: the check-mode server_user run failed (rc={rc}) or changed the host")
             if not args.keep_vm:
@@ -428,7 +435,9 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
             server.cleanup()
         return None
 
-    if args.inventory != "production" and not check_server_user_rename(server, key_path):
+    if args.inventory != "production" and not (
+        check_server_user_rename(server, key_path) and check_jump_key_options(server, key_path)
+    ):
         if not args.keep_vm:
             server.shutdown()
             server.cleanup()
@@ -448,6 +457,14 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 # passwordless sudo (server_user_sudo), its authorized_keys lost the
 # unmanaged stale key, and its subuid/subgid ranges were renamed.
 SERVER_USER_OLD = "testuser"
+# fixpi_static_public_keys in tests/inventory/host_vars/test-vm.yml.
+STATIC_TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKMDhvQ0f6gGDiw1f0Dvj6Kk0CoVS9YGwCKsdPSXi8OD label-station-ci-test"
+# jump_test_key_line in tests/inventory/host_vars/test-vm.yml: the jump
+# account (roles/jump) must hold this exact line, options included.
+JUMP_TEST_LINE = (
+    'restrict,port-forwarding,permitopen="10.21.2.48:22" '
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKMDhvQ0f6gGDiw1f0Dvj6Kk0CoVS9YGwCKsdPSXi8OD label-station-ci-test"
+)
 SERVER_USER_NEW = "admin"
 SERVER_USER_RENAME_CHECK = f"""set -ex
 if getent passwd {SERVER_USER_OLD}; then echo "{SERVER_USER_OLD} still exists"; exit 1; fi
@@ -455,6 +472,11 @@ getent passwd {SERVER_USER_NEW} | grep -q ':/home/{SERVER_USER_NEW}:'
 pub=$(sudo cat /home/{SERVER_USER_NEW}/.ssh/id_rsa.pub)
 case "$pub" in *" pre-rename") ;; *) echo "keypair was regenerated: $pub"; exit 1;; esac
 sudo grep -qxF "$pub" /srv/nfs/rpi/bookworm/root/home/pi/.ssh/authorized_keys
+static={STATIC_TEST_KEY!r}
+sudo grep -qxF "$static" /srv/nfs/rpi/bookworm/root/home/pi/.ssh/authorized_keys || {{ echo "static key missing from home/pi"; exit 1; }}
+for other in root home/ansible; do
+  if sudo grep -qF "{STATIC_TEST_KEY.split()[1]}" /srv/nfs/rpi/bookworm/root/$other/.ssh/authorized_keys; then echo "static key in $other"; exit 1; fi
+done
 systemctl is-active server-user-probe.service
 test "$(ps -o user= -p "$(systemctl show -p MainPID --value server-user-probe.service)")" = {SERVER_USER_NEW}
 test "$(sudo -u {SERVER_USER_NEW} sudo -n id -un)" = root
@@ -486,7 +508,20 @@ def check_server_user_rename(server: VMManager, key_path: Path) -> bool:
     out = server_run(server, key_path, SERVER_USER_RENAME_CHECK)
     print(f"[server] server account rename check:\n{out}")
     if not out.startswith("rc=0\n"):
-        print("ERROR: the server account was not renamed in place")
+        print("ERROR: the server account rename or the root's static key check failed (see the output above)")
+        return False
+    return True
+
+
+def check_jump_key_options(server: VMManager, key_path: Path) -> bool:
+    """Check the jump account's authorized_keys holds the options-prefixed test line verbatim."""
+    out = server_run(
+        server, key_path,
+        f"set -e\nsudo grep -cxF {shlex.quote(JUMP_TEST_LINE)} /home/pi/.ssh/authorized_keys\n",
+    )
+    print(f"[server] jump account options line check:\n{out}")
+    if not out.startswith("rc=0\n") or out.splitlines()[1:2] != ["1"]:
+        print("ERROR: the jump account's authorized_keys does not hold the test line with its options exactly once")
         return False
     return True
 
@@ -562,6 +597,58 @@ SERVER_NET_DIAG = (
 )
 
 
+def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
+    """A function running a shell command on the Pi as pi; returns rc + stdout + stderr.
+
+    One ssh connection, kept: each handshake with the emulated Pi takes tens of
+    seconds. A command whose connection broke (the cable was out) reconnects
+    and runs once more."""
+    held = {}
+
+    def run(cmd: str, timeout: int = 180) -> str:
+        for attempt in (1, 2):
+            if "ssh" not in held:
+                held["ssh"] = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path,
+                                              proxy_jump=proxy, timeout=300)
+            try:
+                _in, out, err = held["ssh"].exec_command(cmd, timeout=timeout)
+                rc = out.channel.recv_exit_status()
+                return (f"rc={rc}\n{out.read().decode(errors='replace')}"
+                        f"{err.read().decode(errors='replace')}")
+            except (paramiko.SSHException, OSError, EOFError):
+                held.pop("ssh").close()
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
+
+    return run
+
+
+def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str, timeout: int = 1200) -> bool:
+    """Hard-reset the virtual Pi (QMP system_reset, as a PoE cycle does) and wait until it answers ssh with a boot
+    id other than `first`. The firmware netboots the same root again."""
+    print(f"[pi] second boot: resetting the Pi (boot {first})")
+    pi.monitor.command("system_reset")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(30)
+        try:
+            ssh = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path, proxy_jump=proxy, timeout=120)
+        except TimeoutError:
+            continue
+        try:
+            _in, out, _err = ssh.exec_command("cat /proc/sys/kernel/random/boot_id", timeout=60)
+            now = out.read().decode().strip()
+        finally:
+            ssh.close()
+        if now and now != first:
+            print(f"[pi] second boot: up as boot {now}")
+            return True
+    print(f"ERROR: the Pi did not come back with a new boot id within {timeout} s of the reset")
+    dump_pi_serial_logs(pi)
+    return False
+
+
 def start_pi(workdir: Path, switch: AccessPortSwitch) -> VMManager | None:
     """Power on the virtual Pi: it netboots from the server on its own.
 
@@ -584,6 +671,29 @@ def start_pi(workdir: Path, switch: AccessPortSwitch) -> VMManager | None:
             print(f"QEMU output:\n{pi.qemu_log.read_text(errors='replace')}")
         return None
     return pi
+
+
+def netconsole_log_arrived(server: VMManager, key_path: Path, pi_address: str, timeout: int = 120) -> bool:
+    """The gateway holds a non-empty netconsole log for the Pi at pi_address (kernel log over UDP).
+
+    netconsole_dir is the group variable in ansible/inventory/group_vars/all/netconsole.yml.
+    The Pi is already up, so its boot's datagrams have been sent; the wait only covers the
+    receiver's last writes. Fails loudly with the directory listing.
+    """
+    directory = yaml.safe_load((ANSIBLE_DIR / "inventory/group_vars/all/netconsole.yml").read_text())["netconsole_dir"]
+    path = f"{directory}/{pi_address}.log"
+    deadline = time.monotonic() + timeout
+    while True:
+        out = server_run(server, key_path, f"test -s {path} && tail -n 3 {path}")
+        if out.startswith("rc=0"):
+            print(f"[netconsole] {path} holds the Pi's kernel log:\n{out}")
+            return True
+        if time.monotonic() > deadline:
+            print(f"ERROR: no netconsole log for the Pi at {path} {timeout} s after it booted.")
+            print(server_run(server, key_path, f"ls -la {directory}; systemctl status netconsole-recv --no-pager; "
+                                               "journalctl -u netconsole-recv --no-pager -n 20"))
+            return False
+        time.sleep(5)
 
 
 def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
@@ -637,6 +747,15 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         pi.shutdown()
         return False
 
+    # The Pi's kernel sends its log by netconsole (netconsole=@/eth-uplink,@10.21.0.1/ on the
+    # command line) to the gateway's netconsole-recv. A line in <netconsole_dir>/<its address>.log
+    # is a Pi datagram that crossed the VLAN and the firewall's input chain, which the role's own
+    # probe (the gateway to itself, over lo) cannot show.
+    if not netconsole_log_arrived(server, key_path, pi_host):
+        dump_pi_serial_logs(pi)
+        pi.shutdown()
+        return False
+
     # The web terminal's login path (password, no key; see the docstring),
     # checked alongside verify-pi: both only read, and each SSH handshake
     # with the emulated Pi takes tens of seconds.
@@ -646,15 +765,40 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
 
     # Run verify-pi.yml against the running Pi (test-pi in the inventory).
     inventory = TEST_INVENTORY
-    extra = []
-    if args.skip_tags:
-        extra.extend(["--skip-tags", args.skip_tags])
-
-    rc = run_ansible("verify-pi.yml", inventory, "test-pi", extra)
+    rc = run_ansible("verify-pi.yml", inventory, "test-pi")
+    # Again the way an operator runs it on a live site (ansible/verify-pi.yml's
+    # usage): the Pi named only by its address, reached as the automation
+    # account through the gateway (-e verify_pi_via), with the site inventory
+    # loaded for the gateway. test-pi's host_vars do not apply to a bare
+    # address, so its one setting is passed along.
+    if rc == 0:
+        rc = run_ansible("verify-pi.yml", inventory, PI_ADDRESS, extra_args=[
+            "-i", f"{PI_ADDRESS},",
+            "-e", f"verify_pi_hosts={PI_ADDRESS}",
+            "-e", "verify_pi_via=test-vm",
+            "-e", "verify_pi_header_uart_console=true",
+        ])
     if not password_ok.result():
         print("ERROR: the pi user's password login failed -- the web terminal cannot log in.")
         rc = rc or 1
     pool.shutdown()
+    # What only a test can provoke (tests/vm/pi_network.py): renewals, a
+    # networkd restart, the gateway's DHCP down past the lease, the cable out.
+    first_boot = None
+    if rc == 0:
+        first_boot = pi_network.run(pi_shell(pi, pi_host, key_path, proxy),
+                                    lambda cmd: server_run(server, key_path, cmd, timeout=180),
+                                    pi.set_link, PI_ADDRESS,
+                                    lambda: pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else "")
+        if first_boot is None:
+            rc = 1
+    # A second boot of the same root, nothing changed between (fpgas.online-infra #271; decided 14 Oct 2026): the
+    # root is read-only NFS under a tmpfs overlay (overlayroot=tmpfs), so anything a first boot wrote is gone.
+    # verify-pi passing again proves no check rested on a write into the overlay.
+    if rc == 0 and not second_boot(pi, first_boot, pi_host, key_path, proxy):
+        rc = 1
+    if rc == 0:
+        rc = run_ansible("verify-pi.yml", inventory, "test-pi")
     if rc != 0:
         print(f"ERROR: verify-pi.yml failed with exit code {rc}")
         print("[server] network view of the Pi at failure:\n"
@@ -698,9 +842,6 @@ def main():
     parser.add_argument("--keep-vm", action="store_true", help="Don't teardown on success")
     parser.add_argument("--inventory", choices=["minimal", "production"], default="minimal")
     parser.add_argument("--vault-password-file", type=str, help="Vault password file for production inventory")
-    parser.add_argument("--skip-tags", type=str, default="",
-                        help="Comma-separated Ansible tags to skip (debugging only: CI skips nothing, "
-                             "so it runs exactly what a production deploy runs)")
     parser.add_argument("--ssh-to-server", action="store_true", help="Drop into SSH on server after setup")
     parser.add_argument("--ssh-to-pi", action="store_true", help="Drop into SSH on Pi via ProxyJump")
     args = parser.parse_args()

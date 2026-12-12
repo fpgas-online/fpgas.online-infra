@@ -14,8 +14,6 @@
     dest: /etc/systemd/system/gunicorn.service
     mode: "0644"
   notify: Restart django services
-  tags:
-    - django
 
 # The PoE views (fpgas-online-poe's snmp_switch, served by gunicorn) find the
 # per-port-VLAN switches through environment variables; see the template.
@@ -26,9 +24,19 @@
     state: directory
     mode: "0755"
   when: switches is defined
-  tags:
-    - django
-    - snmp
+
+- name: The per-port-VLAN switches and their communities (gunicorn and switch-poller)
+  ansible.builtin.template:
+    src: templates/poe.env.j2
+    dest: /etc/fpgas/poe.env
+    owner: root
+    group: root
+    mode: "0600"
+  when: switches is defined
+  no_log: true
+  notify:
+    - Restart django services
+    - Restart switch-poller
 
 - name: Tell gunicorn where the per-port-VLAN switches are (PoE control)
   ansible.builtin.template:
@@ -40,9 +48,6 @@
   notify:
     - Reload systemd
     - Restart django services
-  tags:
-    - django
-    - snmp
 
 - name: No per-port-VLAN switch drop-in on a legacy-scheme host
   ansible.builtin.file:
@@ -52,9 +57,6 @@
   notify:
     - Reload systemd
     - Restart django services
-  tags:
-    - django
-    - snmp
 
 - name: Enable services
   ansible.builtin.systemd:

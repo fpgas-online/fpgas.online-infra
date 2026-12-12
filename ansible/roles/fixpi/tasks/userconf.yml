@@ -25,8 +25,6 @@
   register: fixpi_pi_pw_hash
   changed_when: false
   no_log: true
-  tags:
-    - pipw
 
 - name: Check whether the NFS root already carries that hash
   ansible.builtin.command: grep -q -F "{{ user }}:{{ fixpi_pi_pw_hash.stdout }}:" "{{ nfs_root }}/root/etc/shadow"
@@ -34,8 +32,6 @@
   changed_when: false
   failed_when: fixpi_pi_pw_current.rc not in [0, 1]
   no_log: true
-  tags:
-    - pipw
 
 # Rewriting /etc/shadow replaces it (new inode). The running Pis mount this root
 # as the lower layer of an overlayroot over NFS, and their sshd keeps the
@@ -49,8 +45,6 @@
   when: fixpi_pi_pw_current.rc != 0
   register: fixpi_pi_pw_set
   no_log: true
-  tags:
-    - pipw
 
 # Inline, not a handler (noqa): a handler only runs if the rest of the play
 # succeeds, and this warning must not be lost when the shadow was replaced
@@ -61,8 +55,6 @@
       {{ nfs_root }}/root/etc/shadow was replaced. Every Pi booted from it
       now refuses SSH until rebooted: PoE-cycle their switch ports.
   when: fixpi_pi_pw_set is changed  # noqa: no-handler
-  tags:
-    - pipw
 
 # Nothing reads these: the RPi OS first-boot wizard that would apply
 # boot/userconf.txt is masked in the NFS root (netboot.yml), and password.txt
@@ -75,14 +67,16 @@
   with_items:
     - "{{ nfs_root }}/boot/userconf.txt"
     - "{{ nfs_root }}/root/etc/ssh/password.txt"
-  tags:
-    - pipw
 
+# Creates the marker if it is missing; an existing one keeps its times, so
+# the task reports ok (`state: touch` alone updates them on every run).
 - name: Enable sshd
   ansible.builtin.file:
     path: "{{ nfs_root }}/boot/ssh"
     state: touch
     mode: "0644"
+    access_time: preserve
+    modification_time: preserve
 
 - name: Get fixed sshswitch
   ansible.builtin.get_url:
@@ -97,12 +91,33 @@
     dest: "{{ nfs_root }}/root/etc/ssh/sshd_config.d/password.conf"
     mode: "0644"
 
+# What a visitor's ssh client shows before the password prompt. The board
+# pages tell visitors "password is in login banner", and until this file
+# existed the boards' sshd had no banner at all (#215). The console banner
+# above cannot be reused: it is written in getty's escapes (\n, \4) and
+# does not carry the password. Plain text, one fact per line; the
+# `password: <pw>` line is what the end-to-end tests read
+# (tests/test_fixpi_ssh_banner.py pins the shape). The password is public by
+# design: the site prints it too.
+#
+# Site layer, not the image: the password is this site's (pi_pw), and the
+# published image carries no site's password.
+- name: Ssh login banner with the user and password
+  ansible.builtin.template:
+    src: etc/ssh/sshd_banner.j2
+    dest: "{{ nfs_root }}/root/etc/ssh/sshd_banner"
+    mode: "0644"
+
+- name: Sshd shows the login banner
+  ansible.builtin.copy:
+    src: "files/etc/ssh/sshd_config.d/banner.conf"
+    dest: "{{ nfs_root }}/root/etc/ssh/sshd_config.d/banner.conf"
+    mode: "0644"
+
 - name: Generate ssh keys for server user
   ansible.builtin.user:
     name: "{{ user_name }}"
     generate_ssh_key: true  # This will not overwrite an existing SSH key.
-  tags:
-    - keys
 
 # 0700, like the ansible user's (ansible-home.yml) and the jump host's .ssh:
 # only the owner needs to list them. home/pi's is chowned to pi (uid 1000)
@@ -115,8 +130,6 @@
   with_items:
     - root
     - home/pi
-  tags:
-    - keys
 
 - name: Generate ssh keys for pi users pi and root
   community.crypto.openssh_keypair:
@@ -124,26 +137,17 @@
   with_items:
     - root
     - home/pi
-  tags:
-    - keys
 
 # Who may log in to the boards as pi and root: one exclusive write per file,
 # only when the key list changed (see authorized_keys.yml for why).
 - name: Write the NFS root's authorized_keys
-  ansible.builtin.include_tasks:
-    file: authorized_keys.yml
-    apply:
-      tags: [keys]
-  tags:
-    - keys
+  ansible.builtin.include_tasks: authorized_keys.yml
 
 - name: Set perms (use numeric UID — pi user is UID 1000 on RPi OS)
   ansible.builtin.file:
-    path: "/srv/nfs/rpi/{{ dist }}/root/{{ item }}/.ssh"
+    path: "{{ nfs_root }}/root/{{ item }}/.ssh"
     recurse: true
     owner: "1000"
     group: "1000"
   with_items:
     - home/pi
-  tags:
-    - keys

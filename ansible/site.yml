@@ -6,6 +6,14 @@
     # through the site apt proxy it configures.
     - apt_client
     - netif
+  tasks:
+    # Before any other role refreshes the package lists: this rewrites the
+    # gateway's own nfsroot-watchdog source, and until it has, that source
+    # may be one the site apt proxy refuses (tasks/install.yml).
+    - name: Install nfsroot-generation on the gateway
+      ansible.builtin.include_role:
+        name: nfsroot_generation
+        tasks_from: install.yml
 
 # The Pi NFS root image is several GB: start pulling it now (after netif,
 # which may reboot the server) so the download overlaps everything up to
@@ -20,7 +28,6 @@
       ansible.builtin.include_role:
         name: img
         tasks_from: prefetch.yml
-      tags: [img]
 
 - name: Configure the server services
   hosts: nbp
@@ -41,6 +48,9 @@
     # config into /etc/dnsmasq.d. It serves the root's boot/ dir, which nfs
     # has created (empty on a fresh server) and the last play fills.
     - pxe
+    # Receives the Pis' kernel logs (netconsole=@/eth-uplink,@10.21.0.1/ in the boot
+    # command line) into netconsole_dir, which the web tier below reads.
+    - netconsole
 
 - name: Configure USB hub power control
   hosts: uhubctl
@@ -67,27 +77,20 @@
       ansible.builtin.include_role:
         name: fixpi
         tasks_from: github_keys.yml
-        apply:
-          tags: [fixpi, keys]
-      tags: [fixpi, keys]
 
     # Hold the netbooted boards' self-reboot (nfsroot-watchdog, installed in
     # the root by roles/onpi) from here until nfsroot_generation below:
     # img, apt_cache and fixpi all change the root, and a board must never
-    # reboot into it half-built. Tagged always, so a tagged run takes it too.
+    # reboot into it half-built.
     # (The background pull started after netif only fills podman's store.)
     - name: Take the Pi NFS root update lock
       ansible.builtin.include_role:
         name: nfsroot_generation
         tasks_from: begin.yml
-        apply:
-          tags: [always]
-      tags: [always]
 
     - name: Extract the pulled Pi NFS root
       ansible.builtin.import_role:
         name: img
-      tags: [img]
 
     # A fresh extract restores the image's upstream apt sources; point
     # them back at this site's cache.
@@ -95,12 +98,10 @@
       ansible.builtin.import_role:
         name: apt_cache
         tasks_from: nfsroot.yml
-      tags: [apt-cache]
 
     - name: Apply the site layer to the NFS root
       ansible.builtin.import_role:
         name: fixpi
-      tags: [fixpi]
 
     # fixpi is the last task that writes into the root: bump the generation
     # if the root changed, then release the lock. The boards then reboot
@@ -110,9 +111,6 @@
     - name: Publish the new NFS root generation and release the lock
       ansible.builtin.include_role:
         name: nfsroot_generation
-        apply:
-          tags: [always]
-      tags: [always]
 
 # The Pi NFS root arrives prebuilt from GHCR via the img role (issue #34):
 # CI builds and publishes it (.github/workflows/nfsroot-build.yml), the
