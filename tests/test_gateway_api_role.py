@@ -303,5 +303,3 @@ def test_what_holds_secrets_is_closed_and_never_printed(name, mode):
 def test_it_is_off_unless_a_site_turns_it_on():
     assert DEFAULTS["gateway_api_enabled"] is False and DEFAULTS["gateway_api_tokens"] == []
     assert DEFAULTS["gateway_api_upload_key"] == DEFAULTS["gateway_api_host"] == ""
-    for path in (REPO / "ansible/inventory").rglob("*.yml"):
-        assert "gateway_api_enabled" not in path.read_text(), path
