@@ -6,23 +6,29 @@ Raspberry Pis will run it.** You need read access to the repository on GitHub, a
 Three things to know first:
 
 - A green pull request has been tested on a virtual gateway and a virtual Pi. Nothing real has changed.
-- A merge to `main` changes one thing by itself: which Pi image a deploy will fetch.
+- A merge to `main`, and each scheduled run of `main`, can change one thing by itself: which Pi image a deploy will
+  fetch.
 - The gateways and the Pis change only when somebody runs the playbook: [deploying](gateway/deploy.md) and
   [updating the NFS root](netboot/update-root.md).
 
 ## The jobs
 
-There are two workflows. Both run on every pull request and on every push to `main`. A new push to a pull request
-cancels the run before it.
+Two workflows run on every pull request to `main` and on every push to `main`. The second one also runs on a
+schedule, and by hand from the Actions page. They are on a pull request's **Checks** tab, and on the repository's
+[Actions page](https://github.com/fpgas-online/fpgas.online-infra/actions) for `main`. In the VM tests, a new push to
+a pull request cancels the run before it; runs on `main` do not cancel each other.
+
+A red job does not stop a merge: GitHub has no required checks on `main`. Merging only a green pull request is our
+rule.
 
 | Workflow | Job | What it does |
 |---|---|---|
-| [Lint](../.github/workflows/lint.yml) | `ansible-lint` | `yamllint`, then `ansible-lint`. Both block the merge. |
+| [Lint](../.github/workflows/lint.yml) | `ansible-lint` | `yamllint`, then `ansible-lint`. A finding of either fails the job. |
 | | `pytest` | The unit tests in `tests/`. |
 | [VM Integration Tests](../.github/workflows/vm-test.yml) | `nfsroot / stages` | Rebuilds the Raspberry Pi OS stages the image starts from. Only on schedules and from-scratch runs; otherwise "skipped", which is right. |
-| | `nfsroot / build` | Makes the Pi's NFS root from your checkout and publishes it as `ghcr.io/fpgas-online/nfsroot:ci-<run id>`. |
+| | `nfsroot / build` (this job and the one above are in [nfsroot-build.yml](../.github/workflows/nfsroot-build.yml)) | Makes the Pi's NFS root from your checkout and publishes it as `ghcr.io/fpgas-online/nfsroot:ci-<run id>`. |
 | | `Server + Pi PXE Boot` | Runs `site.yml` on a virtual gateway, which fetches that image. A virtual Pi netboots from it. Then both verify playbooks run. |
-| | `Promote to bookworm-armhf` | Only on `main`, and only when the two jobs above it passed: points the tag a deploy uses at this image. |
+| | `Promote to bookworm-armhf` | Only on `main`, and only when the two jobs above it passed: points the tag a deploy uses at this image. If a newer image already has the tag, the job passes and leaves it. |
 
 `build` and `Server + Pi PXE Boot` start together. The gateway's fetch retries until the image is there, so retries
 of that task in the log are normal while the build is running.
@@ -37,7 +43,7 @@ The build picks the first of these that applies:
 3. **Build from a stage.** The roles run on a fully upgraded Raspberry Pi OS. This happens when a warm build is not
    possible, and on clean builds.
 
-So a pull request that changes no image input still boots a real image, the one `main` would boot.
+So every pull request boots a complete image on the virtual Pi, also one that changes nothing in the image.
 
 ## Scheduled runs
 
@@ -51,12 +57,15 @@ GitHub starts scheduled runs late and skips many. Do not count on a particular h
 
 | What failed | Where to look |
 |---|---|
-| `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository, then `uv run ansible-lint` in `ansible/`. |
+| `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository. Then run `uv run ansible-galaxy collection install -r requirements.yml` once, and `uv run ansible-lint` in `ansible/`. Without the collections `ansible-lint` leaves playbooks out and can pass here while CI fails. |
 | `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. |
+| `nfsroot / stages` | The job log. It downloads Raspberry Pi OS and its packages: if a server did not answer, run it again. |
 | `nfsroot / build` | The failed Ansible task in the job log. |
+| `Server + Pi PXE Boot`, at "Install qemu-rpi packages" | The log names the version it needs: the package repository of [rpi-qemu](https://github.com/fpgas-online/rpi-qemu) has an older one, or did not answer. |
 | `Server + Pi PXE Boot`, while `site.yml` runs | The failed Ansible task in the job log. If it is the image fetch, look at `nfsroot / build` first. |
-| `Server + Pi PXE Boot`, after that | The end of the job log has the last lines of both serial consoles. The whole consoles are in the run's `serial-logs` artifact. |
+| `Server + Pi PXE Boot`, after that | The end of the job log has the last lines of each serial console: the gateway's, the Pi's and its boot loader's. The whole consoles are in the run's `serial-logs` artifact, which every run has. |
 | `Promote to bookworm-armhf`, cancelled | Nothing to do: a newer run took its place. |
+| `Promote to bookworm-armhf`, failed | The job log. The tag still points at the image before this one, so a deploy does not get this change until a later run passes. |
 
 To try the same image on your own machine, use the tag of the failed run:
 
@@ -69,5 +78,7 @@ The README says [what that needs installed](../README.md#test-qemu-vms).
 
 ## What CI does not test
 
-The virtual Pi has no FPGA board, no camera and no PoE switch behind it. A change to those parts is proven only on a
-real Pi, with `verify-pi.yml` after a deploy.
+- The tests of the command `nfsroot-generation` (`tests/test_nfsroot_generation.py`) are skipped in CI, because it
+  does not fetch the repository that has the command. Run them yourself if you change how the roles call it.
+- The virtual Pi has no FPGA board, no camera and no PoE switch behind it. A change to those parts is proven only on
+  a real Pi, with `verify-pi.yml` after a deploy.
