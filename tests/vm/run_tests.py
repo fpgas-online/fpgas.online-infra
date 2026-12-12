@@ -437,6 +437,7 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 
     if args.inventory != "production" and not (
         check_server_user_rename(server, key_path) and check_jump_key_options(server, key_path)
+        and check_cert_renewal(server, key_path)
     ):
         if not args.keep_vm:
             server.shutdown()
@@ -522,6 +523,40 @@ def check_jump_key_options(server: VMManager, key_path: Path) -> bool:
     print(f"[server] jump account options line check:\n{out}")
     if not out.startswith("rc=0\n") or out.splitlines()[1:2] != ["1"]:
         print("ERROR: the jump account's authorized_keys does not hold the test line with its options exactly once")
+        return False
+    return True
+
+
+# What a renewal does to the server, without Let's Encrypt: new files under
+# live/<name>/, then every executable in certbot's deploy hook directory. The
+# fingerprint nginx serves must still be the old one before the hooks run
+# (nothing else reloads nginx) and the new one after them (the old workers
+# may answer for a moment, hence the retries).
+CERT_RENEWAL_CHECK = """set -e
+name=test.fpgas.online
+live=/etc/letsencrypt/live/$name
+disk() { sudo openssl x509 -noout -fingerprint -sha256 -in $live/fullchain.pem; }
+served() { openssl s_client -connect 127.0.0.1:443 -servername $name </dev/null | openssl x509 -noout -fingerprint -sha256; }
+test "$(served)" = "$(disk)" || { echo "nginx does not serve the certificate on disk to begin with"; exit 1; }
+old=$(disk)
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=$name -keyout $live/privkey.pem -out $live/fullchain.pem
+test "$(served)" = "$old" || { echo "nginx changed its certificate before the hooks ran"; exit 1; }
+for hook in /etc/letsencrypt/renewal-hooks/deploy/*; do sudo "$hook"; done
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  if test "$(served)" = "$(disk)"; then echo "renewed certificate served after try $try"; exit 0; fi
+  sleep 1
+done
+echo "nginx still serves $(served), not the renewed $(disk)"
+exit 1
+"""
+
+
+def check_cert_renewal(server: VMManager, key_path: Path) -> bool:
+    """Check a renewed certificate reaches nginx through certbot's deploy hooks (issue #304)."""
+    out = server_run(server, key_path, CERT_RENEWAL_CHECK)
+    print(f"[server] certificate renewal check:\n{out}")
+    if not out.startswith("rc=0\n"):
+        print("ERROR: nginx does not serve a certificate certbot has renewed")
         return False
     return True
 
