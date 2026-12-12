@@ -140,6 +140,7 @@ def piroot_check(server: VMManager, key_path: Path, present: bool) -> bool:
 
 
 PASSWORD_LOGIN_ATTEMPTS = 3
+PASSWORD_LOGIN_STEP_TIMEOUT = 60  # seconds
 
 
 def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump: str) -> bool:
@@ -153,7 +154,8 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
 
     The emulated Pi is slow, and verify-pi loads it at the same time: each
     step gets 60 s (paramiko's default for the banner is 15 s), and a
-    connection that breaks is tried again. A refused password is not.
+    connection that breaks or stalls is tried again. A refused password is
+    not.
     """
     for attempt in range(1, PASSWORD_LOGIN_ATTEMPTS + 1):
         sock = None
@@ -164,14 +166,18 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
             client.connect(
                 host, port=22, username="pi", password=password,
                 look_for_keys=False, allow_agent=False,
-                banner_timeout=60, auth_timeout=60, sock=sock,
+                # with sock given, timeout limits the key exchange
+                timeout=PASSWORD_LOGIN_STEP_TIMEOUT, banner_timeout=PASSWORD_LOGIN_STEP_TIMEOUT,
+                auth_timeout=PASSWORD_LOGIN_STEP_TIMEOUT, sock=sock,
             )
-            _in, out, _err = client.exec_command("id -un", timeout=60)
+            _in, out, _err = client.exec_command("id -un", timeout=PASSWORD_LOGIN_STEP_TIMEOUT)
             who = out.read().decode(errors="replace").strip()
         except (paramiko.SSHException, OSError, EOFError) as exc:
-            # paramiko raises AuthenticationException for a connection lost
-            # during the login too: only on a live one did the Pi refuse.
-            if isinstance(exc, paramiko.AuthenticationException) and client.get_transport().is_active():
+            # paramiko raises AuthenticationException for a connection lost or
+            # stalled during the login too: the Pi refused only if the
+            # connection is alive and paramiko did not stop waiting.
+            if (isinstance(exc, paramiko.AuthenticationException) and client.get_transport().is_active()
+                    and str(exc) != "Authentication timeout."):
                 print(f"[pi] password login as pi FAILED: {exc}")
                 return False
             print(f"[pi] password login as pi: no answer on attempt {attempt} of "

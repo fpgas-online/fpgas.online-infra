@@ -209,7 +209,8 @@ def open_proxied_socket(
             timeout=5,
         )
         return proxy.get_transport().open_channel(
-            "direct-tcpip", (host, port), ("127.0.0.1", 0)
+            "direct-tcpip", (host, port), ("127.0.0.1", 0),
+            timeout=60,  # paramiko's default is an hour
         )
     except BaseException:
         proxy.close()
