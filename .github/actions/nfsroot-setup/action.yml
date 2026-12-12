@@ -1,7 +1,7 @@
 # The arm64 runner setup every nfsroot build job needs before it runs an
 # image-build playbook (nfsroot-build.yml's `stages` and `build` jobs):
-# a check that the machine can do the build, Python and Ansible with the pinned collections, and the two download
-# caches the build reads.
+# a check that the machine can do the build, Python and Ansible with the
+# pinned collections, and the two download caches the build reads.
 name: nfsroot build setup
 description: uv venv, Ansible collections, and the RasPiOS and deb caches
 
@@ -24,7 +24,7 @@ runs:
       run: |
         lscpu
         setarch linux32 true || {
-          echo "::error::This runner cannot run 32-bit ARM programs, which the Pi root build needs. Rerun the failed job: most of these machines can."
+          echo "::error::This runner cannot run 32-bit ARM programs, which the Pi root build needs. Rerun the failed job."
           exit 1
         }
 
