@@ -181,8 +181,9 @@
   when: switches is defined
 
 - name: Check the service that publishes the lease and netboot records is running, and its socket is there
-  ansible.builtin.command: systemctl is-active fpgas-gateway-publish.socket fpgas-gateway-publish.service
+  ansible.builtin.command: "systemctl is-active {{ item }}"  # one unit a call: with two, one active is enough for rc 0
   changed_when: false
+  loop: [fpgas-gateway-publish.socket, fpgas-gateway-publish.service]
   when: switches is defined
 
 - name: Check dnsmasq runs the lease event script and not send_stat.py

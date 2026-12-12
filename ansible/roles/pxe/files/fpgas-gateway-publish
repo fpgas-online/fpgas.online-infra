@@ -6,18 +6,22 @@ This service takes the records off it at once and publishes them one after anoth
 fpgas/<site>/gw/<kind> (site and broker address from /etc/fpgas/lease-events.conf).
 
 Every queue has an end: the socket's, the kernel's net.unix.max_dgram_qlen, and QUEUE records here. With a broker that
-hangs or is down, the records beyond that are dropped, and so is each one that could not be published in TIMEOUT
-seconds; both are written to stderr (the journal). The next renewal sends another lease record.
+hangs or is down, the oldest records beyond that are dropped, and so is each one that could not be published in
+TIMEOUT seconds; both are written to stderr (the journal). The next renewal sends another lease record.
 """
 
+import contextlib
 import ipaddress
 import json
+import os
 import queue
 import re
 import socket
 import subprocess
 import sys
 import threading
+import time
+import traceback
 
 EVENTS_CONF = "/etc/fpgas/lease-events.conf"
 MOSQUITTO_PUB = "/usr/bin/mosquitto_pub"
@@ -25,6 +29,7 @@ CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 KINDS = ("lease", "netboot")
 TIMEOUT = 3
 QUEUE = 1000
+SAY_EVERY = 60  # seconds between two lines about dropped records
 MAX_BYTES = 65536
 LISTEN_FD = 3  # systemd's first socket (sd_listen_fds(3))
 
@@ -71,32 +76,39 @@ def publish(site, broker, kind, record):
 
 
 def receive(sock, waiting):
-    """Take messages off the socket for ever; the ones that find `waiting` full are dropped and counted."""
-    dropped = 0
+    """Take messages off the socket for ever. With `waiting` full the oldest goes: the newest says what is true now."""
+    dropped, said = 0, -SAY_EVERY
     while True:
         data = sock.recv(MAX_BYTES)
         try:
-            waiting.put_nowait(parse(data))
+            message = parse(data)
         except ValueError as exc:
             say(f"ignored: {exc}")
-        except queue.Full:
-            dropped += 1
-            if dropped == 1 or dropped % QUEUE == 0:
-                say(f"{dropped} records dropped: {QUEUE} are waiting for the broker")
-        else:
-            if dropped:
-                say(f"taking records again after dropping {dropped}")
-                dropped = 0
+            continue
+        if waiting.full():
+            with contextlib.suppress(queue.Empty):  # the other thread took it meanwhile
+                waiting.get_nowait()
+                dropped += 1
+        waiting.put_nowait(message)  # this thread alone adds, so there is room
+        if dropped and time.monotonic() - said >= SAY_EVERY:
+            say(f"{dropped} records dropped: {QUEUE} were waiting for the broker")
+            dropped, said = 0, time.monotonic()
+
+
+def publish_all(waiting, site, broker):
+    """Publish for ever. An error nobody thought of ends the process, not this thread alone: systemd starts it again."""
+    try:
+        while True:
+            publish(site, broker, *waiting.get())
+    except BaseException:
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
 
 
 def serve(sock, site, broker):
     waiting = queue.Queue(QUEUE)
-
-    def publish_all():
-        while True:
-            publish(site, broker, *waiting.get())
-
-    threading.Thread(target=publish_all, daemon=True).start()
+    threading.Thread(target=publish_all, args=(waiting, site, broker), daemon=True).start()
     receive(sock, waiting)
 
 

@@ -53,17 +53,23 @@
     mode: "0755"
   notify: Restart fpgas-gateway-publish
 
-- name: Its units
+- name: Its unit
   ansible.builtin.copy:
-    src: "files/{{ item }}"
-    dest: "/etc/systemd/system/{{ item }}"
+    src: files/fpgas-gateway-publish.service
+    dest: /etc/systemd/system/fpgas-gateway-publish.service
     owner: root
     group: root
     mode: "0644"
-  loop:
-    - fpgas-gateway-publish.socket
-    - fpgas-gateway-publish.service
   notify: Restart fpgas-gateway-publish
+
+- name: Its socket's unit
+  ansible.builtin.copy:
+    src: files/fpgas-gateway-publish.socket
+    dest: /etc/systemd/system/fpgas-gateway-publish.socket
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the fpgas-gateway-publish socket
 
 - name: The socket and the service run, now and at every boot
   ansible.builtin.systemd:

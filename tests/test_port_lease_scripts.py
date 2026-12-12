@@ -440,9 +440,37 @@ def test_the_script_never_waits_for_a_broker_that_hangs(gateway_ports, gateway_s
     assert sorted(took)[len(took) // 2] < 0.005 and max(took) < 0.5  # the longest is the test machine's own pause
     err = capsys.readouterr().err
     if service == "running":
-        assert "records dropped: 50 are waiting for the broker" in err
+        assert err.count("records dropped: 50 were waiting for the broker") == 1  # once a minute, not once a record
     else:
         assert "kernel8.img 10.21.2.48 not published: [Errno 11]" in err
+
+
+def test_a_full_queue_keeps_the_newest_records(gateway_socket, monkeypatch):
+    go, sent = threading.Event(), queue.Queue()
+    monkeypatch.setattr(publisher, "QUEUE", 3)
+    monkeypatch.setattr(publisher, "publish", lambda site, broker, kind, doc: (sent.put(doc["n"]), go.wait(30)))
+    serve(gateway_socket)
+    event.hand_over("lease", {"n": 0})
+    assert sent.get(timeout=5) == 0  # this one is at the broker, the others wait
+    for n in range(1, 9):
+        event.hand_over("lease", {"n": n})
+        time.sleep(0.01)
+    time.sleep(0.2)
+    go.set()
+    assert [sent.get(timeout=5) for _ in range(3)] == [6, 7, 8]
+
+
+def test_an_error_nobody_thought_of_ends_the_service_not_one_thread(monkeypatch, capsys):
+    """Else the service would look alive and publish nothing; systemd starts it again."""
+    def broken(*args):
+        raise MemoryError("out of it")
+    exits = []
+    monkeypatch.setattr(publisher, "publish", broken)
+    monkeypatch.setattr(publisher.os, "_exit", exits.append)
+    waiting = queue.Queue()
+    waiting.put(("lease", {}))
+    publisher.publish_all(waiting, "welland", "10.21.0.1")
+    assert exits == [1] and "MemoryError: out of it" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("fault, says", [
