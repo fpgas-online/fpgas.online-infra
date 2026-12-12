@@ -52,7 +52,7 @@ GitHub starts scheduled runs late and skips many. Do not count on a particular h
 | What failed | Where to look |
 |---|---|
 | `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository, then `uv run ansible-lint` in `ansible/`. |
-| `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) has all of them. |
+| `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. |
 | `nfsroot / build` | The failed Ansible task in the job log. |
 | `Server + Pi PXE Boot`, while `site.yml` runs | The failed Ansible task in the job log. If it is the image fetch, look at `nfsroot / build` first. |
 | `Server + Pi PXE Boot`, after that | The end of the job log has the last lines of both serial consoles. The whole consoles are in the run's `serial-logs` artifact. |
