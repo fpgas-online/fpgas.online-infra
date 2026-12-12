@@ -13,6 +13,7 @@ import hashlib
 import importlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -66,11 +67,30 @@ def read_list(path, extra, override):
     return wanted
 
 
+def site_dirs():
+    return [Path(path) for path in sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})]
+
+
+def clear_what_a_killed_pip_left():
+    """pip renames what it replaces to `~...` until the new files are there, and writes RECORD last. Killed between the two, it leaves
+    the old package under that name, or a new one that no pip can uninstall. Without these the package counts as not
+    installed, and is installed again."""
+    for directory in site_dirs():
+        left = set(directory.glob("~*"))
+        left |= {info for info in directory.glob("*.dist-info") if not all((info / name).is_file() for name in ("METADATA", "RECORD"))}
+        for path in sorted(left):
+            print(f"{path}: left by a pip that was killed, removed")
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+
+
 def installed():
     """{name: [distributions]} of this virtualenv alone, without the pip that it was made with."""
     importlib.invalidate_caches()
     found = {}
-    for dist in distributions(path=sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})):
+    for dist in distributions(path=[str(path) for path in site_dirs()]):
         found.setdefault(canonicalize_name(dist.metadata["Name"]), []).append(dist)
     found.pop("pip", None)
     return found
@@ -136,6 +156,7 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)  # in order with pip's own output
 
     wanted = read_list(args.list, args.site, args.override)
+    clear_what_a_killed_pip_left()
     wrong, unlisted = differences(wanted)
     for name, what in wrong.items():
         print(f"{wanted[name][0]}: {what}")

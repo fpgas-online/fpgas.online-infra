@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -132,6 +133,27 @@ def test_what_was_changed_by_hand_is_put_back(venv, by_hand):
     by_hand(venv)
     assert venv.good() == "changed"
     assert venv.packages() == {"alpha==1.0"}
+    assert venv.good() == "unchanged"
+
+
+def rename_as_pip_does(packages):
+    for path in (packages / "alpha.py", packages / "alpha-1.0.dist-info"):
+        path.rename(path.with_name("~" + path.name[1:]))
+
+
+@pytest.mark.parametrize("killed, word", [
+    (lambda packages: shutil.copytree(packages / "alpha-1.0.dist-info", packages / "~lpha-1.0.dist-info"), "unchanged"),
+    (rename_as_pip_does, "changed"),
+    (lambda packages: (packages / "alpha-1.0.dist-info/RECORD").unlink(), "changed"),
+    (lambda packages: (packages / "alpha-1.0.dist-info/METADATA").unlink(), "changed"),
+], ids=["old one left", "new one not there yet", "new one without RECORD", "new one without METADATA"])
+def test_what_a_killed_pip_left_is_cleared_away(venv, killed, word):
+    venv.good("alpha==1.0")
+    (packages,) = (venv.root / "venv/lib").glob("*/site-packages")
+    killed(packages)
+    assert venv.good() == word
+    assert venv.packages() == {"alpha==1.0"}
+    assert not list(packages.glob("~*"))
     assert venv.good() == "unchanged"
 
 
