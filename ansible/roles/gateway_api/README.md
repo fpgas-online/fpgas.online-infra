@@ -38,7 +38,8 @@ gateway_api_tokens:
 ```
 
 Look at what a converge would do, then do it. `<digest>` is the image that the Pis run now. Without it the converge takes
-the newest one, and every board restarts. The first command shows it:
+the newest one, and every board restarts. With it they restart only if the site's own part of their root has changed on `main`
+([Deploying to a gateway](../../../docs/gateway/deploy.md)). The first command shows the digest:
 
 ```bash
 ssh <you>@<the gateway> cat /srv/nfs/rpi/bookworm/.image-digest
@@ -50,7 +51,8 @@ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
 
 Each "converge" below is the last of these commands.
 
-The service has no name yet, so it is on the gateway's loopback address only, and the role says so. Ask it there, with the
+The service has no name yet, so it is on the gateway's loopback address only, and the role says so. gunicorn, the switch
+poller and the fleet consumer restart once, because a comment in their `/etc/fpgas/poe.env` changes. Ask it there, with the
 token in the place of `<token>`:
 
 ```bash
@@ -73,6 +75,13 @@ Every board port of every switch is in the answer. `error` must be `null` for ea
 3. Converge. The role gets a certificate and installs the nginx site. If the name does not lead to the gateway, certbot
    fails and the converge stops there.
 4. From the web server: `curl -H "Authorization: Bearer <token>" https://gw-api.example.org/api/ports`
+
+**Who can still call it without being in `gateway_api_allow_from`:** whoever is logged in on the gateway, and whoever may forward a
+port through it. The `pi` login of [`jump`](../jump/tasks/main.yml) may (`AllowTcpForwarding yes`, with no `PermitOpen`), so
+`127.0.0.1:8090` is in its reach. Each still needs a token.
+
+The role lets nginx check its whole configuration at each converge. If nginx refuses it with the new site, the one from before comes back,
+or none is there, and the converge stops with nginx's reason.
 
 On port 80 every request but the certificate's is refused with a 403, not redirected: it has sent its token in clear.
 
@@ -140,10 +149,11 @@ ports. Switch each on from the site, delete `/var/lib/fpgas-gw/switch-on.json`, 
 |---|---|
 | the program | fpgas.online-gw's `main`, at each converge, in an environment of its own |
 | the switches and their ports | `/etc/fpgas/switches.yml`, which `switch_vlans` writes from `switches:` |
-| the switches' communities | the same `switches:`, in `/etc/fpgas-online/gw.env`, which only root can read |
+| the switches' communities | the same `switches:`, in `/etc/fpgas-online/gw.env`, which only root can read. While a switch is asked, the community is in the arguments of the SNMP program, where each user of the gateway can see it, as for the site |
 | the boards' console lines | `netconsole` |
 | releasing a port's DHCP leases | the script of `pxe`. To run it is the one right that the service's user has |
 | the boards' host key | the Pis' root, where `fixpi` makes it |
 
-A converge restarts the service when one of its files, its packages or the switches' file has changed. `web.yml` alone does not
-run this role.
+A converge restarts the service when one of its files, its packages or the switches' file is another than at its last start. The role
+writes that down in `/etc/fpgas-online/gw-started` once the service has answered, so a converge that stopped before the restart is
+made up for by the next. `web.yml` alone does not run this role.

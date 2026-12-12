@@ -20,12 +20,13 @@ gateway_api_venv: /opt/fpgas-gw/venv
 gateway_api_user: fpgas-gw
 
 # The service's public name, with a certificate of its own. It needs a public
-# DNS record first. Without a name there is no nginx site, and only this
-# machine can call the service.
+# DNS record first. Without a name there is no nginx site, and the service
+# is on the loopback address only.
 gateway_api_host: ""
 
 # The addresses (or networks) the web servers call from. With any, nginx
-# refuses every other caller. Empty: whoever has a token may call.
+# refuses every other caller. It says nothing about logins of the gateway that
+# forward a port to the service (README.md). Empty: whoever has a token may call.
 gateway_api_allow_from: []
 
 # Request the certificate. The VM test has no public DNS, so it follows

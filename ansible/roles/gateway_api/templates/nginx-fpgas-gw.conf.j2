@@ -13,6 +13,7 @@ server {
 
     # An error and not a redirect: a caller that comes here has sent its token in clear, and must be put right.
     location / {
+        client_max_body_size 0;  # else a large file gets a 413 in its place
         return 403;
     }
 }
