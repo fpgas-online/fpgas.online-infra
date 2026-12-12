@@ -55,15 +55,34 @@
 # --apply), 1 on error; check-mode-only rc 2 never happens here. The CLI
 # prints one line per pending/applied action, so non-empty stdout is the
 # reliable changed signal -- rc is not (see Task 6 CLI contract).
+#
+# The community is a secret. It goes to the tool over stdin: what is in `environment:` ends up on a command line, for
+# any process to read and for -vvv to print. The loop has the switches' numbers only, and the task is no_log, because a
+# result has the task's arguments in it. So the tool's own error is printed by the next task.
 - name: Converge switch VLAN config
-  ansible.builtin.command: >-
-    {{ switch_vlans_cli_venv }}/bin/fpgas-switch-setup --config /etc/fpgas/switches.yml
-    --switch {{ item.index }} --apply
-  loop: "{{ switches }}"
-  loop_control:
-    label: "switch {{ item.index }} ({{ item.mgmt_host }})"
-  environment:
-    FPGAS_SWITCH_COMMUNITY: "{{ item.snmp_rw_community }}"
+  ansible.builtin.shell:
+    cmd: >-
+      IFS= read -r FPGAS_SWITCH_COMMUNITY && export FPGAS_SWITCH_COMMUNITY &&
+      exec {{ switch_vlans_cli_venv }}/bin/fpgas-switch-setup --config /etc/fpgas/switches.yml --switch {{ item }} --apply
+    stdin: "{{ (switches | selectattr('index', 'equalto', item) | first).snmp_rw_community }}"
+  loop: "{{ switches | map(attribute='index') | list }}"
   register: switch_vlans_converge_result
-  changed_when: switch_vlans_converge_result.stdout | length > 0
+  changed_when: switch_vlans_converge_result.stdout | default('') | length > 0
+  failed_when: false
+  no_log: true
+  when: switches_manage | default(true)
+
+- name: Assert every switch was converged
+  ansible.builtin.assert:
+    that: switch_vlans_result.rc | default(1) == 0
+    fail_msg: >-
+      switch {{ switches[switch_vlans_n].index }} ({{ switches[switch_vlans_n].mgmt_host }}):
+      {{ (switch_vlans_result.stderr | default(switch_vlans_result.msg | default('did not run'), true))
+         | replace(switches[switch_vlans_n].snmp_rw_community, '[community]') }}
+  vars:
+    switch_vlans_result: "{{ switch_vlans_converge_result.results[switch_vlans_n] }}"
+  loop: "{{ switches | map(attribute='index') | list }}"
+  loop_control:
+    index_var: switch_vlans_n
+    label: "switch {{ item }}"
   when: switches_manage | default(true)
