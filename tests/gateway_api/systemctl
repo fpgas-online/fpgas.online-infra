@@ -17,7 +17,8 @@ pid_file, enabled = pathlib.Path(f"/run/{name}.pid"), pathlib.Path(f"/run/{name}
 
 
 def running():
-    stat = pathlib.Path(f"/proc/{pid_file.read_text().strip()}/stat") if pid_file.exists() else pid_file
+    pid = pid_file.read_text().strip() if pid_file.exists() else ""  # `nginx -t` leaves an empty file
+    stat = pathlib.Path(f"/proc/{pid or 'none'}/stat")
     return stat.exists() and ") Z " not in stat.read_text()
 
 

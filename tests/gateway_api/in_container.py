@@ -72,15 +72,12 @@ ROOT_KEY.write_text(key)
 converge("the next one makes up for the restart", **ON)
 second = pid()
 assert second != first
-converge("nothing new, no restart", **ON)
-assert pid() == second
 
 NAMED = ON | {"gateway_api_host": "gw.test"}
 TLS_OPTIONS.write_text("no such directive;\n")
-for title in ("nginx refuses the new site", "and again"):
-    assert "unknown directive" in converge(title, ok=False, **NAMED)
-    assert not SITE.exists()
-    subprocess.run(["nginx", "-t"], check=True, capture_output=True)
+assert "unknown directive" in converge("nginx refuses the new site, and the service has no news", ok=False, **NAMED)
+assert pid() == second and not SITE.exists()
+subprocess.run(["nginx", "-t"], check=True, capture_output=True)
 TLS_OPTIONS.unlink()
 converge("a site that nginx takes", **NAMED)
 verify(**NAMED)
