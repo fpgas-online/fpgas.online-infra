@@ -45,7 +45,7 @@ journal and the kernel log.
 - **Converge without rebooting anyone**: `-e nfsroot_generation_bump=never`.
   Boards keep their stale handles until they next reboot for another reason. The [board restart
   service](../fleet_watchdog/README.md) is not told about such an update. It only reports a board that then refuses
-  its login, and never restarts it.
+  its login, and never restarts it. If more than half of the boards refuse, it stops with an error.
 - **Force a fleet reboot**: `-e nfsroot_generation_bump=always`.
 - **Dry run on the boards**: `onpi_nfsroot_watchdog_dry_run: true` (roles/onpi).
 - **Hand edits in the chroot**: wrap them so the boards wait and then pick

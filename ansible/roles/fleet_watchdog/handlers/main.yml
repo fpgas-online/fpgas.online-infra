@@ -4,4 +4,5 @@
     name: fleet-watchdog
     state: restarted
     daemon_reload: true
-  when: fleet_watchdog_enabled
+  # A dry run before the first install: the unit is not there to restart.
+  when: fleet_watchdog_enabled and not (ansible_check_mode and __fleet_watchdog_unit is changed)
