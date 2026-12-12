@@ -2,7 +2,7 @@
 
 **You operate the welland fleet and want to know how its Orange Pi boards boot and which board is on which
 port.** To read a board's console, recover one or add one, use the pages under [The tasks](#the-tasks). These
-hosts are meant to carry FPGA boards; in October 2026 they had none. Until one is found on a host, [the site's Pi
+hosts are meant to carry FPGA boards and have none. Until one is found on a host, [the site's Pi
 list](https://welland.fpgas.online/fleet/) shows the host as needing attention.
 
 ## The tasks
