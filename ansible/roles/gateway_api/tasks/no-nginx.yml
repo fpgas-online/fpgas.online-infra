@@ -3,4 +3,12 @@
   ansible.builtin.file:
     path: /etc/nginx/sites-enabled/fpgas-gw.conf
     state: absent
-  notify: Reload nginx (gateway_api)
+  register: __gateway_api_no_site
+
+# Not a handler: off.yml can stop the converge later, and then no handler runs,
+# now or at the next converge.
+- name: Reload nginx so that it gives the service out no more
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+  when: __gateway_api_no_site is changed  # noqa: no-handler
