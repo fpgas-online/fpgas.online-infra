@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
-ONE, TWO = "made$up 'one'\\x", 'made"up=two'
+ONE, TWO = " made$up 'one'\\x ", 'made"up=two'
 SWITCHES = [{"index": 1, "mgmt_host": "192.0.2.1", "snmp_rw_community": ONE},
             {"index": 2, "mgmt_host": "192.0.2.2", "snmp_rw_community": TWO}]
 TOOL = '''#!{python}
@@ -44,7 +44,7 @@ def converge(tmp_path):
         tool.write_text(TOOL.format(python=sys.executable, here=str(tmp_path), fails=fails, changes=changes))
         tool.chmod(0o755)
         tasks = yaml.safe_load((REPO / "ansible/roles/switch_vlans/tasks/main.yml").read_text())
-        first = next(i for i, t in enumerate(tasks) if t["name"] == "Converge switch VLAN config")
+        first = next(i for i, t in enumerate(tasks) if t["name"] == "Assert every switch has a write community")
         play = tmp_path / "play.yml"
         play.write_text(json.dumps([{
             "hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tasks[first:],
@@ -84,6 +84,12 @@ def test_a_failure_names_the_switch_and_the_tools_error_without_the_community(co
     assert rc != 0 and set(calls) == {1, 2}
     assert "switch 2 (192.0.2.2)" in out and "Timeout: No Response" in out
     assert "switch 1 (192.0.2.1): " not in out
+
+
+@pytest.mark.parametrize("without", [{}, {"snmp_rw_community": ""}])
+def test_a_switch_without_a_community_is_named_and_no_switch_is_touched(converge, without):
+    rc, out, calls = converge(switches=[SWITCHES[0], {"index": 2, "mgmt_host": "192.0.2.2", **without}])
+    assert rc != 0 and calls == {} and "switches without snmp_rw_community: 2" in out
 
 
 def test_a_host_that_does_not_manage_its_switches_runs_nothing(converge):
