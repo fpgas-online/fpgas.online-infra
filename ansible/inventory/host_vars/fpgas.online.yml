@@ -255,23 +255,41 @@ tt_boards:
        driven by the legacy Commander build: project selection, clock control and the REPL all work.
        Firmware updates are deliberately unavailable -- newer firmware does not support this chip."}
   - {slug: tt04, kind: asic, shuttle: tt04, title: "Tiny Tapeout 4",
-     blurb: "TT04 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
+     blurb: "TT04 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
+     description: "The fourth Tiny Tapeout chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: tt05, kind: asic, shuttle: tt05, title: "Tiny Tapeout 5",
-     blurb: "TT05 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
+     blurb: "TT05 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
+     description: "The fifth Tiny Tapeout chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: tt06, kind: asic, shuttle: tt06, title: "Tiny Tapeout 6",
-     blurb: "TT06 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
+     blurb: "TT06 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
+     description: "The sixth Tiny Tapeout chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: tt07, kind: asic, shuttle: tt07, title: "Tiny Tapeout 7",
-     blurb: "TT07 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
+     blurb: "TT07 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
+     description: "The seventh Tiny Tapeout chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: tt08, kind: asic, shuttle: tt08, title: "Tiny Tapeout 8",
-     blurb: "TT08 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
+     blurb: "TT08 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
+     description: "The eighth Tiny Tapeout chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: tt09, kind: asic, shuttle: tt09, title: "Tiny Tapeout 9",
-     blurb: "TT09 (sky130) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+     blurb: "TT09 (sky130) on a demo board", pcb: "TT demo board v3 (RP2350)",
+     description: "The ninth Tiny Tapeout chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: ttsky25b, kind: asic, shuttle: ttsky25b, title: "Tiny Tapeout SKY 25b",
-     blurb: "TTSKY25b (sky130) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+     blurb: "TTSKY25b (sky130) on a demo board", pcb: "TT demo board v3 (RP2350)",
+     description: "The Tiny Tapeout SKY 25b chip: many people's designs on one chip, made in SkyWater's 130 nm process (sky130).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: ttgf0p2, kind: asic, shuttle: ttgf0p2, title: "Tiny Tapeout GF 0.2",
-     blurb: "TTGF0p2 (gf180mcu) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+     blurb: "TTGF0p2 (gf180mcu) on a demo board", pcb: "TT demo board v3 (RP2350)",
+     description: "The Tiny Tapeout GF 0.2 chip: many people's designs on one chip, made in GlobalFoundries' 180 nm process (gf180mcu).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   - {slug: ttgf0p3, kind: asic, shuttle: ttgf0p3, title: "Tiny Tapeout GF 0.3",
-     blurb: "TTGF0p3 (gf180mcu) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+     blurb: "TTGF0p3 (gf180mcu) on a demo board", pcb: "TT demo board v3 (RP2350)",
+     description: "The Tiny Tapeout GF 0.3 chip: many people's designs on one chip, made in GlobalFoundries' 180 nm process (gf180mcu).
+       Choose one of them, set its inputs and its clock, and watch its outputs on the camera."}
   # One box per sky130/GF Tiny Tapeout chip that carries a KianV instance
   # (per index.tinytapeout.com; IHP and ttcad chips intentionally excluded).
   - {slug: kianv-tt05, kind: kianv, shuttle: tt05, title: "KianV uLinux SoC (TT05)",
@@ -288,7 +306,7 @@ tt_boards:
   - {slug: kianv-ttgf0p1, kind: kianv, shuttle: ttgf0p1, title: "KianV uLinux SoC (ttGF0p1)",
      blurb: "Boots Linux on the ttGF0p1 KianV RISC-V SoC", sort_order: 23,
      pmods: [{name: "QSPI Pmod", url: "https://github.com/mole99/qspi-pmod", note: "flash + PSRAM"}],
-     links: [{label: "Project page", url: "https://tinytapeout.com/chips/ttgf0p1/tt_um_kianV_rv32ima_uLinux_SoC/"}]}
+     links: [{label: "Project source", url: "https://github.com/splinedrive/KianV-RV32IMA-RISC-V-uLinux-SoC"}]}
   - {slug: kianv-ttgf0p2, kind: kianv, shuttle: ttgf0p2, title: "KianV uLinux SoC (ttGF0p2)",
      blurb: "Boots Linux on the ttGF0p2 KianV RISC-V SoC", sort_order: 24,
      pmods: [{name: "QSPI Pmod", url: "https://github.com/mole99/qspi-pmod", note: "flash + PSRAM"}],
