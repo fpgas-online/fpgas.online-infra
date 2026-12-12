@@ -45,7 +45,8 @@ FIXPI = REPO / "ansible/roles/fixpi"
 VERIFY_PI = REPO / "ansible/verify-pi.yml"
 BASE = "2404:e80:a137:21"
 # fixpi's cmdline.txt.j2, as a Pi boots it
-CMDLINE = ("root=/dev/nfs nfsroot=10.21.0.1:/srv/nfs/rpi/bookworm/root,nfsvers=3,tcp ro ip=dhcp rootwait "
+CMDLINE = ("root=/dev/needs-the-initramfs boot=nfs "
+           "nfsroot=10.21.0.1:/srv/nfs/rpi/bookworm/root,nfsvers=3,tcp ro ip=dhcp panic=30 "
            "overlayroot=tmpfs console=tty1\n")
 
 
@@ -428,6 +429,17 @@ def test_netconsole_names_eth_uplink():
     for name in ("cmdline.txt.j2", "cmdline-pi5.txt.j2"):
         line = (FIXPI / "templates/boot" / name).read_text()
         assert " netconsole=@/eth-uplink,@10.21.0.1/ " in line, name
+
+
+def test_a_kernel_without_its_initramfs_cannot_boot_and_restarts():
+    """The initramfs makes the writable overlay. A kernel started without one (its TFTP download failed) must find
+    no root: with root=/dev/nfs, or with no root= at all (nfsroot= sets it), it mounted the shared root itself and ran
+    half-working for 15 days (#316). rootwait would make it wait for ever; without panic= it would stop there."""
+    for name in ("cmdline.txt.j2", "cmdline-pi5.txt.j2"):
+        words = (FIXPI / "templates/boot" / name).read_text().split()
+        assert "boot=nfs" in words and "panic=30" in words, name
+        assert [w for w in words if w.startswith("root=")] == ["root=/dev/needs-the-initramfs"], name
+        assert "rootwait" not in words, name
 
 
 def test_the_spool_is_retried_every_minute_only_while_it_holds_records():

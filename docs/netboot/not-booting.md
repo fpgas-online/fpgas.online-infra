@@ -94,8 +94,17 @@ watchdog reboots it on its own; power-cycle it to have it back sooner.
 ## 6. It gets an address and its files, and still does not come up
 
 Then the kernel or the root fails after TFTP. The kernel's own log (3) or the USB console (4) shows where it
-stops. A Pi that fetches its files again every couple of minutes is in a boot loop. Leaving its port switched off
-needs the site owner's word; report it with what the journal shows.
+stops. A Pi that fetches its files again every couple of minutes is in a boot loop. Two causes look the same from the
+gateway:
+
+* **The initramfs did not arrive.** The kernel looks for a root device called `/dev/needs-the-initramfs`, panics, and
+  restarts the Pi after 30 seconds, until a download succeeds
+  ([the kernel command line](../netboot.md#the-kernel-command-line)). Look in the TFTP log (2) for a request for
+  `initramfs8` that is never finished, and test the Pi's network link: lost packets there are the likely cause.
+* **The root cannot be mounted.** The initramfs tries for three minutes or more, then restarts the Pi. Check that the
+  gateway's NFS server runs and exports the root.
+
+Leaving its port switched off needs the site owner's word; report it with what the journal shows.
 
 ## 7. Serial from the gateway
 
