@@ -23,7 +23,7 @@ table inet filter {
           # WebRTC (WHEP) media: the single muxed ICE port, UDP with TCP
           # fallback (roles/webrtc). IPv6 viewers arrive directly; IPv4
           # arrives via the upstream router's DNAT (see
-          # docs/superpowers/runbooks/2026-09-02-webrtc-media-port-ten64.md).
+          # docs/superpowers/runbooks/2026-09-02-webrtc-media-port-upstream-router.md).
           udp dport {{ webrtc_media_port }} counter accept;
           tcp dport {{ webrtc_media_port }} counter accept;
 {% endif %}
@@ -85,14 +85,36 @@ table ip nat {
 # mgmt DNATs are gone. Per-port SSH/aux DNAT below, keyed by switch index
 # and port number: <switch><pp>22 -> pi:22, <switch><pp>44 -> pi:4444
 # (sw1 p7 -> 10722/10744, sw2 p7 -> 20722/20744).
+#
+# Only for connections that ARRIVE on the uplink. Without the interface
+# match a board could connect to the uplink address on another board's
+# port, be DNATed here, and pass the forward chain's `ct status dnat`
+# accept ahead of the board-to-board drop (#204).
 
 {% for e in switches | port_vlan_map(pib_network, pib_network6_base) %}
-            ip daddr {{ eth_uplink_static_address }} tcp dport { {{ e.switch }}{{ '%02d' | format(e.port) }}22 } dnat to {{ e.ip4 }}:22
-            ip daddr {{ eth_uplink_static_address }} tcp dport { {{ e.switch }}{{ '%02d' | format(e.port) }}44 } dnat to {{ e.ip4 }}:4444
+            iifname "{{ eth_uplink }}" ip daddr {{ eth_uplink_static_address }} tcp dport { {{ e.switch }}{{ '%02d' | format(e.port) }}22 } dnat to {{ e.ip4 }}:22
+            iifname "{{ eth_uplink }}" ip daddr {{ eth_uplink_static_address }} tcp dport { {{ e.switch }}{{ '%02d' | format(e.port) }}44 } dnat to {{ e.ip4 }}:4444
 
 {% endfor %}
     }
 }
+{% if pib_network6_base is defined %}
+
+# The same per-board ports over IPv6: on the gateway's own global address,
+# {{ pib_network6_base }}00::1 (eth-local's, which the site name's AAAA
+# record carries), to the board's address in its switch's /64. Uplink only,
+# for the same reason as above (#204).
+table ip6 nat {
+
+      chain prerouting {
+            type nat hook prerouting priority -100; policy accept;
+{% for e in switches | port_vlan_map(pib_network, pib_network6_base) %}
+            iifname "{{ eth_uplink }}" ip6 daddr {{ pib_network6_base }}00::1 tcp dport { {{ e.switch }}{{ '%02d' | format(e.port) }}22 } dnat to [{{ e.ip6 }}]:22
+            iifname "{{ eth_uplink }}" ip6 daddr {{ pib_network6_base }}00::1 tcp dport { {{ e.switch }}{{ '%02d' | format(e.port) }}44 } dnat to [{{ e.ip6 }}]:4444
+{% endfor %}
+    }
+}
+{% endif %}
 
 {% else %}
 table inet filter {
@@ -107,7 +129,7 @@ table inet filter {
           # WebRTC (WHEP) media: the single muxed ICE port, UDP with TCP
           # fallback (roles/webrtc). IPv6 viewers arrive directly; IPv4
           # arrives via the upstream router's DNAT (see
-          # docs/superpowers/runbooks/2026-09-02-webrtc-media-port-ten64.md).
+          # docs/superpowers/runbooks/2026-09-02-webrtc-media-port-upstream-router.md).
           udp dport {{ webrtc_media_port }} counter accept;
           tcp dport {{ webrtc_media_port }} counter accept;
 {% endif %}
