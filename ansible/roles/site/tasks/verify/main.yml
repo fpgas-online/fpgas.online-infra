@@ -72,7 +72,7 @@
 # The banner is a line in local_settings.py, which nothing else validates: a
 # host that silently lost it would keep serving pages that look fine. Assert
 # the rendered page agrees with site_under_construction in BOTH directions, so
-# this also proves ps1 is not showing a banner pointing at itself.
+# this also proves that a site without the setting shows no banner.
 # Sec-Fetch-Dest: document because the middleware only banners top-level
 # navigations -- curl sends no such header, and absent is treated as top level,
 # but sending it keeps the probe honest about what it is asking for.
@@ -175,6 +175,13 @@
     fail_msg: >-
       TLS over IPv6 for {{ domain_name }} did not serve its own certificate.
       s_client said: {{ site_v_v6cert.stdout_lines | select('search', '^(subject|issuer)=') | join('; ') | default('no certificate', true) }}
+
+- name: Verify nginx serves the certificate on disk
+  ansible.builtin.include_role:
+    name: certbot_reload
+    tasks_from: verify/main.yml
+  vars:
+    certbot_reload_name: "{{ domain_name }}"
 
 # Fleet self-registration (fpgas.online-infra#47): broker + consumer +
 # pages, only on hosts that opted in via fleet_broker.
