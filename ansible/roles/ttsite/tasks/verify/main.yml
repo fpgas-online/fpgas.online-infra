@@ -69,6 +69,39 @@
       /_tt-serial/ was answered 404 by something other than nginx itself (the page does not name nginx):
       the internal location no longer matches and the request reached Django
 
+# 101: daphne took the WebSocket. curl then waits on the open socket until --max-time, so its exit code says nothing.
+- name: The WebSockets of the pages on the TT host are answered
+  ansible.builtin.command:
+    argv:
+      - curl
+      - -sS
+      - -k
+      - -o
+      - /dev/null
+      - -w
+      - "%{http_code}"
+      - --http1.1
+      - --max-time
+      - "5"
+      - -H
+      - "Host: {{ ttsite_domain }}"
+      - -H
+      - "Origin: https://{{ ttsite_domain }}"
+      - -H
+      - "Connection: Upgrade"
+      - -H
+      - "Upgrade: websocket"
+      - -H
+      - "Sec-WebSocket-Version: 13"
+      - -H
+      - "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+      - "{{ 'https' if ttsite_certbot else 'http' }}://127.0.0.1{{ item }}"
+  register: ttsite_v_socket
+  changed_when: false
+  check_mode: false  # read-only
+  failed_when: ttsite_v_socket.stdout != '101'
+  loop: [/ws/pistat/pi-sw1-p1/, /ws/switches/]
+
 - name: No row of the catalogue says where a board is
   ansible.builtin.assert:
     that: tt_boards | selectattr(item, 'defined') | list | length == 0

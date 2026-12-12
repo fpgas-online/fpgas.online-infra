@@ -5,10 +5,10 @@
 # for ttsite_certbot) and relies on cloud-init's self-signed stub instead.
 site_certbot: true
 
-# Show the "under construction" banner on this site's pages, pointing visitors
-# at the stable site when something is broken (the Django setting is
-# UNDER_CONSTRUCTION, read by pibfpgas.middleware.UnderConstructionMiddleware).
-# Off by default: welland opts in, ps1 is the site being pointed AT.
+# Show the "under construction" banner on this site's pages, with a link for
+# reporting what is broken (the Django setting is UNDER_CONSTRUCTION, read by
+# pibfpgas.middleware.UnderConstructionMiddleware). Off by default: welland
+# opts in.
 site_under_construction: false
 
 # pip requirement specs for the site and the PoE/switch package.  Override
