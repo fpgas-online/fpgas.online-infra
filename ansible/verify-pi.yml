@@ -865,7 +865,8 @@
           - verify_pi_lldp_ports[0].value == verify_pi_network.uplink
         fail_msg: >-
           {{ ansible_hostname }}: lldpd announces {{ verify_pi_lldp_ports }} on {{ verify_pi_network.uplink }}, want
-          the interface name (/etc/lldpd.d/fpgas-port-id.conf): {{ verify_pi_lldp_interfaces }}
+          the interface name (/etc/lldpd.d/fpgas-port-id.conf; a Pi booted before the NFS root gained that file
+          needs a reboot to pick it up): {{ verify_pi_lldp_interfaces }}
       vars:
         verify_pi_lldp_ports: >-
           {{ (verify_pi_lldp_interfaces.stdout | default('{}', true) | from_json).lldp | default([])
