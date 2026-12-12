@@ -19,6 +19,10 @@
     name: certbot
   when: not apt_cache_certbot_bin.stat.exists
 
+- name: Reload nginx whenever certbot renews a certificate
+  ansible.builtin.include_role:
+    name: certbot_reload
+
 - name: ACME webroot
   ansible.builtin.file:
     path: /var/www/html
