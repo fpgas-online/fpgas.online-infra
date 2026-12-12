@@ -353,3 +353,15 @@ def test_the_role_turns_the_service_on_and_off_in_a_container():
     done = subprocess.run(["docker", "run", "--rm", "--cpus", "2", "--memory", "4g", "-v", f"{REPO}:/repo:ro",
                            "python:3.13-slim-trixie", "bash", "-c", setup], capture_output=True, text=True)
     assert done.returncode == 0 and done.stdout.endswith("ALL AS EXPECTED\n"), done.stdout + done.stderr
+
+
+def test_the_container_test_has_a_workflow_of_its_own_and_is_left_out_of_lint():
+    name = "tests/test_gateway_api_role.py::test_the_role_turns_the_service_on_and_off_in_a_container"
+    own = (REPO / ".github/workflows/gateway-api.yml").read_text()
+    assert name in own and f"--deselect {name}" in (REPO / ".github/workflows/lint.yml").read_text()
+    runs = yaml.safe_load(own)[True]  # YAML 1.1 reads the key "on" as true
+    paths = runs["push"]["paths"]
+    assert paths == runs["pull_request"]["paths"]
+    assert [p for p in paths if not (REPO / p.removesuffix("/**")).exists()] == []
+    for read in ("ansible/roles/gateway_api/**", "ansible/filter_plugins/gateway_api.py", "tests/gateway_api/**"):
+        assert read in paths

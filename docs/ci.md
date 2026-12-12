@@ -13,8 +13,9 @@ Three things to know first:
 
 ## The jobs
 
-Two workflows run on every pull request to `main` and on every push to `main`. The second one also runs on a
-schedule, and by hand from the Actions page. They are on a pull request's **Checks** tab, and on the repository's
+Two workflows, Lint and the VM tests, run on every pull request to `main` and on every push to `main`. The VM tests
+also run on a schedule, and by hand from the Actions page. A third, Gateway API, runs only when a file it tests
+changes. They are on a pull request's **Checks** tab, and on the repository's
 [Actions page](https://github.com/fpgas-online/fpgas.online-infra/actions) for `main`. In the VM tests, a new push to
 a pull request cancels the run before it; runs on `main` do not cancel each other.
 
@@ -25,6 +26,7 @@ rule.
 |---|---|---|
 | [Lint](../.github/workflows/lint.yml) | `ansible-lint` | `yamllint`, then `ansible-lint`. A finding of either fails the job. |
 | | `pytest` | The unit tests in `tests/`. |
+| [Gateway API](../.github/workflows/gateway-api.yml) | `container` | Turns the role `gateway_api` on and off in a container. Only when the role, or a file that this test reads, changes. |
 | [VM Integration Tests](../.github/workflows/vm-test.yml) | `nfsroot / stages` | Rebuilds the Raspberry Pi OS stages the image starts from. Only on schedules and from-scratch runs; otherwise "skipped", which is right. |
 | | `nfsroot / build` (this job and the one above are in [nfsroot-build.yml](../.github/workflows/nfsroot-build.yml)) | Makes the Pi's NFS root from your checkout and publishes it as `ghcr.io/fpgas-online/nfsroot:ci-<run id>`. |
 | | `Server + Pi PXE Boot` | Runs `site.yml` on a virtual gateway, which fetches that image. A virtual Pi netboots from it. Then both verify playbooks run. |
@@ -58,7 +60,7 @@ GitHub starts scheduled runs late and skips many. Do not count on a particular h
 | What failed | Where to look |
 |---|---|
 | `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository. Then run `uv run ansible-galaxy collection install -r requirements.yml` once, and `uv run ansible-lint` in `ansible/`. Without the collections `ansible-lint` leaves playbooks out and can pass here while CI fails. |
-| `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. In CI a skipped test fails the job. |
+| `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. The container test of `gateway_api` is not in this job. In CI a skipped test fails the job. |
 | `nfsroot / stages` or `nfsroot / build`, at "Set up the build" | If the log says `This runner cannot run 32-bit ARM programs`, GitHub gave the job a machine without 32-bit support: run the failed job again. |
 | `nfsroot / stages` | The job log. It downloads Raspberry Pi OS and its packages: if a server did not answer, run it again. |
 | `nfsroot / build` | The failed Ansible task in the job log. |
