@@ -278,7 +278,7 @@
   when: switches is defined and (fleet_broker | default(false))
 
 - name: Verify the services that speak to the switches have their settings
-  ansible.builtin.include_tasks: switch_settings.yml
+  ansible.builtin.include_tasks: verify/switch_settings.yml
   vars:
     site_v_switch_services: [gunicorn, switch-poller, fleet-consumer]
   when: switches is defined and (fleet_broker | default(false))

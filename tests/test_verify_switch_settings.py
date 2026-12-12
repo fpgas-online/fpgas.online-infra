@@ -105,10 +105,28 @@ def test_reading_the_netconsole_setting_prints_no_community(verify):
     assert rc != 0
 
 
+def test_the_verify_play_finds_the_check(verify, tmp_path):
+    """verify-server.yml takes the role's verify/main.yml by tasks_from, and a relative include in it is looked for from
+    the role's tasks/. Run the include as main.yml has it, by that road, on a service that lacks a setting."""
+    main = yaml.safe_load((VERIFY / "main.yml").read_text())
+    (include,) = [t for t in main if "switch_settings.yml" in str(t.get("ansible.builtin.include_tasks"))]
+    include["vars"]["site_v_switch_services"] = ["fleet-consumer"]  # the stand-in systemctl knows it
+    role = tmp_path / "roles/site/tasks/verify"
+    role.mkdir(parents=True)
+    (role / "main.yml").write_text(json.dumps([include]))
+    (role / "switch_settings.yml").write_text((VERIFY / "switch_settings.yml").read_text())
+    by_role = [{"name": "Verify", "ansible.builtin.include_role": {"name": str(tmp_path / "roles/site"),
+                                                                  "tasks_from": "verify/main.yml"}}]
+    rc, out = verify(NOW, by_role, fleet_broker=True)
+    assert rc == 0, out
+    rc, out = verify({"PATH": "/usr/bin"}, by_role, fleet_broker=True)
+    assert rc != 0 and "fleet-consumer runs without" in out
+
+
 def test_every_service_that_reads_the_settings_is_checked():
     """A unit that starts to read poe.env is named in the list of the check, too."""
     (include,) = [t for t in yaml.safe_load((VERIFY / "main.yml").read_text())
-                  if t.get("ansible.builtin.include_tasks") == "switch_settings.yml"]
+                  if "switch_settings.yml" in str(t.get("ansible.builtin.include_tasks"))]
     templates = VERIFY.parents[1] / "templates"
     units = {f.name.split(".")[0].removesuffix("-poe") for f in templates.glob("*.j2")
              if "\nEnvironmentFile=/etc/fpgas/poe.env" in f.read_text()}
