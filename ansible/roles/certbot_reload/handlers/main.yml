@@ -1,0 +1,5 @@
+---
+- name: Reload nginx (certbot_reload)
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
