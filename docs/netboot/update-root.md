@@ -28,8 +28,8 @@ root if any file changed. (The root used to be built on the gateway through a `p
 ## 1. Before: record what is there
 
 Write down the digest the gateway serves now, so you can go back, and which Pis are up, with their check
-results, so you can compare after. If the digest file does not exist, the last copy did not finish: go to
-[If the run fails part-way](#if-the-run-fails-part-way).
+results, so you can compare after. If the digest file does not exist, a root is being copied right
+now or the last copy did not finish: go to [If the run fails part-way](#if-the-run-fails-part-way).
 
 ```console
 $ ssh <you>@gw.welland.fpgas.online cat /srv/nfs/rpi/bookworm/.image-digest
@@ -72,29 +72,26 @@ welland on 6 October 2026 a run pinned this way took 32 minutes and ended `faile
 
 ### If the run fails part-way
 
+First make sure that no run is still going: ask whoever deploys. `pgrep -a rsync` on the gateway shows a copy in
+progress, but not the other steps of a run.
+
 The root may now be half old and half new. The update lock stays on it on purpose: for 24 hours no Pi reboots
 itself into it. A Pi whose power is cycled does boot from it, so cycle none, and repeat the run soon.
 `verify-server.yml` fails while the lock exists.
 
 Fix the cause, then run the whole playbook again (the command above):
 
-- **To go on,** pin the same digest as the failed run.
+- **To go on,** pin the same digest as the failed run; it is in the command of that run. If you do not know it and
+  `.image-digest` is missing, take the image from step 2: any image is then copied whole.
 - **To go back,** pin the old digest, the one you wrote down in step 1. But first be sure that every run that
   failed since the last good one came from a checkout with the task "Forget the extraction stamp until the copy is
   complete" in `roles/img/tasks/pull.yml`. If one did not, or you do not know, go on first, until a run ends without
   an error, and go back after that. Otherwise the run may copy nothing and release the half-made root to the Pis
   (#370).
 
-If nobody wrote the old digest down, list the published images. Each has dated tags that end in the commit it was
-built from, such as `bookworm-armhf-20261212-2404c53`. Take the newest one from before the gateway's last good
-deploy whose commit is on `main`:
-
-```console
-$ gh api "orgs/fpgas-online/packages/container/nfsroot/versions?per_page=100" \
-    --jq '.[] | "\(.created_at) \(.name) \(.metadata.container.tags | join(","))"'
-```
-
-If that leaves a doubt, go on to the new image instead of back to a guess.
+If nobody wrote the old digest down, look for `img_nfsroot_image` in the command of the last good run: in the notes
+of that deploy, or in the shell history of whoever ran it. If you do not find it, do not guess: go on to the new
+image.
 
 ## 4. Every Pi reboots
 
