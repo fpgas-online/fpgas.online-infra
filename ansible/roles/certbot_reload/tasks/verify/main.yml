@@ -21,13 +21,13 @@
     openssl x509 -noout -fingerprint -sha256
     -in /etc/letsencrypt/live/{{ certbot_reload_name }}/fullchain.pem
   changed_when: false
+  check_mode: false
   register: certbot_reload_v_disk
 
 - name: Ask nginx for its certificate for {{ certbot_reload_name }}
-  ansible.builtin.command:
-    cmd: openssl s_client -connect 127.0.0.1:443 -servername {{ certbot_reload_name }}
-    stdin: ""
+  ansible.builtin.shell: "openssl s_client -connect 127.0.0.1:443 -servername {{ certbot_reload_name }} < /dev/null"
   changed_when: false
+  check_mode: false
   register: certbot_reload_v_handshake
 
 - name: Fingerprint of the certificate nginx serves for {{ certbot_reload_name }}
@@ -35,6 +35,7 @@
     cmd: openssl x509 -noout -fingerprint -sha256
     stdin: "{{ certbot_reload_v_handshake.stdout }}"
   changed_when: false
+  check_mode: false
   register: certbot_reload_v_served
 
 - name: Assert nginx serves the certificate on disk

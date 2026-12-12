@@ -21,3 +21,6 @@
     src: reload-nginx
     dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
     mode: "0755"
+  # Until now nothing reloaded nginx: it may hold a certificate certbot has
+  # already replaced.
+  notify: Reload nginx (certbot_reload)

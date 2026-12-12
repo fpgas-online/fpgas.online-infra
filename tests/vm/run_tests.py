@@ -537,6 +537,7 @@ name=test.fpgas.online
 live=/etc/letsencrypt/live/$name
 disk() { sudo openssl x509 -noout -fingerprint -sha256 -in $live/fullchain.pem; }
 served() { openssl s_client -connect 127.0.0.1:443 -servername $name </dev/null | openssl x509 -noout -fingerprint -sha256; }
+test -n "$(disk)" || { echo "no certificate on disk for $name"; exit 1; }
 test "$(served)" = "$(disk)" || { echo "nginx does not serve the certificate on disk to begin with"; exit 1; }
 old=$(disk)
 sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=$name -keyout $live/privkey.pem -out $live/fullchain.pem
