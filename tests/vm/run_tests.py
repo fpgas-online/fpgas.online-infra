@@ -14,6 +14,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -170,8 +171,19 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
                 timeout=PASSWORD_LOGIN_STEP_TIMEOUT, banner_timeout=PASSWORD_LOGIN_STEP_TIMEOUT,
                 auth_timeout=PASSWORD_LOGIN_STEP_TIMEOUT, sock=sock,
             )
-            _in, out, _err = client.exec_command("id -un", timeout=PASSWORD_LOGIN_STEP_TIMEOUT)
-            who = out.read().decode(errors="replace").strip()
+            # paramiko waits without a limit for the Pi to accept a command.
+            # Closing the connection ends that wait with an SSHException, and
+            # a wait for the output with nothing read.
+            give_up = threading.Timer(PASSWORD_LOGIN_STEP_TIMEOUT, client.close)
+            give_up.daemon = True
+            give_up.start()
+            try:
+                _in, out, _err = client.exec_command("id -un")
+                who = out.read().decode(errors="replace").strip()
+            finally:
+                give_up.cancel()
+            if not who:
+                raise paramiko.SSHException("`id -un` printed nothing")
         except (paramiko.SSHException, OSError, EOFError) as exc:
             # paramiko raises AuthenticationException for a connection lost or
             # stalled during the login too: the Pi refused only if the

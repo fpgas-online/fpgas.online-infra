@@ -15,6 +15,7 @@ import pytest
 from tests.vm import run_tests
 
 PASSWORD = "s3cret"
+STALL = 8  # seconds a stalled server takes; far more than the limit the test sets
 
 
 class _Server(paramiko.ServerInterface):
@@ -26,8 +27,8 @@ class _Server(paramiko.ServerInterface):
         return "password"
 
     def check_auth_password(self, username, password):
-        if self.transport.stalls_at_login:
-            time.sleep(3)
+        if self.transport.stalls == "login":
+            time.sleep(STALL)
         if self.dies_at_login:
             self.transport.sock.close()
         return paramiko.AUTH_SUCCESSFUL if (username, password) == ("pi", PASSWORD) else paramiko.AUTH_FAILED
@@ -36,11 +37,15 @@ class _Server(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED
 
     def check_channel_exec_request(self, channel, command):
+        if self.transport.stalls == "command":
+            time.sleep(STALL)
         def answer():
             channel.sendall(b"pi\n")
             channel.send_exit_status(0)
             channel.close()
-        threading.Timer(0.1, answer).start()
+        reply = threading.Timer(STALL if self.transport.stalls == "answer" else 0.1, answer)
+        reply.daemon = True
+        reply.start()
         return True
 
 
@@ -62,16 +67,15 @@ class _Proxy:
 def pi(monkeypatch):
     """Start a Pi; return the proxies opened to it.
 
-    Of the first connections, `dropped` are closed at once, then `silent` get a banner and nothing
-    more, then `dies_at_login` break and `stalls_at_login` hang while the password is checked.
+    Of the first connections, `dropped` are closed at once, then `dies_at_login` break while the
+    password is checked. The next one stalls for STALL seconds at the step `stalls_once_at` names.
     """
     listener = socket.create_server(("127.0.0.1", 0))
     host_key = paramiko.RSAKey.generate(2048)
     proxies = []
     transports = []
-    open_connections = []
 
-    def serve(dropped, silent, dies_at_login, stalls_at_login):
+    def serve(dropped, dies_at_login, stalls_once_at):
         while True:
             try:
                 conn, _ = listener.accept()
@@ -81,16 +85,18 @@ def pi(monkeypatch):
                 dropped -= 1
                 conn.close()
                 continue
-            if silent:
-                silent -= 1
+            if stalls_once_at == "key exchange":
+                stalls_once_at = None
                 conn.sendall(b"SSH-2.0-silent\r\n")
-                open_connections.append(conn)
+                hang_up = threading.Timer(STALL, conn.close)
+                hang_up.daemon = True
+                hang_up.start()
                 continue
             transport = paramiko.Transport(conn)
             transport.add_server_key(host_key)
-            transport.stalls_at_login = dies_at_login <= 0 and stalls_at_login > 0
-            if transport.stalls_at_login:
-                stalls_at_login -= 1
+            transport.stalls = None
+            if dies_at_login <= 0:
+                transport.stalls, stalls_once_at = stalls_once_at, None
             transport.start_server(server=_Server(transport, dies_at_login > 0))
             dies_at_login -= 1
             transports.append(transport)
@@ -102,15 +108,15 @@ def pi(monkeypatch):
         proxies.append(sock.proxy)
         return sock
 
-    def start(dropped=0, silent=0, dies_at_login=0, stalls_at_login=0):
-        threading.Thread(target=serve, args=(dropped, silent, dies_at_login, stalls_at_login), daemon=True).start()
+    def start(dropped=0, dies_at_login=0, stalls_once_at=None):
+        threading.Thread(target=serve, args=(dropped, dies_at_login, stalls_once_at), daemon=True).start()
         return proxies
 
     monkeypatch.setattr(run_tests, "open_proxied_socket", open_proxied_socket)
     yield start
     listener.close()
-    for connection in [*transports, *open_connections]:
-        connection.close()
+    for transport in transports:
+        transport.close()
 
 
 def login(password):
@@ -136,15 +142,14 @@ def test_a_connection_lost_during_the_login_is_tried_again(pi):
     assert [p.closed for p in proxies] == [True] * 2
 
 
-@pytest.mark.parametrize("stall", ["silent", "stalls_at_login"])
-def test_a_stalled_connection_is_given_up_and_tried_again(pi, monkeypatch, stall):
-    """After the banner (key exchange has its own limit) and while the password is checked."""
+@pytest.mark.parametrize("step", ["key exchange", "login", "command", "answer"])
+def test_a_stalled_connection_is_given_up_and_tried_again(pi, monkeypatch, step):
     monkeypatch.setattr(run_tests, "PASSWORD_LOGIN_STEP_TIMEOUT", 1)
-    proxies = pi(**{stall: 1})
+    proxies = pi(stalls_once_at=step)
     started = time.monotonic()
     assert login(PASSWORD) is True
     assert [p.closed for p in proxies] == [True] * 2
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < STALL
 
 
 def test_a_refused_password_fails_at_once(pi, capsys):
