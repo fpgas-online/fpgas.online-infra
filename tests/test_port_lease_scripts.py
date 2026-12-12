@@ -427,8 +427,8 @@ def test_each_record_goes_from_the_script_to_its_topic_in_order(gateway_ports, g
 def test_the_script_never_waits_for_a_broker_that_hangs(gateway_ports, gateway_socket, monkeypatch, capsys, service):
     """A boot of the whole fleet against a broker that hangs: every call returns in milliseconds, the queues have an
     end, and what they cannot hold is said. "stuck": the service does not even take the records off the socket."""
-    hang = threading.Event()
-    monkeypatch.setattr(publisher.subprocess, "run", lambda argv, **k: hang.wait(30))
+    # for good: a thread that went on after the test would publish with the real mosquitto_pub
+    monkeypatch.setattr(publisher.subprocess, "run", lambda argv, **k: threading.Event().wait())
     monkeypatch.setattr(publisher, "QUEUE", 50)
     if service == "running":
         serve(gateway_socket)
@@ -446,18 +446,19 @@ def test_the_script_never_waits_for_a_broker_that_hangs(gateway_ports, gateway_s
 
 
 def test_a_full_queue_keeps_the_newest_records(gateway_socket, monkeypatch):
-    go, sent = threading.Event(), queue.Queue()
+    waiting, at_the_broker, receive = [], threading.Event(), publisher.receive
     monkeypatch.setattr(publisher, "QUEUE", 3)
-    monkeypatch.setattr(publisher, "publish", lambda site, broker, kind, doc: (sent.put(doc["n"]), go.wait(30)))
+    monkeypatch.setattr(publisher, "receive", lambda sock, q: waiting.append(q) or receive(sock, q))
+    monkeypatch.setattr(publisher, "publish", lambda *a: at_the_broker.set() or threading.Event().wait())
     serve(gateway_socket)
     event.hand_over("lease", {"n": 0})
-    assert sent.get(timeout=5) == 0  # this one is at the broker, the others wait
+    assert at_the_broker.wait(5)  # this one, and the others wait
     for n in range(1, 9):
         event.hand_over("lease", {"n": n})
+    end = time.monotonic() + 5
+    while (kept := [doc["n"] for _, doc in list(waiting[0].queue)]) != [6, 7, 8] and time.monotonic() < end:
         time.sleep(0.01)
-    time.sleep(0.2)
-    go.set()
-    assert [sent.get(timeout=5) for _ in range(3)] == [6, 7, 8]
+    assert kept == [6, 7, 8]
 
 
 def test_an_error_nobody_thought_of_ends_the_service_not_one_thread(monkeypatch, capsys):
