@@ -1,0 +1,179 @@
+"""roles/gateway_api with the sites' own inventories, its files read by the service's own code."""
+
+import configparser
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+
+import jinja2
+import pytest
+import yaml
+
+REPO = pathlib.Path(__file__).parent.parent
+ROLE = REPO / "ansible/roles/gateway_api"
+DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+# A branch of the service, when it and the role change together.
+PACKAGE = os.environ.get("FPGAS_GW_PACKAGE", DEFAULTS["gateway_api_package"])
+
+TOKEN = "t" * 43
+OTHER = "-_" + "o" * 41
+ON = {
+    "gateway_api_enabled": True,
+    "gateway_api_tokens": [
+        {"name": "web", "token": TOKEN, "rights": ["read", "power", "upload"]},
+        {"name": "status-page", "token": OTHER, "rights": ["read"]},
+    ],
+}
+# What a test must not or cannot read: the vault, and a login to the host.
+LOCAL = {
+    "ansible_connection": "local",
+    "ansible_become": False,
+    "ansible_python_interpreter": "{{ ansible_playbook_python }}",
+    "vault_switch1_snmp_rw_community": "one",
+    "vault_switch2_snmp_rw_community": 'two"\\',
+}
+
+
+def play(tmp_path, host, tasks, inventory="ansible/inventory", **variables):
+    """Run `tasks` as the host of an inventory; the completed process."""
+    book = tmp_path / "book.yml"
+    roles = {"roles_path": str(REPO / "ansible/roles")}
+    book.write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "tasks": tasks}]))
+    return subprocess.run(
+        ["ansible-playbook", "-i", str(REPO / inventory), "-e", json.dumps(LOCAL | ON | variables), str(book)],
+        cwd=REPO, capture_output=True, text=True,
+        env=os.environ | {"ANSIBLE_ROLES_PATH": roles["roles_path"], "ANSIBLE_NOCOLOR": "1",
+                          "ANSIBLE_FILTER_PLUGINS": str(REPO / "ansible/filter_plugins")})
+
+
+def include(tasks_from):
+    return {"ansible.builtin.include_role": {"name": "gateway_api", "tasks_from": tasks_from}}
+
+
+def rendered(tmp_path, host="fpgas.online", inventory="ansible/inventory", **variables):
+    """The role's files as ansible renders them for a host, in tmp_path."""
+    def to(name, template):
+        return {"ansible.builtin.template": {"src": str(REPO / "ansible/roles" / template), "dest": str(tmp_path / name)}}
+
+    tasks = [{"ansible.builtin.include_vars": str(ROLE / "defaults/main.yml")},
+             {"ansible.builtin.set_fact": ON | variables}, include("check.yml"),
+             to("gw.yaml", "gateway_api/templates/gw.yaml.j2"), to("gw.env", "gateway_api/templates/gw.env.j2"),
+             to("switches.yml", "switch_vlans/templates/switches.yml.j2")]
+    done = play(tmp_path, host, tasks, inventory, **variables)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return tmp_path
+
+
+def read(directory):
+    """What the service itself reads in the rendered files."""
+    done = subprocess.run(["uv", "run", "--no-project", "--with", PACKAGE, "python", str(REPO / "tests/read_gw_yaml.py"),
+                           str(directory)], cwd=directory, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("host, inventory, switches", [
+    ("fpgas.online", "ansible/inventory", [1, 2]),
+    ("test-vm", "tests/inventory", [1]),
+])
+def test_the_service_reads_what_the_role_writes_from_a_sites_inventory(tmp_path, host, inventory, switches):
+    files = rendered(tmp_path, host, inventory)
+    setup_port = {"fpgas.online": 1, "test-vm": 2}[host]
+    assert read(files) == {
+        "port": 8090,
+        "board_network": "10.21",
+        "never_switch": [[switch, setup_port] for switch in switches],
+        "lease_release": True,
+        "tokens": {"web": hashlib.sha256(TOKEN.encode()).hexdigest(),
+                   "status-page": hashlib.sha256(OTHER.encode()).hexdigest()},
+        "power": ["web"],
+        "upload": ["web"],
+    }
+    assert TOKEN not in (files / "gw.yaml").read_text() + (files / "gw.env").read_text()
+
+
+def test_the_older_site_without_a_vlan_for_each_port_is_refused_before_anything_is_installed(tmp_path):
+    done = play(tmp_path, "ps1.fpgas.online", [include("check.yml")])
+    assert done.returncode != 0
+    assert "A site with the older single-switch setup cannot use it" in re.sub(r"\s+", " ", done.stdout)
+
+
+@pytest.mark.parametrize("tokens, named", [
+    ([], "must have an entry"),
+    ([{"name": "web", "token": TOKEN + "\n", "rights": ["read"]}], "the token of ['web']"),
+    ([{"name": "web", "token": "", "rights": ["read"]}], "the token of ['web']"),
+    ([{"name": "web", "rights": ["read"]}], "the token of ['web']"),
+])
+def test_a_token_that_is_none_is_refused_and_not_shown(tmp_path, tokens, named):
+    done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_tokens=tokens)
+    assert done.returncode != 0
+    assert named in re.sub(r"\s+", " ", done.stdout)
+    assert TOKEN not in done.stdout + done.stderr
+
+
+def test_a_switch_without_a_community_is_refused(tmp_path):
+    done = play(tmp_path, "fpgas.online", [include("check.yml")], switches=[{"index": 1}, {"index": 2}])
+    assert done.returncode != 0 and "switches without snmp_rw_community: [1, 2]" in done.stdout
+
+
+def test_the_communities_are_written_as_systemd_reads_them(tmp_path):
+    lines = [x for x in (rendered(tmp_path) / "gw.env").read_text().splitlines() if not x.startswith("#")]
+    assert lines == ["FPGAS_SWITCHES_CONFIG=/etc/fpgas/switches.yml",
+                     'FPGAS_SWITCH_COMMUNITY_1="one"', 'FPGAS_SWITCH_COMMUNITY_2="two\\"\\\\"']
+
+
+def template(name, **values):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
+    return env.from_string((ROLE / "templates" / name).read_text()).render(ansible_managed="managed", **DEFAULTS | values)
+
+
+def tasks(name):
+    return yaml.safe_load((ROLE / "tasks" / name).read_text())
+
+
+def test_the_unit_has_what_the_services_readme_asks_for():
+    unit = configparser.ConfigParser(strict=False, interpolation=None)
+    unit.optionxform = str
+    unit.read_string(template("fpgas-gw.service.j2"))
+    service = unit["Service"]
+    assert unit["Unit"]["StartLimitIntervalSec"] == "0"
+    assert {key: service[key] for key in ("KillMode", "TimeoutStopSec", "Restart", "RestartSec")} == {
+        "KillMode": "mixed", "TimeoutStopSec": "240", "Restart": "on-failure", "RestartSec": "10"}
+    assert service["User"] == "fpgas-gw" and "Group" not in service
+    assert "\nstate_dir: /var/lib/" + service["StateDirectory"] + "\n" in (ROLE / "templates/gw.yaml.j2").read_text()
+    # each would keep the service from calling sudo, or the script it calls from its lock in /run
+    assert "NoNewPrivileges" not in service and service["ProtectSystem"] == "full"
+
+
+def test_a_change_of_the_switches_file_or_of_a_package_changes_the_file_that_restarts_the_service():
+    def inputs(switches="aa", packages="fpgas-online-gw @ git+x@1111\nparamiko==5.1"):
+        return template("gw-inputs.j2", __gateway_api_switches={"stat": {"checksum": switches}},
+                        __gateway_api_packages={"stdout": packages})
+
+    assert inputs() == inputs()
+    assert len({inputs(), inputs(switches="ab"), inputs(packages="fpgas-online-gw @ git+x@2222\nparamiko==5.1")}) == 3
+
+
+def test_every_file_the_role_installs_restarts_the_service_and_goes_when_it_is_turned_off():
+    (removal,) = [t for t in tasks("off.yml") if "loop" in t]
+    for task in tasks("on.yml"):
+        if path := task.get("ansible.builtin.template", {}).get("dest"):
+            assert task["notify"] == "Restart fpgas-gw", path
+            assert path in removal["loop"]
+        if path := task.get("ansible.builtin.copy", {}).get("dest"):
+            assert path in removal["loop"]
+
+
+@pytest.mark.parametrize("name, mode", [("gw.env", "0600"), ("gw.yaml", "0640")])
+def test_what_holds_secrets_is_closed_and_never_printed(name, mode):
+    (task,) = [t for t in tasks("on.yml") if t.get("ansible.builtin.template", {}).get("dest") == f"/etc/fpgas-online/{name}"]
+    assert task["ansible.builtin.template"]["mode"] == mode and task["no_log"] is True
+
+
+def test_it_is_off_unless_a_site_turns_it_on():
+    assert DEFAULTS["gateway_api_enabled"] is False and DEFAULTS["gateway_api_tokens"] == []
+    for path in (REPO / "ansible/inventory").rglob("*.yml"):
+        assert "gateway_api_enabled" not in path.read_text(), path
