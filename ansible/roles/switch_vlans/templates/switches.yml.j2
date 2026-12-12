@@ -13,4 +13,7 @@ switches:
     gateway_trunk_port: {{ sw.gateway_trunk_port }}
     downstream_trunk_ports: {{ sw.downstream_trunk_ports }}
     house_uplink_port: {{ sw.house_uplink_port }}
+{% if sw.management_vlan is defined %}
+    management_vlan: {{ sw.management_vlan }}
+{% endif %}
 {% endfor %}
