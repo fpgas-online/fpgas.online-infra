@@ -8,6 +8,7 @@ The last line of output is `changed` or `unchanged`. Anything else that happens 
 
 import argparse
 import base64
+import csv
 import hashlib
 import importlib
 import json
@@ -76,17 +77,19 @@ def installed():
 
 
 def changed_file(dist):
-    """The first file that is not as pip installed it, or None. pip keeps a hash of each file, except of the .pyc files."""
-    if dist.files is None:
-        return "(its list of files)"
-    for file in dist.files:
-        if file.hash:
-            path = Path(dist.locate_file(file))
+    """The first file that is not as pip installed it, or None. pip keeps a hash of each file in RECORD, except of the .pyc files.
+    (`dist.files` would not do: it leaves out the files that are gone.)"""
+    record = dist.read_text("RECORD")
+    if not record:
+        return "its RECORD"
+    for name, recorded, _ in csv.reader(record.splitlines()):
+        if recorded:
+            kind, _, value = recorded.partition("=")
+            path = Path(dist.locate_file(name))
             if not path.is_file():
-                return file
-            digest = hashlib.new(file.hash.mode, path.read_bytes()).digest()
-            if base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != file.hash.value:
-                return file
+                return name
+            if base64.urlsafe_b64encode(hashlib.new(kind, path.read_bytes()).digest()).rstrip(b"=").decode() != value:
+                return name
     return None
 
 
