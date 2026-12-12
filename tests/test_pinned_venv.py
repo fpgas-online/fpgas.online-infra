@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -190,3 +191,24 @@ def test_without_a_list_nothing_is_installed(venv):
 def test_pip_check_stops_a_list_that_lacks_a_package(venv):
     result = venv.run("beta==1.0")
     assert result.returncode and "beta 1.0 requires alpha, which is not installed" in result.stdout
+
+
+def test_nothing_is_compiled_and_the_package_without_a_wheel_is_named(venv):
+    with tarfile.open(venv.wheels / "gamma-1.0.tar.gz", "w:gz") as out:
+        out.add(SCRIPT, "gamma-1.0/setup.py")
+    result = venv.run("gamma==1.0")
+    assert result.returncode and "No matching distribution found for gamma==1.0" in result.stdout, result.stdout
+    assert venv.packages() == set()
+
+
+def test_what_is_installed_is_read_again_after_the_install(venv):
+    """A wheel whose own record does not fit its files: pip installs it and is content."""
+    path = venv.wheels / "alpha-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(path) as old:
+        files = {name: old.read(name) for name in old.namelist()}
+    files["alpha.py"] = b"VERSION = 'other'\n"
+    with zipfile.ZipFile(path, "w") as new:
+        for name, content in files.items():
+            new.writestr(name, content)
+    result = venv.run("alpha==1.0")
+    assert result.returncode and "not what the list says, after the install" in result.stdout, result.stdout
