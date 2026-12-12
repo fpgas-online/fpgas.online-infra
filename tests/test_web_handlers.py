@@ -37,6 +37,12 @@ def test_each_handler_name_is_defined_once_in_the_web_play():
     assert {name: roles for name, roles in defined.items() if len(roles) > 1} == {}
 
 
+def test_reload_nginx_does_not_restart_it():
+    """A restart would cut every camera stream, which nginx carries, for a changed include."""
+    (reload,) = [handler for handler in handlers("site") if handler["name"] == "Reload nginx"]
+    assert reload["ansible.builtin.systemd"] == {"name": "nginx", "state": "reloaded"}
+
+
 @pytest.mark.parametrize("gateway", [{}, {"fleet_broker": True}, {"tt_boards": ["x"]}, {"webrtc_additional_hosts": ["x"]},
                                      {"fleet_broker": True, "tt_boards": ["x"], "webrtc_additional_hosts": ["x"], "switches": ["x"]}])
 def test_a_notified_handler_runs_whichever_roles_the_gateway_skips(tmp_path, gateway):
