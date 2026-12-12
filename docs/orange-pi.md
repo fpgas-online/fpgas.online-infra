@@ -80,7 +80,8 @@ command line](netboot.md#the-kernel-command-line): `dwmac-sun8i` is an initramfs
 has no interface to bind to. `console=ttyS0` is the H3's UART0 3-pin debug header, which is not wired on the
 rack, and `console=ttyGS0` would be inert because `CONFIG_U_SERIAL_CONSOLE` is unset in the kernels used (the
 template's header comment and `fpgas-usb-console.service`), which is why the usable console is fed from
-userspace.
+userspace. The line keeps `root=/dev/nfs` and `rootwait`, unlike the Pi's: for the same reason, a kernel with no
+initramfs has no network and cannot mount the share by itself.
 
 <a id="board-mapping"></a>
 ## Which board is where

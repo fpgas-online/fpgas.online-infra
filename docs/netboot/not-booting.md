@@ -94,15 +94,22 @@ watchdog reboots it on its own; power-cycle it to have it back sooner.
 ## 6. It gets an address and its files, and still does not come up
 
 Then the kernel or the root fails after TFTP. The kernel's own log (3) or the USB console (4) shows where it
-stops. A Pi that fetches its files again every couple of minutes is in a boot loop. Two causes look the same from the
-gateway:
+stops. A Pi that fetches its files again every couple of minutes is in a boot loop. The gateway's log of
+the last files sent tells two causes apart (put in the Pi's address):
 
-* **The initramfs did not arrive.** The kernel looks for a root device called `/dev/needs-the-initramfs`, panics, and
-  restarts the Pi after 30 seconds, until a download succeeds
-  ([the kernel command line](../netboot.md#the-kernel-command-line)). Look in the TFTP log (2) for a request for
-  `initramfs8` that is never finished, and test the Pi's network link: lost packets there are the likely cause.
-* **The root cannot be mounted.** The initramfs tries for three minutes or more, then restarts the Pi. Check that the
-  gateway's NFS server runs and exports the root.
+```console
+$ sudo journalctl -u dnsmasq --since -15min | grep initramfs8 | grep 10.21.2.46
+```
+
+* **`failed sending …/initramfs8`, and no `sent …/initramfs8` after it: the initramfs did not arrive.** The kernel
+  looks for a root device called `/dev/needs-the-initramfs`, panics, and restarts the Pi after 30 seconds, until a
+  download succeeds ([the kernel command line](../netboot.md#the-kernel-command-line)). Nothing of this reaches the
+  kernel's network log (3) or the USB console (4), because both start later. The panic is on the Pi's HDMI output
+  (Pi 3 and 4) or its debug UART (Pi 5). Test the Pi's network link: lost packets there are the likely cause. A failed
+  line followed by a `sent` line is normal.
+* **`sent …/initramfs8`: the initramfs runs.** If it cannot mount the root it tries for three minutes or more, then
+  restarts the Pi. Check that the gateway's NFS server runs and exports the root, and read the kernel's network log
+  (3).
 
 Leaving its port switched off needs the site owner's word; report it with what the journal shows.
 
