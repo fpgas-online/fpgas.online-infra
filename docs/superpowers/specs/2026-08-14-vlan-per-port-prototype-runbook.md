@@ -204,6 +204,10 @@ the same command and it completes (a re-run only issues actions for what's
 still not converged). Each SNMP op is ~2s, so a full 48-port converge
 takes several minutes; this is expected, not a hang.
 
+> **Out of date since December 2026:** the tool also takes access ports out of every VLAN outside its range,
+> VLAN 5 included, and the rollback below does not put those memberships back. Current behaviour:
+> [Converging the switches](../../network/switches.md).
+
 **Rollback**: the tool only ever creates/deletes VLANs in the
 2101–2348 range (`OWN_RANGE` in `switch_setup/plan.py`) plus the
 membership/PVID/VLAN-1-exclusion state of the access ports it owns. VLAN

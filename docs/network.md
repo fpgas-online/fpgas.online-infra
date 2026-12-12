@@ -108,8 +108,8 @@ between Pis hairpins through the gateway (proxy ARP for the `/16`) and is droppe
 
 The second goal is that identity follows the socket: a Pi moved to another port becomes that port's host, and
 no MAC table is kept. The third is containment: the per-port VLANs exist only on the local switches and on
-tweed's `eth-local`, and switch management stays on the house network's VLAN 5, which the converge never
-touches.
+tweed's `eth-local`. Switch management stays on the house network's VLAN 5; the converge takes board ports out
+of it and keeps every other port in it as it was ([Converging the switches](network/switches.md)).
 
 What a fault looks like (from the design spec):
 
@@ -118,7 +118,8 @@ What a fault looks like (from the design spec):
 
 - **Trunk misconfiguration**: no DHCP at all for that switch.
 
-- **Converge stopped half-way**: running it again finishes the job; the house VLANs were never in what it writes.
+- **Converge stopped half-way**: running it again finishes the job, unless it ended with exit code 3: then read what it printed
+  first ([Converging the switches](network/switches.md#exit-codes)).
 
 - **Pi moved between ports**: it becomes the new port's host; its old lease expires.
 

@@ -109,6 +109,10 @@ Behaviour:
 - Input: switch index, model, management host, port roles (access
   ports, gateway trunk, downstream trunks, house uplink), and which
   downstream VLAN blocks its trunks must carry.
+> **Changed in December 2026:** the tool also takes access ports out of every
+> VLAN outside this block, VLAN 5 included; see
+> [Converging the switches](../../network/switches.md).
+
 - Converges the switch to the desired state **for the 2101–2348 VLAN
   block only**. It reads current state first and applies diffs; it
   never creates/deletes/modifies VLANs outside its own block and never
