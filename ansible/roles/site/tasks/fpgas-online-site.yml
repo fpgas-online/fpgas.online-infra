@@ -26,6 +26,7 @@
   when: site_poe_package_override is defined
   notify:
     - Restart django services
+    - Restart fleet-consumer
     - Restart switch-poller
 
 # Servers + the Channels redis layer (pib.settings uses channels_redis, which
