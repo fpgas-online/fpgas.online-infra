@@ -44,7 +44,8 @@ CMDLINE = "boot=nfs ro panic=30 overlayroot=tmpfs console=tty1"
 def test_a_pi_with_its_overlay_starts_and_one_without_restarts(start, cmdline):
     assert start(cmdline, OTHER + ROOT + OVERLAY, "30") == ("", "")  # the last one mounted there is in use
     said, log = start(cmdline, OTHER + ROOT, "30")
-    assert said.startswith("PANIC after 30: ") and "the root is 'nfs', not an overlay" in said
+    assert said.startswith("PANIC after 30: ")
+    assert "the root is 'nfs', not an overlay, with overlayroot=tmpfs" in said
     assert log.startswith("<2>fpgas-overlay-required: ")  # a level that reaches the console and the network log
 
 

@@ -35,7 +35,7 @@ while read -r _ where what _; do
 done </proc/mounts
 [ "$type" = overlay ] && exit 0
 
-why="fpgas-overlay-required: the root is '${type:-not mounted}', not an overlay: no writable layer, restarting"
+why="fpgas-overlay-required: the root is '${type:-not mounted}', not an overlay, with overlayroot=$asked: no writable layer, restarting"
 echo "<2>$why" >/dev/kmsg
 # initramfs-tools' panic restarts after $panic seconds, from panic= on the command line; with none it opens a shell.
 panic=${panic:-30}
