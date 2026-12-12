@@ -61,8 +61,9 @@
   when: switches_manage | default(true)
 
 # fpgas-switch-setup exits 0 whether or not it applied changes (with
-# --apply), 1 on error; check-mode-only rc 2 never happens here. The CLI
-# prints one line per pending/applied action, so non-empty stdout is the
+# --apply), 1 on error, 3 when the switch was written to and is not as
+# planned; check-mode-only rc 2 never happens here. The CLI prints one line
+# per applied action, as it is done, so non-empty stdout is the
 # reliable changed signal -- rc is not (see Task 6 CLI contract).
 #
 # The community is a secret. It goes to the tool over stdin (the tool itself still has it on net-snmp's command lines:
