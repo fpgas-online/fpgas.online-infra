@@ -66,6 +66,7 @@
 # boots only the Pi 4B, and only boards prove the 3B+, Pi 5 and Orange Pi.
 # It reads /boot/initrd.img-<version>, not the copies the boards fetch
 # (boot/initramfs*, sunxi/initrd.img).
+# Not on the upgraded RasPiOS stage (nspawn_pi_check_links, defaults/main.yml).
 - name: Assert every initramfs carries the root's .link files
   ansible.builtin.command:
     cmd: >-
@@ -74,10 +75,12 @@
       check-links
   register: nspawn_pi_kernel_links_result
   changed_when: false
+  when: nspawn_pi_check_links | bool
 
 - name: Report the initramfs .link check
   ansible.builtin.debug:
     msg: "{{ nspawn_pi_kernel_links_result.stdout_lines }}"
+  when: nspawn_pi_check_links | bool
 
 - name: Assert the NFS root kernel set has not drifted back
   ansible.builtin.command:
