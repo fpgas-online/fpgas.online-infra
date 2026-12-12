@@ -27,11 +27,42 @@
     mode: "0644"
   notify: Restart fleet-watchdog
 
+# The program, the switches and their communities belong to roles that ran in
+# earlier plays, where this role's handler cannot be notified. The service
+# reads them only at its start. So what they were is kept in a file, and a
+# change of the file restarts it.
+- name: Read which commit of the program is installed
+  ansible.builtin.command: "{{ fleet_watchdog_venv }}/bin/pip freeze"
+  changed_when: false
+  check_mode: false
+  register: __fleet_watchdog_packages
+
+- name: Read the checksums of the switches' files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - /etc/fpgas/poe.env
+    - /etc/fpgas/switches.yml
+  register: __fleet_watchdog_inputs
+
+# Root only: it has the checksum of a file that holds secrets.
+- name: Record what the service starts with
+  ansible.builtin.template:
+    src: watchdog_inputs.j2
+    dest: /etc/fpgas/watchdog_inputs
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify: Restart fleet-watchdog
+
 - name: Install the fleet-watchdog systemd unit
   ansible.builtin.template:
     src: fleet-watchdog.service.j2
     dest: /etc/systemd/system/fleet-watchdog.service
     mode: "0644"
+  register: __fleet_watchdog_unit
   notify: Restart fleet-watchdog
 
 - name: Start or stop fleet-watchdog, as the site has it
@@ -40,3 +71,5 @@
     daemon_reload: true
     enabled: "{{ fleet_watchdog_enabled }}"
     state: "{{ 'started' if fleet_watchdog_enabled else 'stopped' }}"
+  # A dry run before the first install: the unit is not there to ask about.
+  when: not (ansible_check_mode and __fleet_watchdog_unit is changed)

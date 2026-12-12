@@ -3,6 +3,7 @@
 import base64
 import configparser
 import pathlib
+import re
 import sys
 
 import jinja2
@@ -20,15 +21,17 @@ VARS = {
     "pib_network6_base": "2001:db8:1:21",
     "switches": [{"index": 1, "access_ports": 3}, {"index": 2, "access_ports": 2}],
     "__fleet_watchdog_host_key": {"content": base64.b64encode(b"ssh-ed25519 AAAAkey root@build\n").decode()},
+    "nfs_root": "/srv/nfs/rpi/bookworm",
     **yaml.safe_load((ROLE / "defaults/main.yml").read_text()),
 }
 
 
-def render(name):
+def render(name, **more):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
     env.filters.update(port_vlans.FilterModule().filters())
     env.filters["b64decode"] = lambda s: base64.b64decode(s).decode()
-    return env.from_string((ROLE / "templates" / name).read_text()).render(VARS)
+    env.tests["match"] = lambda value, pattern: re.match(pattern, value) is not None  # ansible's own test
+    return env.from_string((ROLE / "templates" / name).read_text()).render({**VARS, **more})
 
 
 def test_known_hosts_has_every_board_port_with_the_roots_key():
@@ -45,7 +48,33 @@ def test_the_configuration_names_the_files_the_gateway_has():
         "ssh_key": "/home/web/.ssh/id_rsa",
         "known_hosts": "/etc/fpgas/watchdog_known_hosts",
         "state_dir": "/var/lib/fleet-watchdog",
+        "nfs_root": "/srv/nfs/rpi/bookworm/root",
     }
+
+
+def test_the_setup_port_of_every_switch_is_left_alone():
+    config = yaml.safe_load(render("watchdog.yml.j2", setup_port=1))
+    assert config["exclude"] == {1: [1], 2: [1]}
+
+
+def test_a_change_of_the_switches_files_or_of_the_program_changes_the_file_that_restarts_the_service():
+    def inputs(env="aa", switches="bb", commit="1111"):
+        files = [("/etc/fpgas/poe.env", env), ("/etc/fpgas/switches.yml", switches)]
+        results = [{"item": path, "stat": {"checksum": checksum}} for path, checksum in files]
+        lines = ["click==8.1.0", f"fpgas-online-poe @ git+https://github.com/fpgas-online/fpgas.online-poe.git@{commit}"]
+        read = {"__fleet_watchdog_inputs": {"results": results}, "__fleet_watchdog_packages": {"stdout_lines": lines}}
+        return render("watchdog_inputs.j2", **read)
+
+    assert inputs() == inputs()
+    assert len({inputs(), inputs(env="ab"), inputs(switches="bc"), inputs(commit="2222")}) == 4
+
+
+def test_the_root_is_the_one_nfsroot_generation_publishes():
+    # the lock and the marker this service waits for are written there
+    for name in ("begin.yml", "end.yml"):
+        tasks = (REPO / "ansible/roles/nfsroot_generation/tasks" / name).read_text()
+        assert "{{ nfs_root }}/root" in tasks, name
+    assert (ROLE / "templates/watchdog.yml.j2").read_text().count("nfs_root: {{ nfs_root }}/root\n") == 1
 
 
 def test_the_unit_runs_as_the_server_account_and_keeps_its_state_where_the_configuration_says():

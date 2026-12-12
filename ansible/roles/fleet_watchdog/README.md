@@ -43,3 +43,14 @@ It is off by default (`fleet_watchdog_enabled: false`).
 | the Pis' host key | read from the root; every netbooted Pi has the same one |
 
 So the role writes nothing into the Pi root, and turning it on restarts no Pi.
+
+## When the Pis' root is updated
+
+A root update can break the login on every Pi at once, until each has rebooted in its own time slot
+([`nfsroot_generation`](../nfsroot_generation/README.md)). The service therefore restarts nothing while the update lock
+is there, nor for an hour after the new root is published. A Pi that still runs the old root after that, and refuses the
+login, is reported and left alone: somebody pinned it.
+
+## The setup port
+
+`setup_port`, where people flash EEPROMs, is passed as `exclude`: the service never cuts its power.

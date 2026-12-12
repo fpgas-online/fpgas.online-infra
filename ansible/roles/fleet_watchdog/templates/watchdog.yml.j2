@@ -5,3 +5,14 @@ pib_network: "{{ pib_network }}"
 ssh_key: /home/{{ user_name }}/.ssh/id_rsa
 known_hosts: /etc/fpgas/watchdog_known_hosts
 state_dir: /var/lib/fleet-watchdog
+# Nothing is restarted while this root is being updated, nor while the boards
+# then reboot themselves one by one (roles/nfsroot_generation).
+nfs_root: {{ nfs_root }}/root
+{% if setup_port is defined %}
+# The setup port of each switch: people flash EEPROMs there, so its power is
+# never cut.
+exclude:
+{% for switch in switches %}
+  {{ switch.index }}: [{{ setup_port }}]
+{% endfor %}
+{% endif %}

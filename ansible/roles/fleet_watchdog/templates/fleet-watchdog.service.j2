@@ -1,13 +1,13 @@
 # {{ ansible_managed }}
 # Restarts boards that do not work (fpgas.online-poe, fpgas-fleet-watchdog).
 # It exits when it cannot do its job. Restart= brings it back; after 4 exits
-# in an hour systemd gives up, and the unit is `failed`, where monitoring
-# sees it.
+# in two hours (a sweep of silent boards takes minutes) systemd gives up, and
+# the unit is `failed`, which verify-server.yml reports.
 [Unit]
 Description=restarts boards that do not work, by a power cycle at the switch port
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=3600
+StartLimitIntervalSec=7200
 StartLimitBurst=4
 
 [Service]
@@ -20,6 +20,9 @@ RestartSec=30
 # A stop waits for the power cycle in progress: 30 s off, then up to 60 s
 # until the switch says that the port is on again.
 TimeoutStopSec=150
+# The stop signal goes to the service alone: an ssh or snmp command of its own
+# that is cut short would read as a board or a switch that does not answer.
+KillMode=mixed
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only

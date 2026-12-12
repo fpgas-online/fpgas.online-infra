@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+# What fleet-watchdog reads at its start; a change here restarts it (roles/fleet_watchdog).
+{% for file in __fleet_watchdog_inputs.results %}
+{{ file.stat.checksum }}  {{ file.item }}
+{% endfor %}
+{{ __fleet_watchdog_packages.stdout_lines | select('match', 'fpgas-online-poe') | first }}
