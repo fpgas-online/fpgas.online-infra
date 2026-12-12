@@ -62,6 +62,8 @@ $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
     -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
 ```
 
+Write down the commit you run this from: the checks before the next update, and after going back, are run from it.
+
 Without `-e img_nfsroot_image=…` the run pulls the rolling tag, which may have moved since you looked. At
 welland on 6 October 2026 a run pinned this way took 32 minutes and ended `failed=0`.
 
