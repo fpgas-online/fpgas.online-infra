@@ -72,7 +72,7 @@
 # The banner is a line in local_settings.py, which nothing else validates: a
 # host that silently lost it would keep serving pages that look fine. Assert
 # the rendered page agrees with site_under_construction in BOTH directions, so
-# this also proves ps1 is not showing a banner pointing at itself.
+# this also proves that a site without the setting shows no banner.
 # Sec-Fetch-Dest: document because the middleware only banners top-level
 # navigations -- curl sends no such header, and absent is treated as top level,
 # but sending it keeps the probe honest about what it is asking for.
