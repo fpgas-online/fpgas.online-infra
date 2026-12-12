@@ -32,4 +32,5 @@ bootloader EEPROM pages cover the Pi 5 and the Compute Module only.
 
 ## When a change takes effect
 
-A change to the setting takes effect when a board next netboots the rebuilt image. Confirm on one board before relying on it fleet-wide.
+A change to the setting takes effect when a board next netboots, once the gateway serves the changed `config.txt`.
+Confirm on one board before relying on it fleet-wide.

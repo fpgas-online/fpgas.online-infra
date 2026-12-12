@@ -33,23 +33,21 @@ page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 pro
 - [Historical tooling](netboot/history.md): the repositories that came before the roles.
 
 <a id="sources"></a>
-- [Sources](netboot/sources.md): the files and records these pages come from.
-
 
 ## The boot chain
 
 1. The Pi powers on and its boot ROM broadcasts DHCP.
 2. dnsmasq on the gateway answers with an address and the gateway as TFTP server. It binds with
    `bind-dynamic`, which starts even when one of its interfaces is missing or down and binds each as it
-   appears; with `bind-interfaces` dnsmasq aborts at start in that case (the template's comment,
-   `roles/pxe/templates/dnsmasq-base.conf.j2`). welland's gateway had 88 per-port interfaces on 6 October 2026.
+   appears; with `bind-interfaces` dnsmasq aborts at start in that case
+   (`roles/pxe/templates/dnsmasq-base.conf.j2`).
 3. The Pi fetches its firmware, `config.txt`, `cmdline.txt`, the kernel, the device tree and the initramfs over
    TFTP.
 4. The kernel mounts the NFS root read-only and puts a tmpfs over it (`overlayroot=tmpfs`).
 5. Everything the Pi runs is already in that root; nothing is installed at boot.
 
 dnsmasq also names the gateway as the NTP server: the Pis have no route to the internet, and without it their
-clocks stay on the `fake-hwclock` date (`roles/pxe`; found at the welland gateway's rebuild of 2026-08-25).
+clocks stay on the `fake-hwclock` date (`roles/pxe`).
 
 ## Where TFTP serves from
 
@@ -61,13 +59,12 @@ tftp_root: "{{ (nfs_root ~ '/boot') if switches is defined else '/srv/tftp' }}"
 
 At welland (`switches` defined) dnsmasq serves the root's own `boot/` directly. A Pi 4 or 5 asks for
 `<serial>/<file>` first and, when that is not there, asks again without the prefix (Raspberry Pi's bootloader
-setting `TFTP_PREFIX`, as that file's comment quotes it), so no Pi is registered by serial number: plug it into
-its port and it boots.
+setting `TFTP_PREFIX`), so no Pi is registered by serial number: plug it into its port and it boots.
 
 On a MAC-table gateway, `/srv/tftp` holds one link per Pi serial number pointing at the root's `boot/`
 (`roles/fixpi/tasks/netboot.yml`); adding a Pi means adding its entry to `switch.nos` in the gateway's
 `host_vars` and converging, so its link is made. `/srv/tftp` also holds a `bootcode.bin` link at the top, to the
-root's `boot/bootcode.bin`, because (the task's comment in `netboot.yml`) "pi netboot not too smart".
+root's `boot/bootcode.bin`, because a Pi asks for that file without its serial number.
 Each entry in `switch.nos` is `{port, mac, sn, model, loc, cable_color}`, as in `host_vars/ps1.fpgas.online.yml`.
 
 ## The kernel command line
@@ -85,21 +82,16 @@ console=tty1
 systemd.log_level=debug systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
 ```
 
-- **`nfsvers=3,tcp`**: the welland gateway's rebuild record (`docs/rebuilds/2026-08-25-tweed-rebuild.md` in fpgas.online-infra,
-  entry C1-3c) found its NFS server (Debian 13) serving version 3 over TCP only, while the initramfs's mount
-  tool defaults to UDP, so the command line asks for TCP. The root mount still failed after that; the cause
-  the record names (C1-4) was an empty export table on the gateway, since fixed in the `nfs` role (fpgas.online-infra commit 7c353ec).
-  The bookworm VM that CI uses does not reproduce the UDP hang, so it was found only on real hardware (rebuild
-  record, 2026-08-25). The flag is in the shared template for every site, because there is one template.
+- **`nfsvers=3,tcp`**: a Debian 13 gateway serves NFS version 3 over TCP only, while the initramfs's mount tool
+  defaults to UDP, so the command line asks for TCP ([the rebuild
+  record](rebuilds/2026-08-25-tweed-rebuild.md), entry C1-3c).
 
 - **`netconsole=@/eth-uplink,@10.21.0.1/`**: the kernel log over UDP to the gateway, where the `netconsole` role's
   receiver stores it per Pi in `/var/log/netconsole/<Pi address>.log`
   ([When a Pi does not boot](netboot/not-booting.md#3-the-kernels-own-log-over-the-network)). It names `eth-uplink`
   because netconsole is a module (`netconsole.ko` in every Pi kernel of the root), which initramfs-tools loads
   from this option *after* udev has renamed the NIC. With no interface named, netconsole takes `eth0`, which
-  no longer exists by then. A VM run on 16 October 2026 logged "netconsole: eth0 doesn't exist, aborting"
-  right after "eth-uplink: renamed from eth0 (while UP)" (fpgas.online-infra #300). On a Pi 3B+ it has been
-  `eth-uplink` since before #299, so the old form never bound there either.
+  no longer exists by then, and stops with "eth0 doesn't exist, aborting".
 
 - **`overlayroot=tmpfs`**: the writable layer ([below](#the-nfs-root-is-shared-and-read-only)).
 
@@ -118,25 +110,23 @@ cmdline=cmdline-pi5.txt
 
 so the 40-pin header UART (`/dev/ttyAMA0`, wired to the FPGA on an Acorn host) is enabled and free of the
 console. The same file adds `dtoverlay=disable-wifi`, `dtoverlay=disable-bt` and `eeprom_write_protect=1`,
-and removes `enable_uart=1` and `uart_2ndstage=1`, so the firmware sends nothing to the header pins (#261).
+and removes `enable_uart=1` and `uart_2ndstage=1`, so the firmware sends nothing to the header pins.
 It also puts the Pi 4's and Pi 5's USB-C port in gadget mode
 ([When a Pi does not boot](netboot/not-booting.md)). `config.txt` is served read-only, so these apply at every
 boot.
 
-The PS1 Compute Blades boot a separate trixie root and have `console=tty1` with `serial-getty@ttyAMA0` inactive:
-[the ps1 site page](https://docs.fpgas.online/en/latest/sites/ps1.html).
+ps1's Pis boot another root, with its own command line: [The ps1 gateway and
+switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html#one-nfs-root).
 
 <a id="the-network-after-boot"></a>
 ## The network after boot: systemd-networkd
 
 `ip=dhcp` makes the kernel take the port's address before userspace, because the NFS root is mounted over it. From
-then on systemd-networkd manages the network, IPv4 and IPv6 (fpgas.online-infra #230; decided 14 October
-2026). NetworkManager, `ifupdown` and `isc-dhcp-client` are purged from the root
-(`roles/onpi/tasks/networkd.yml`). Before that change, NetworkManager only took over the kernel's configuration
-("connected (externally)") and ran no DHCP client, so no board ever renewed its lease.
+then on systemd-networkd manages the network, IPv4 and IPv6. NetworkManager, `ifupdown` and `isc-dhcp-client` are
+purged from the root (`roles/onpi/tasks/networkd.yml`).
 
 **Which interface.** The interface that carries the NFS root is called `eth-uplink` on every model: the Pi 3B+,
-Pi 4B and CM4, Pi 5 and CM5, and the Orange Pi PC (fpgas.online-infra #299). Setup-pi's `11-eth-uplink.link`
+Pi 4B and CM4, Pi 5 and CM5, and the Orange Pi PC. Setup-pi's `11-eth-uplink.link`
 renames the board's onboard NIC in the initramfs, before `configure_networking` (see [interface
 naming](network.md#interface-naming-on-the-pi)), so the switches page shows `eth-uplink` as every board's LLDP
 port. At each boot `fpgas-uplink-network.service` runs before networkd, takes the interface that routes to the
@@ -162,14 +152,13 @@ them) starts 2 minutes late. The failed unit is in `systemctl --failed`.
 | `ClientIdentifier=mac` | every board has the same machine-id, so the default client identifier, which is derived from it, would be the same on all of them |
 | `SendRelease=no` | a networkd restart does not make the gateway forget the board |
 | `UseHostname=yes`, `UseNTP=yes` | the name `pi-sw<s>-p<p>` and the time server both come from the gateway's DHCP |
-| `IPv6AcceptRA=no` plus `[Address]` `<base><s, two digits>::<p>/128` and `[Route]` `Gateway=<base><s, two digits>::ffff` | the port's IPv6 address and default route are static. They are computed from the port's IPv4 address, `<net>.<s>.<p>`, and the site's `pib_network6_base` (fixpi writes it to `/etc/fpgas-online/ipv6-base`). Advertised routes are not used: the gateway refreshes its advertisements on one port interface per switch prefix only, so an advertised route lapses (PR #251) |
+| `IPv6AcceptRA=no` plus `[Address]` `<base><s, two digits>::<p>/128` and `[Route]` `Gateway=<base><s, two digits>::ffff` | the port's IPv6 address and default route are static. They are computed from the port's IPv4 address, `<net>.<s>.<p>`, and the site's `pib_network6_base` (fixpi writes it to `/etc/fpgas-online/ipv6-base`). Advertised routes are not used: the gateway refreshes its advertisements on one port interface per switch prefix only, so an advertised route lapses |
 
 **Never taking the link down.** networkd must not take the uplink down or drop its address, at start, on a
-restart, on a carrier event, ever. That is what killed the NFS root on the blades at ps1. Their root is a different
-trixie root, which nothing in this repository builds. There, `systemd-network-generator` turned `ip=dhcp` into a
-DHCP-only `.network` (in our root's systemd 252 it is `91-default.network`), and networkd's network-root default did not apply under the overlay. networkd
-dropped the kernel's address as soon as it started, the root became unreachable, and the hardware watchdog reset
-the boards in a loop (systemd/systemd #44156, closed upstream as not a systemd bug). The guards:
+restart, on a carrier event, ever: the board would lose its root. `systemd-network-generator` would cause that. It
+turns `ip=dhcp` into a DHCP-only `.network` (`91-default.network`), and networkd's network-root default does not apply
+under the overlay. networkd then drops the kernel's address as soon as it starts, the root is unreachable, and the
+hardware watchdog resets the board in a loop. The guards:
 
 - `systemd-network-generator` is masked. Enabling networkd would otherwise enable it too, through
   `Also=` in systemd 252's unit.
@@ -196,12 +185,11 @@ The VM test also does each of these:
 **The overlay root.** Everything above is in the built root (`onpi`, `fixpi`) or is regenerated under `/run` at
 every boot: the uplink's `.network`, the carrier record, the leases, the state spool. Nothing on a running board
 installs, enables or writes configuration. verify-pi checks the overlay's tmpfs upper layer for any file
-under the network configuration's paths. Anything written there would be gone at the next boot
-(fpgas.online-infra #271).
+under the network configuration's paths. Anything written there would be gone at the next boot.
 
 **Time.** systemd-timesyncd takes its server from the DHCP ntp-server option, which networkd passes on. That is
 its one source. `timesyncd.conf.d/fpgas.conf` names the gateway only as `FallbackNTP=` (`roles/fixpi/tasks/netboot.yml`).
-DNS is unchanged: `/etc/resolv.conf` is the gateway's address, which `ansible/ci-nfsroot.yml` writes, and networkd
+For DNS, `/etc/resolv.conf` names the gateway's address. `ansible/ci-nfsroot.yml` writes it, and networkd
 (without systemd-resolved) never writes the file.
 
 **State changes go to the site.** networkd-dispatcher runs `/usr/local/sbin/fpgas-network-state` at every
@@ -225,8 +213,7 @@ handling the next state change.
 
 **What a lease line means.** A renewal changes no state, so it sends no record. The gateway's dnsmasq logs a
 `DHCPACK` for every renewal, so a current lease line means the board took or renewed its address within the last
-5 minutes. That is its boot only if it booted within those 5 minutes. A board running a root from before this
-change never renews, and its lease line lasts only 5 minutes after it boots. verify-pi checks for a renewal: a
+5 minutes. That is its boot only if it booted within those 5 minutes. verify-pi checks for a renewal: a
 `DHCPACK` for the board at least 30 s after networkd last took its lease (at boot, or again after a networkd
 restart).
 
@@ -263,9 +250,8 @@ The `noauto` on `/boot/firmware` has consequences all over the build: [What is i
 A script that power-cycles a Pi has to copy its files again and repeat its setup when the Pi is back.
 
 A Pi that booted before the root was replaced keeps file handles into the old files: every replaced file
-answers `Stale file handle` (`ESTALE`). That broke `dpkg-query`, and, since `authorized_keys` was among the
-replaced files, key-based SSH, on every board at once (measured on `pi-sw2-p33` at welland on 2026-09-24;
-`roles/nfsroot_generation/README.md`). A Pi has to reboot to use a new root: [Updating the NFS
+answers `Stale file handle` (`ESTALE`). That breaks `dpkg-query`, and, when `authorized_keys` is among the
+replaced files, key-based SSH, on every board at once. A Pi has to reboot to use a new root: [Updating the NFS
 root](netboot/update-root.md) is how that happens.
 
 ## EEPROM write protect
@@ -279,8 +265,7 @@ served `config.txt` carries `eeprom_write_protect=1` (`roles/fixpi/tasks/tweeks.
 bootloader to set the flash's Write Status Register to protect the whole chip, at every boot.
 
 <a id="per-model-effectiveness"></a>
-How much that protects depends on the model (the role's own comment, and Raspberry Pi's `config.txt`
-documentation, section `eeprom_write_protect`):
+How much that protects depends on the model:
 
 - **Raspberry Pi 5:** Raspberry Pi holds the flash's `/WP` pin low, and says that the protection can then be
   cleared only with the `TP14` and `TP1` pads joined. Count on the lock against accidents and the standard tools,
