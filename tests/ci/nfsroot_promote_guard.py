@@ -40,9 +40,6 @@ CALL_TIMEOUT = 60
 
 PER_PAGE = 100
 
-# Runs that ended like this did not get through their Promote job.
-NOT_PROMOTED = ("failure", "timed_out", "startup_failure", "skipped", "action_required")
-
 
 class GuardError(Exception):
     """The guard cannot tell what was promoted last, so nothing may be promoted."""
@@ -94,9 +91,8 @@ def promoted(repo: str, run: dict) -> bool:
 def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, str, int] | None:
     """(head_sha, created_at, run id) of the newest earlier successful promotion.
 
-    A run that has just promoted can still show no conclusion, and one can
-    be cancelled after promoting, so only failed runs are passed over
-    without reading their jobs.
+    Every run's jobs are read, whatever its conclusion: a run can promote and
+    then fail or be cancelled, or not show a conclusion yet.
     """
     page = 0
     while True:
@@ -107,7 +103,7 @@ def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, 
             raise GuardError(f"GitHub does not list this run ({this_run}) among the {len(runs)} newest on main: "
                              "the list is out of date, or this is a re-run of an old run")
         for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
-            if run["id"] == this_run or run["event"] == "pull_request" or run["conclusion"] in NOT_PROMOTED:
+            if run["id"] == this_run or run["event"] == "pull_request":
                 continue
             found = promoted(repo, run)
             print(f"run {run['id']} ({run['event']}, {run['head_sha'][:7]}, created {run['created_at']}) "

@@ -55,8 +55,7 @@ def test_an_unknown_promoted_commit_does_not_block():
                           lambda x, y: False)[0]
 
 
-# The walk back to the last promotion (issue #252): a run the guard cannot
-# read stops the promotion and is named, it is never skipped.
+# The walk back to the last promotion (issue #252).
 
 def a_run(number: int, conclusion: str | None = "success", event: str = "push") -> dict:
     return {"id": number, "conclusion": conclusion, "event": event, "head_sha": f"{number:040d}",
@@ -78,7 +77,7 @@ def github(monkeypatch, pages: list[list[dict]], jobs: dict[int, dict]) -> list[
             number = int(path.split("&page=")[1])
             return {"workflow_runs": pages[number - 1] if number <= len(pages) else []}
         asked.append(int(path.split("/runs/")[1].split("/")[0]))
-        return jobs[asked[-1]]
+        return jobs.get(asked[-1], {"jobs": []})
 
     monkeypatch.setattr(guard, "gh", gh)
     return asked
@@ -89,7 +88,7 @@ def test_the_walk_stops_at_the_newest_run_that_promoted(monkeypatch):
                    [[a_run(9, None), a_run(8, "failure"), a_run(7), a_run(6), a_run(5)]],
                    {7: promote_job("skipped"), 6: promote_job()})
     assert guard.last_promotion("o/r", 1, 9)[2] == 6
-    assert asked == [7, 6]
+    assert asked == [8, 7, 6]
 
 
 def test_the_walk_says_what_it_saw(monkeypatch, capsys):
@@ -130,8 +129,9 @@ def test_a_run_that_promoted_counts_before_github_calls_it_finished(monkeypatch)
     assert guard.last_promotion("o/r", 1, 9)[2] == 8
 
 
-def test_a_run_cancelled_after_promoting_counts(monkeypatch):
-    github(monkeypatch, [[a_run(9, None), a_run(8, "cancelled"), a_run(7)]], {8: promote_job(), 7: promote_job()})
+@pytest.mark.parametrize("conclusion", ["cancelled", "failure", "timed_out"])
+def test_a_run_that_ended_badly_after_promoting_counts(monkeypatch, conclusion):
+    github(monkeypatch, [[a_run(9, None), a_run(8, conclusion), a_run(7)]], {8: promote_job(), 7: promote_job()})
     assert guard.last_promotion("o/r", 1, 9)[2] == 8
 
 
