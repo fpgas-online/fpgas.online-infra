@@ -12,6 +12,7 @@ TOKEN = "t" * 43
 ROOT_KEY = pathlib.Path("/srv/root/etc/ssh/ssh_host_ed25519_key.pub")
 SITE = pathlib.Path("/etc/nginx/sites-enabled/fpgas-gw.conf")
 NOTES = pathlib.Path("/var/lib/fpgas-gw/switch-on.json")
+OTHERS_FILE = pathlib.Path("/etc/nginx/conf.d/another.conf")
 TLS_OPTIONS = pathlib.Path("/etc/letsencrypt/options-ssl-nginx.conf")
 SETTINGS = {"ansible_connection": "local", "ansible_become": False, "ansible_python_interpreter": "/usr/bin/python3",
             "pib_network": ".".join(socket.gethostbyname(socket.gethostname()).split(".")[:2]), "nfs_root": "/srv",
@@ -90,6 +91,11 @@ converge("a site that nginx takes", **NAMED)
 verify(**NAMED)
 assert status("https://gw.test/api/ports") == "401"
 before = SITE.read_text()
+OTHERS_FILE.write_text("not ours;\n")
+said = converge("another file breaks nginx's configuration: our site stays", ok=False, **NAMED)
+assert "the fault is in another file" in said and str(OTHERS_FILE) in said and SITE.read_text() == before
+OTHERS_FILE.unlink()
+converge("the other file is mended", **NAMED)
 TLS_OPTIONS.write_text("no such directive;\n")
 converge("nginx refuses a changed site: the one from before comes back", ok=False, **NAMED)
 assert SITE.read_text() == before

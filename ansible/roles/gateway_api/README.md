@@ -81,7 +81,8 @@ port through it. The `pi` login of [`jump`](../jump/tasks/main.yml) may (`AllowT
 `127.0.0.1:8090` is in its reach. Each still needs a token.
 
 The role lets nginx check its whole configuration at each converge. If nginx refuses it with the new site, the one from before comes back,
-or none is there, and the converge stops with nginx's reason.
+or none is there, and the converge stops with nginx's reason. If the fault is in another file, the service's site stays as it was, and
+the converge stops and says so.
 
 On port 80 every request but the certificate's is refused with a 403, not redirected: it has sent its token in clear.
 

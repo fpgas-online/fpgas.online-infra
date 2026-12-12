@@ -1,8 +1,9 @@
 ---
 # Installs the service's nginx site and lets nginx judge the whole of its
 # configuration, also when nothing changed. If nginx refuses, the site from
-# before comes back, or none is there: nginx must be able to start again, for
-# the gateway's other web sites. Wants __gateway_api_cert.
+# before comes back, or none if nginx takes its configuration only without it:
+# nginx must be able to start again, for the gateway's other web sites. A fault
+# in another file takes nothing of the service's away. Wants __gateway_api_cert.
 - name: Take the record of what nginx has loaded
   ansible.builtin.include_tasks: take-record.yml
   vars:
@@ -32,12 +33,30 @@
       changed_when: false
       register: __gateway_api_judged
   rescue:
+    - name: Take the service's nginx site out
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/fpgas-gw.conf
+        state: absent
+
+    - name: Let nginx judge its configuration without the service's site
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      failed_when: false
+      register: __gateway_api_judged_without
+
     - name: Put the service's nginx site from before back
       ansible.builtin.copy:
         content: "{{ __gateway_api_site_kept.content | b64decode }}"
         dest: /etc/nginx/sites-enabled/fpgas-gw.conf
         mode: "0644"
       when: __gateway_api_site_before.stat.exists
+
+    - name: Stop, because the fault is in another file
+      ansible.builtin.fail:
+        msg: >-
+          nginx refuses its configuration also without the service's site, so the fault is in another file.
+          The service's site is as it was before this converge. nginx says: {{ __gateway_api_judged_without.stderr }}
+      when: __gateway_api_judged_without.rc != 0
 
     - name: Let nginx judge its configuration with the site from before
       ansible.builtin.command: nginx -t
@@ -46,13 +65,13 @@
       register: __gateway_api_judged_before
       when: __gateway_api_site_before.stat.exists
 
-    - name: Take the service's nginx site out
+    - name: Take the site from before out too, if nginx refuses that one as well
       ansible.builtin.file:
         path: /etc/nginx/sites-enabled/fpgas-gw.conf
         state: absent
-      when: not __gateway_api_site_before.stat.exists or __gateway_api_judged_before.rc != 0
+      when: __gateway_api_site_before.stat.exists and __gateway_api_judged_before.rc != 0
 
-    - name: Stop, because nginx refuses its configuration
+    - name: Stop, because nginx refuses the service's new site
       ansible.builtin.fail:
         msg: >-
           nginx refuses its configuration with the service's new site, so that is not installed:
