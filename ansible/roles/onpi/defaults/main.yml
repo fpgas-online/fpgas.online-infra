@@ -1,0 +1,70 @@
+---
+# Stale-NFS-root watchdog (tasks/stale_root.yml): the nfsroot-watchdog
+# package from fpgas-online/nfsroot-watchdog, configured for this fleet.
+# Every setting is documented in the package's /etc/default/nfsroot-watchdog;
+# these are the ones fpgas.online sets.
+
+# Files a root rebuild is known to replace (measured 2026-09-24 on
+# pi-sw2-p33: all three answered ESTALE through the overlay; the stale
+# authorized_keys is what broke key-based ssh fleet-wide). The package adds
+# its generation marker itself.
+onpi_nfsroot_watchdog_probes:
+  - /var/lib/dpkg/status
+  - /etc/ld.so.cache
+  - /home/pi/.ssh/authorized_keys
+  - /root/.ssh/authorized_keys
+
+# Stagger by switch placement: pi-sw<S>-p<P> -> slot (S-1)*48 + (P-1), so
+# no two boards on a site share a slot. 96 slots x 20 s: a two-switch site
+# is done within ~33 min.
+onpi_nfsroot_watchdog_slot_sed: 's/^pi-sw([0-9]+)-p([0-9]+)$/\1 \2/'
+onpi_nfsroot_watchdog_slot_stride: 48
+onpi_nfsroot_watchdog_slot_base: 49
+onpi_nfsroot_watchdog_slots: 96
+onpi_nfsroot_watchdog_spacing: 20
+
+# true: the boards only log "would reboot" (journal + netconsole).
+onpi_nfsroot_watchdog_dry_run: false
+
+# FPGA boot check (tasks/fpga_verify.yml): the fpgas-verify mode package baked into the root. The root is
+# shared by every Pi at a site, so by default it checks whichever boards are attached. A site with one kind
+# of board can name that board's package instead (fpgas-online-acorn, -arty, -netv2, -fomu or -tt-fpga):
+# it installs only that board's tools, and a Pi without that board fails its check.
+onpi_fpga_verify_package: fpgas-online-all-boards
+
+# Size cap, in bytes, of the VGA library the fpgas-tt daemon keeps on the Pi (tasks/tt.yml writes it to a
+# systemd drop-in as FPGAS_TT_LIBRARY_MAX_BYTES). The daemon's own default is the same 16 MiB.
+onpi_tt_library_max_bytes: 16777216
+
+# The prebuilt LitePCIe driver for the Acorn PCIe SoC (tasks/litepcie.yml): litepcie.ko for every kernel in
+# the root that a Pi 5 boots, which fpgas-verify's Acorn `dma` test needs. The fpgas.online apt repository
+# serves fpgas-online-acorn-litepcie-modules-<kernel> since 2026-10-04 (fpgas.online-test-designs releases
+# them, and fpgas-online/apt collects them like its other packages), for kernels from 6.12 on. The root's
+# build fails at the install for a Pi 5 kernel from 6.12 on that has no module package; an older Pi 5 kernel
+# still in the root (the base image's 6.6.31+rpt-rpi-v8 in a root built from scratch) is left out and named
+# in the build's output (fpgas.online-infra issue #218). Set this false only for a root no Pi 5 or CM5 boots.
+# Nothing loads the driver at boot: the -common package deny-lists it, and the boot check does not load it.
+onpi_litepcie_modules: true
+
+# Every state networkd-dispatcher 2.2.3 runs scripts for: its ADMIN_STATES
+# and OPER_STATES (/usr/bin/networkd-dispatcher). fpgas-network-state is
+# linked into each (tasks/networkd.yml).
+onpi_networkd_states:
+  # administrative
+  - configured
+  - configuring
+  - failed
+  - initialized
+  - linger
+  - pending
+  - unmanaged
+  # operational
+  - carrier
+  - degraded
+  - degraded-carrier
+  - dormant
+  - enslaved
+  - missing
+  - no-carrier
+  - "off"  # quoted: a bare off is YAML 1.1 false
+  - routable

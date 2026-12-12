@@ -1,3 +1,4 @@
 ---
-- name: reload networkd
-  command: networkctl reload
+- name: Reload networkd
+  ansible.builtin.command: networkctl reload
+  changed_when: true  # a handler: runs only when notified

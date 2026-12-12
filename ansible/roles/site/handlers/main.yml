@@ -1,16 +1,16 @@
 ---
-- name: restart dnsmasq
-  systemd:
+- name: Restart dnsmasq
+  ansible.builtin.systemd:
     name: dnsmasq
     # state: restarted
 
-- name: reload nginx
-  systemd:
+- name: Reload nginx
+  ansible.builtin.systemd:
     name: nginx
     state: restarted
 
-- name: restart django services
-  systemd:
+- name: Restart django services
+  ansible.builtin.systemd:
     name: "{{ item }}"
     state: restarted
   loop:
@@ -18,6 +18,18 @@
     - daphne
     - uvicorn
 
-- name: reload systemd
-  systemd:
+- name: Restart fleet-consumer
+  ansible.builtin.systemd:
+    name: fleet-consumer
+    state: restarted
+  when: fleet_broker | default(false)
+
+- name: Restart switch-poller
+  ansible.builtin.systemd:
+    name: switch-poller
+    state: restarted
+  when: switches is defined and (fleet_broker | default(false))
+
+- name: Reload systemd
+  ansible.builtin.systemd:
     daemon_reload: true

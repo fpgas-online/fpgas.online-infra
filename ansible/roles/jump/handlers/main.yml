@@ -1,5 +1,5 @@
 ---
-- name: reload sshd
-  service:
+- name: Reload sshd
+  ansible.builtin.service:
     name: ssh
     state: reloaded

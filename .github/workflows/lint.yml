@@ -14,14 +14,72 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+
+      - name: Install uv
+        # Pinned to a specific tag because astral-sh/setup-uv only
+        # publishes floating major tags up to v7; v8 has no major ref.
+        uses: astral-sh/setup-uv@v8.1.0
+
+      # ansible-lint and yamllint are pinned in pyproject.toml's dev group
+      # (uv.lock), so CI and `uv run ansible-lint` locally report the same
+      # violations; bump them deliberately.
       - name: Install linters
-        run: pip install ansible-lint yamllint
+        run: uv sync
+
+      # Same cache as the VM test. Without the pinned collections
+      # ansible-lint fails syntax-check on ansible.posix modules and silently
+      # skips linting those playbooks.
+      - name: Cache Ansible collections
+        uses: actions/cache@v5
+        with:
+          path: ~/.ansible/collections
+          key: ansible-collections-${{ hashFiles('requirements.yml') }}
+
+      - name: Install Ansible collections
+        run: uv run ansible-galaxy collection install -r requirements.yml
+
       - name: Run yamllint
-        run: yamllint -c .yamllint.yml ansible/
+        run: uv run yamllint -c .yamllint.yml ansible/
+
+      # Blocking: the tree is lint-clean, keep it that way. Fix the
+      # violation; use a scoped `# noqa: <rule>` with a reason only when
+      # the flagged construct is deliberate.
       - name: Run ansible-lint
-        continue-on-error: true
         working-directory: ansible
-        run: ansible-lint
+        run: uv run ansible-lint
+
+  # The harness and CI tooling's unit tests (tests/test_*.py), e.g. the
+  # guard that the image's inputs key covers every file the build reads.
+  pytest:
+    # pinned: the lease release lab needs dnsmasq, dnsmasq-utils, udhcpc and isc-dhcp-client as Ubuntu 24.04 has
+    # them, and ubuntu-latest moves to a newer release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync
+      # attr: setfattr/getfattr for the split-image round trip
+      # (tests/test_nfsroot_layers_podman.py, which needs sudo + podman).
+      # device-tree-compiler: dtc/fdtput/fdtget for the sunxi DTB publish
+      # (tests/test_fixpi_idempotent.py runs the role's script on a real DTB).
+      # dnsmasq-base, dnsmasq-utils, udhcpc, isc-dhcp-client: the lease release lab
+      # (tests/test_lease_release_lab.py, which needs sudo + network namespaces).
+      - name: Install the tests' tools
+        # update first: the image's lists can name a dnsmasq the archive has superseded (404, 14 Oct 2026)
+        run: >-
+          sudo apt-get update &&
+          sudo apt-get install -y --no-install-recommends attr device-tree-compiler
+          dnsmasq-base dnsmasq-utils udhcpc isc-dhcp-client
+      # The collections the roles use: tests/test_jump_authorized_keys.py runs
+      # roles/jump's real tasks, which call ansible.posix.authorized_key.
+      - name: Install Ansible collections
+        run: uv run ansible-galaxy collection install -r requirements.yml
+      - name: Run the unit tests
+        env:
+          NFSROOT_PODMAN_TEST: "1"
+          LEASE_LAB_TEST: "1"
+        run: uv run pytest -q tests

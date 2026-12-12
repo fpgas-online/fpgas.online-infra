@@ -10,11 +10,12 @@
     virtualenv: "{{ django_dir }}/venv"
     state: forcereinstall
   # a new wheel means new templates/code: the running gunicorn/daphne keep
-  # serving the old ones until restarted
+  # serving the old ones until restarted (fleet-consumer runs from the same
+  # venv; its handler no-ops on hosts without fleet_broker)
   notify:
-    - restart django services
-  tags:
-    - django
+    - Restart django services
+    - Restart fleet-consumer
+    - Restart switch-poller
 
 - name: Install a PoE package branch on top (testing only, see defaults)
   ansible.builtin.pip:
@@ -24,9 +25,8 @@
     extra_args: --no-deps
   when: site_poe_package_override is defined
   notify:
-    - restart django services
-  tags:
-    - django
+    - Restart django services
+    - Restart switch-poller
 
 # Servers + the Channels redis layer (pib.settings uses channels_redis, which
 # the site package does not declare). Installed here, before the unit files
@@ -40,5 +40,3 @@
       - daphne
       - channels-redis
     virtualenv: "{{ django_dir }}/venv"
-  tags:
-    - django

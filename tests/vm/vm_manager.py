@@ -12,7 +12,9 @@ import paramiko
 
 
 IMAGES_DIR = Path(__file__).parent / "images"
-DEBIAN_CLOUD_URL = "https://cloud.debian.org/images/cloud/{dist}/latest/debian-12-genericcloud-amd64.qcow2"
+# Debian release number per codename, for the cloud image file names.
+DEBIAN_RELEASES = {"bookworm": 12, "trixie": 13}
+DEBIAN_CLOUD_URL = "https://cloud.debian.org/images/cloud/{dist}/latest/debian-{num}-genericcloud-amd64.qcow2"
 # rpi-qemu package constants
 QEMU_RPI_REPO = "fpgas-online/rpi-qemu"
 QEMU_RPI_STATIC_ASSET = "qemu-rpi-static-linux-amd64.tar.gz"
@@ -45,9 +47,9 @@ def find_qemu_rpi_binary() -> str:
 
     raise FileNotFoundError(
         f"{QEMU_RPI_SYSTEM_BIN} not found. Install via:\n"
-        f"  APT: echo 'deb [trusted=yes] https://fpgas-online.github.io/rpi-qemu trixie main' "
-        f"| sudo tee /etc/apt/sources.list.d/qemu-rpi.list && sudo apt update && "
-        f"sudo apt install qemu-rpi-system-arm qemu-rpi-pxeboot\n"
+        f"  APT: add the signed repo from https://fpgas.online/rpi-qemu/ "
+        f"(deb [signed-by=/etc/apt/keyrings/rpi-qemu.gpg] https://fpgas.online/rpi-qemu/trixie/ ./), "
+        f"then: sudo apt install qemu-rpi-system-arm qemu-rpi-pxeboot\n"
         f"  Or download static binary: gh release download -R {QEMU_RPI_REPO} "
         f"-p '{QEMU_RPI_STATIC_ASSET}' -D {IMAGES_DIR}"
     )
@@ -279,6 +281,41 @@ class QemuGuestAgent:
         return status.get("return", {})
 
 
+class QemuMonitor:
+    """QEMU's machine protocol (QMP) on a Unix socket: one command per connection."""
+
+    def __init__(self, socket_path: Path):
+        self.socket_path = socket_path
+
+    def command(self, command: str, arguments: dict | None = None, timeout: float = 10) -> dict:
+        """Run one QMP command; its "return" value. Raises on a QMP error or a closed socket."""
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(self.socket_path))
+            reader = sock.makefile("rb")
+
+            def reply() -> dict:
+                # QMP interleaves asynchronous events ({"event": ...}) with replies.
+                while True:
+                    line = reader.readline()
+                    if not line:
+                        raise ConnectionError(f"QMP socket {self.socket_path} closed")
+                    msg = json.loads(line)
+                    if "event" not in msg:
+                        return msg
+
+            reply()  # the greeting
+            for execute, args in (("qmp_capabilities", None), (command, arguments)):
+                msg = {"execute": execute}
+                if args:
+                    msg["arguments"] = args
+                sock.sendall(json.dumps(msg).encode() + b"\n")
+                answer = reply()
+                if "error" in answer:
+                    raise RuntimeError(f"QMP {execute}: {answer['error']}")
+            return answer.get("return", {})
+
+
 class VMManager:
     """Manage a QEMU VM lifecycle."""
 
@@ -289,7 +326,23 @@ class VMManager:
         self.process: subprocess.Popen | None = None
         self.qga_socket = self.workdir / f"{name}-qga.sock"
         self.serial_log = self.workdir / f"{name}-serial.log"
+        # QEMU's own stdout/stderr. Named to match the *-serial.log* glob
+        # vm-test.yml uploads, so it is in the post-mortem artifact.
+        self.qemu_log = self.workdir / f"{name}-serial.log.qemu"
         self.guest_agent = QemuGuestAgent(self.qga_socket)
+        self.qmp_socket = self.workdir / f"{name}-qmp.sock"
+        self.monitor = QemuMonitor(self.qmp_socket)
+
+    def spawn(self, cmd: list[str]) -> None:
+        """Start the VM process with its output going to self.qemu_log.
+
+        Never subprocess.PIPE: nothing reads a running VM's pipes, so once
+        QEMU has written a pipe buffer's worth (64 KiB) of diagnostics its
+        next write blocks and the whole emulator freezes -- the virtual Pi
+        went silent after ~30 verify-pi tasks ("No route to host").
+        """
+        with open(self.qemu_log, "ab") as log:
+            self.process = subprocess.Popen(cmd, stdout=log, stderr=log)
 
     def boot_server(
         self,
@@ -297,7 +350,7 @@ class VMManager:
         seed_iso: Path,
         ssh_port: int = 2222,
         trunk_port: int = 12345,
-        memory: int = 2048,
+        memory: int = 8192,
     ) -> None:
         """Boot the x86_64 server VM with two NICs + guest agent.
 
@@ -313,9 +366,15 @@ class VMManager:
             "-machine", f"q35,accel={accel}",
             "-cpu", cpu,
             "-m", str(memory),
-            "-smp", "2",
+            # Every host CPU: nothing else runs during the deploy (the Pi is
+            # powered on only once site.yml has converged).
+            "-smp", str(os.cpu_count() or 2),
             # Boot disk (overlay on cloud image)
-            "-drive", f"file={overlay},format=qcow2,if=virtio",
+            # cache=unsafe: the VM is thrown away after the run, so guest
+            # flushes need not reach the runner's disk. The deploy writes the
+            # multi-GB Pi root twice (podman store, then the NFS root) and dpkg
+            # fsyncs every package; with host flushes that was minutes of I/O.
+            "-drive", f"file={overlay},format=qcow2,if=virtio,cache=unsafe,discard=unmap",
             # Cloud-init seed ISO
             "-drive", f"file={seed_iso},format=raw,if=virtio",
             # NIC 1: user-mode for SSH from host, and the guest's only uplink.
@@ -354,11 +413,7 @@ class VMManager:
             "-serial", f"file:{self.serial_log}",
         ]
         print(f"[{self.name}] Booting server VM (accel={accel})...")
-        self.process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        self.spawn(cmd)
 
     def boot_pi(
         self,
@@ -391,11 +446,14 @@ class VMManager:
             # PXE boot firmware (U-Boot with embedded VideoCore emulation)
             "-kernel", pxeboot_bin,
             "-dtb", pxeboot_dtb,
-            # Native GENET ethernet connected to the vswitch access port
-            "-nic", f"socket,connect=:{access_port},mac={mac}",
-            # Headless
+            # Native GENET ethernet connected to the vswitch access port.
+            # id: the name QMP's set_link takes to pull and replace the
+            # cable (the GENET model reports the change to the guest's PHY).
+            "-nic", f"socket,id={self.PI_NIC},connect=:{access_port},mac={mac}",
+            # Headless; QMP for the cable, no human monitor
             "-display", "none",
             "-monitor", "none",
+            "-qmp", f"unix:{self.qmp_socket},server=on,wait=off",
             # RPi 4B: serial0 = PL011 (kernel console), serial1 = mini UART (U-Boot)
             # Capture both to the same log file
             "-serial", f"file:{self.serial_log}",
@@ -404,11 +462,13 @@ class VMManager:
         ]
         print(f"[{self.name}] Booting Pi VM (raspi4b + qemu-rpi GENET + PXE, aarch64 TCG)...")
         print(f"[{self.name}] QEMU cmd: {' '.join(cmd)}")
-        self.process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
+        self.spawn(cmd)
+
+    PI_NIC = "pinic"
+
+    def set_link(self, up: bool) -> None:
+        """Pull (up=False) or replace the Pi's network cable."""
+        self.monitor.command("set_link", {"name": self.PI_NIC, "up": up})
 
     def wait_for_guest_agent(self, timeout: int = 180) -> bool:
         """Wait for guest agent to become responsive."""
@@ -492,8 +552,13 @@ class VMManager:
             self.process.wait(timeout=10)
 
     def cleanup(self) -> None:
-        """Remove temporary files (overlays, seed ISOs, keys, sockets)."""
-        for pattern in ["*.qcow2", "*.iso", "*.sock", "*-serial.log"]:
+        """Remove temporary files (overlays, seed ISOs, keys, sockets).
+
+        Serial logs are deliberately NOT removed: they are the post-mortem
+        evidence CI uploads (vm-test.yml), and cleanup on a failure path
+        used to destroy them before the upload step could run.
+        """
+        for pattern in ["*.qcow2", "*.iso", "*.sock"]:
             for f in self.workdir.glob(pattern):
                 f.unlink(missing_ok=True)
 

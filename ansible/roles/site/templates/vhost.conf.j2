@@ -1,5 +1,5 @@
 # {{ ansible_managed }} -- {{ domain_name }}
-# Published via ten64's reverse proxy (http) / SNI passthrough (https) on IPv4,
+# Published via the upstream router's reverse proxy (http) / SNI passthrough (https) on IPv4,
 # and reached DIRECTLY over IPv6 (the AAAA is this host's eth-local address, so
 # v6 clients never touch the proxy).  TLS terminates here.
 #
@@ -21,10 +21,17 @@
     access_log /var/log/nginx/{{ conference_name }}-access.log;
     error_log /var/log/nginx/{{ conference_name }}-error.log;
 
+    # collectstatic output (STATIC_ROOT = static_dir, STATIC_URL = /static/).
+    # Without this /static/... is looked up under root as static_dir/static/...
+    # and 404s, so no page's stylesheet loaded (management.css, admin).
+    location /static/ {
+        alias {{ static_dir }}/;
+    }
+
     # The Django app location blocks (gunicorn socket + the daphne websocket),
-    # plus cam/stream-server's live-hls include.  That include also carries the
+    # plus stream_server's live-hls include.  That include also carries the
     # Strict-Transport-Security header, so do NOT add another one here or it is
-    # emitted twice.  Glob, not a fixed list: cam/stream-server runs after this
+    # emitted twice.  Glob, not a fixed list: stream_server runs after this
     # role, so the live-hls include may not exist yet on a first converge.
     include includes/{{ conference_name }}-*.conf;
 {% endmacro %}

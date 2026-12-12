@@ -12,9 +12,10 @@ ansible_python_interpreter: /usr/bin/python3
 # rewrites it after extraction (phase 3).
 domain_name: fpgas.online
 
-# The arm64 runners execute the armhf root natively (spike, PR #40); see
-# the comment in roles/fixpi/tasks/manage.yml.
-fixpi_install_qemu: false
+# This inventory IS the image build: run fixpi's tasks that execute inside
+# the ARM root (natively -- the arm64 runners run armhf userland directly,
+# spike PR #40). See roles/fixpi/defaults/main.yml.
+fixpi_image_build: true
 
 # fixpi/tweeks.yml's trailing tasks (tio, dialout, pici checkout, getty
 # mask) configure the build HOST for boot-spew monitoring, not the root —
@@ -22,8 +23,8 @@ fixpi_install_qemu: false
 fixpi_server_monitor: false
 
 # Bake the generic Tiny Tapeout daemon/demo debs even though the CI build
-# has no tt_boards catalogue (see roles/onpi/tasks/tt.yml); the site
-# catalogue + service enablement are applied by the consuming server.
+# has no tt_boards (see roles/onpi/tasks/tt.yml); the service enablement is
+# applied by the consuming server.
 tt_install: true
 
 # Don't pre-generate ssh host keys into the published image — they would be
@@ -31,3 +32,8 @@ tt_install: true
 # extraction (fixpi/netboot.yml fires when the keys are absent), and
 # ci-nfsroot.yml strips any that an openssh postinst creates mid-build.
 fixpi_generate_host_keys: false
+
+# apt's package cache for the build, outside the root: carried between
+# builds by nfsroot-build.yml's actions/cache, never packed into the image
+# (roles/nspawn_pi/tasks/chroot-prep.yml).
+nfsroot_build_deb_cache: /var/cache/nfsroot-debs
