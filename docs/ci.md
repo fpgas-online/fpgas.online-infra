@@ -58,7 +58,7 @@ GitHub starts scheduled runs late and skips many. Do not count on a particular h
 | What failed | Where to look |
 |---|---|
 | `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository. Then run `uv run ansible-galaxy collection install -r requirements.yml` once, and `uv run ansible-lint` in `ansible/`. Without the collections `ansible-lint` leaves playbooks out and can pass here while CI fails. |
-| `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. |
+| `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. In CI a skipped test fails the job. |
 | `nfsroot / stages` | The job log. It downloads Raspberry Pi OS and its packages: if a server did not answer, run it again. |
 | `nfsroot / build` | The failed Ansible task in the job log. |
 | `Server + Pi PXE Boot`, at "Install qemu-rpi packages" | The log names the version it needs: the package repository of [rpi-qemu](https://github.com/fpgas-online/rpi-qemu) has an older one, or did not answer. |
@@ -78,7 +78,5 @@ The README says [what that needs installed](../README.md#test-qemu-vms).
 
 ## What CI does not test
 
-- The tests of the command `nfsroot-generation` (`tests/test_nfsroot_generation.py`) are skipped in CI, because it
-  does not fetch the repository that has the command. Run them yourself if you change how the roles call it.
-- The virtual Pi has no FPGA board, no camera and no PoE switch behind it. A change to those parts is proven only on
-  a real Pi, with `verify-pi.yml` after a deploy.
+The virtual Pi has no FPGA board, no camera and no PoE switch behind it. A change to those parts is proven only on a
+real Pi, with `verify-pi.yml` after a deploy.

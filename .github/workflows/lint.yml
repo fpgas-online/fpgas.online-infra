@@ -68,18 +68,31 @@ jobs:
       # (tests/test_fixpi_idempotent.py runs the role's script on a real DTB).
       # dnsmasq-base, dnsmasq-utils, udhcpc, isc-dhcp-client: the lease release lab
       # (tests/test_lease_release_lab.py, which needs sudo + network namespaces).
+      # openssh-server: sshd -T on the banner's config (tests/test_fixpi_ssh_banner.py).
       - name: Install the tests' tools
         # update first: the image's lists can name a dnsmasq the archive has superseded (404, 14 Oct 2026)
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y --no-install-recommends attr device-tree-compiler
-          dnsmasq-base dnsmasq-utils udhcpc isc-dhcp-client
+          dnsmasq-base dnsmasq-utils udhcpc isc-dhcp-client openssh-server
       # The collections the roles use: tests/test_jump_authorized_keys.py runs
       # roles/jump's real tasks, which call ansible.posix.authorized_key.
       - name: Install Ansible collections
         run: uv run ansible-galaxy collection install -r requirements.yml
+      # tests/test_nfsroot_generation.py runs this repository's nfsroot-generation command.
+      - uses: actions/checkout@v6
+        with:
+          repository: fpgas-online/nfsroot-watchdog
+          path: tmp/nfsroot-watchdog
       - name: Run the unit tests
         env:
           NFSROOT_PODMAN_TEST: "1"
           LEASE_LAB_TEST: "1"
-        run: uv run pytest -q tests
+          NFSROOT_GENERATION: tmp/nfsroot-watchdog/src/nfsroot-generation
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rs tests | tee "$RUNNER_TEMP/tests.log"
+          if grep '^SKIPPED' "$RUNNER_TEMP/tests.log"; then
+            echo "::error::a test was skipped: install or set here what it needs"
+            exit 1
+          fi
