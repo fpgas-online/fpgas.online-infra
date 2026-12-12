@@ -81,6 +81,9 @@ Tapeout site. The daemon reads no site catalogue: the root carries no `/etc/fpga
 (`tt.yml` removes it, and stops if the root's `fpgas-online-tt` is older than 0.0.post64; `onpi/tasks/tt.yml`,
 read 2026-10-07). Which versions a given root holds is read in the root itself, on a gateway fpgas.online-infra deploys.
 `cat /srv/nfs/rpi/bookworm/.image-digest` names the image the served root was extracted from.
+`/etc/fpgas-online/nfsroot-build.json` in the root says the same from the inside: when the image was built, its
+tag and the commit of this repository. A root from an image built before the file was added has none. Every Pi
+sends it with its registration.
 `dpkg-query --admindir=/srv/nfs/rpi/bookworm/root/var/lib/dpkg -W <package>` gives a package's version in that root.
 
 **From Debian** (`onpi`, `tasks/apt.yml`, and `cam_pi`):
