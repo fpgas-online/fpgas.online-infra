@@ -50,7 +50,7 @@ The roles install packages from other fpgas-online repos rather than embedding s
 | Package | Source repo | Installed via |
 |---------|------------|---------------|
 | `fpgas-online-site` | [fpgas.online-site](https://github.com/fpgas-online/fpgas.online-site) | pip (on server) |
-| `fpgas-online-poe[cli]` | [fpgas.online-poe](https://github.com/fpgas-online/fpgas.online-poe) | pip (on server) |
+| `fpgas-online-poe` | [fpgas.online-poe](https://github.com/fpgas-online/fpgas.online-poe) | pip (on server) |
 | `fpgas-online-setup-pi` | [fpgas.online-setup-pi](https://github.com/fpgas-online/fpgas.online-setup-pi) | apt (in nspawn chroot) |
 | `fpgas-online-cam` | [fpgas.online-cam](https://github.com/fpgas-online/fpgas.online-cam) | apt (in nspawn chroot) |
 
