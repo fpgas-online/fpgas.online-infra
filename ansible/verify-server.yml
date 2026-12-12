@@ -83,6 +83,11 @@
         name: apt_cache
         tasks_from: verify/main.yml
 
+    - name: Verify gateway-api
+      ansible.builtin.include_role:
+        name: gateway_api
+        tasks_from: verify/main.yml
+
     # VLAN-per-port scheme verification — only applies to hosts with
     # `switches:` defined (tweed). Hosts on the legacy MAC-table scheme
     # (ps1.fpgas.online, CI test-vm) don't have per-port
