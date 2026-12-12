@@ -278,7 +278,8 @@
   when: switches is defined and (fleet_broker | default(false))
 
 # The netconsole directory reaches the running site (roles/site/tasks/django.yml): read from
-# the live gunicorn process, not the file it was written to.
+# the live gunicorn process, not the file it was written to. The environment also holds the switch
+# communities, so it is never printed, not even with -v.
 - name: Read the running gunicorn's environment
   ansible.builtin.shell:
     cmd: |
@@ -286,6 +287,7 @@
       tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ
     executable: /bin/bash
   changed_when: false
+  no_log: true
   register: site_v_gunicorn_environ
 
 - name: Assert the site is told where the netconsole logs are
