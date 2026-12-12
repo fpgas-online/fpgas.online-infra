@@ -36,6 +36,14 @@
 # roles/fixpi/tasks/tweeks.yml adds to config.txt; every other model keeps
 # cmdline.txt. It exists so enabling the Pi 5 header UART does not drag the
 # kernel console onto the FPGA's serial pins -- see the comment on that task.
+# Only the initramfs may mount the root: it sets up the writable overlay. When
+# the firmware cannot fetch the initramfs it boots the kernel without one, and
+# with root=/dev/nfs the kernel then mounted the shared root itself, read-only,
+# and the Pi ran half-working for 15 days (fpgas.online-infra#316). So root= names
+# a device that does not exist: such a kernel panics, names it, and restarts
+# (panic=30). boot=nfs is what tells the initramfs to mount nfsroot=. Keep both:
+# with no root= at all, nfsroot= alone makes the kernel mount the share itself,
+# and with rootwait it would wait for the device for ever.
 - name: Replace cmdline with netbootie versions
   ansible.builtin.template:
     src: "templates/boot/{{ item }}.j2"

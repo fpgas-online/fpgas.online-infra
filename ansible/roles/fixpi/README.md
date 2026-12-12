@@ -3,7 +3,7 @@ Start with a stock RaspiOS file system (what img2files.sh produced)
 ### netboot.yml
 fiddle with tftp paths because bootcode.bin is dumb and doesn't GET files from where you tell it to
 config.txt - um... disable bt and enable serial?
-cmdline.txt - root=nfs
+cmdline.txt - boot=nfs; root= names a device that does not exist, so a kernel without its initramfs panics and restarts (docs/netboot.md)
 etc/fstab / and /boot/firmware nfs
 
 ### userconf.yml
