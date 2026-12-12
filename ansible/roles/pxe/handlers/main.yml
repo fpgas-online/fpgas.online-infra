@@ -4,6 +4,13 @@
     name: dnsmasq
     state: restarted
 
+# the socket stays up, so nothing dnsmasq's script leaves there meanwhile is lost
+- name: Restart fpgas-gateway-publish
+  ansible.builtin.systemd:
+    name: fpgas-gateway-publish.service
+    state: restarted
+    daemon_reload: true
+
 - name: Restart chrony
   ansible.builtin.systemd:
     name: chrony

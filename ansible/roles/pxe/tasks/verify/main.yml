@@ -133,7 +133,11 @@
   ansible.builtin.stat:
     path: "{{ item }}"
   register: pxe_v_lease_scripts
-  loop: [/usr/local/sbin, /usr/local/sbin/fpgas-lease-event, /usr/local/sbin/fpgas-release-port-lease]
+  loop:
+    - /usr/local/sbin
+    - /usr/local/sbin/fpgas-lease-event
+    - /usr/local/sbin/fpgas-release-port-lease
+    - /usr/local/sbin/fpgas-gateway-publish
   when: switches is defined
 
 - name: Assert the lease scripts are root's and executable
@@ -174,6 +178,11 @@
   changed_when: false
   register: pxe_v_refused
   failed_when: pxe_v_refused.rc != 2
+  when: switches is defined
+
+- name: Check the service that publishes the lease and netboot records is running, and its socket is there
+  ansible.builtin.command: systemctl is-active fpgas-gateway-publish.socket fpgas-gateway-publish.service
+  changed_when: false
   when: switches is defined
 
 - name: Check dnsmasq runs the lease event script and not send_stat.py

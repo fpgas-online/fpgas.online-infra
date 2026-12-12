@@ -1,4 +1,4 @@
-"""The gateway's lease scripts (roles/pxe/files): fpgas-release-port-lease and fpgas-lease-event.
+"""The gateway's lease scripts (roles/pxe/files): fpgas-release-port-lease, fpgas-lease-event and fpgas-gateway-publish.
 
 Loaded from their files as they are installed (no .py suffix). The release script's paths are constants; these
 tests call its functions with test files, which its command line cannot do."""
@@ -7,6 +7,10 @@ import importlib.machinery
 import importlib.util
 import ipaddress
 import json
+import queue
+import socket
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -25,6 +29,7 @@ def load(name):
 
 release = load("fpgas-release-port-lease")
 event = load("fpgas-lease-event")
+publisher = load("fpgas-gateway-publish")
 
 # what roles/pxe/templates/ports.conf.j2 renders, two ports and the quarantine range
 PORTS_CONF = """\
@@ -333,9 +338,7 @@ dhcp-range=tag:v2230,2404:e80:a137:2102::30,2404:e80:a137:2102::30,off-link,64,5
 
 def published(monkeypatch):
     sent = []
-    monkeypatch.setattr(event, "read_config", lambda path: ("welland", "10.21.0.1"))
-    monkeypatch.setattr(event.subprocess, "run",
-                        lambda argv, **k: sent.append(json.loads(argv[-1])) or types.SimpleNamespace(returncode=0))
+    monkeypatch.setattr(event, "hand_over", lambda kind, doc: sent.append(doc))
     return sent
 
 
@@ -363,35 +366,101 @@ def test_without_ports_conf_nothing_is_published(tmp_path, monkeypatch, capsys):
     assert sent == [] and "ports.conf" in capsys.readouterr().err
 
 
-def test_the_event_script_always_exits_0_and_says_when_it_could_not_publish(gateway_ports, monkeypatch, capsys):
-    monkeypatch.setattr(event, "read_config", lambda path: ("welland", "10.21.0.1"))
-    monkeypatch.setattr(event.subprocess, "run",
-                        lambda argv, **k: types.SimpleNamespace(returncode=5, stderr="Connection refused"))
-    assert event.main(["add", "b8:27:eb:e3:e7:e4", "10.21.2.48"], ENV, NOW) == 0
-    assert "not published" in capsys.readouterr().err
+@pytest.mark.parametrize("args", [["add", "b8:27:eb:e3:e7:e4", "10.21.2.48"],
+                                  ["tftp", "52624", "10.21.2.48", "/srv/tftp/bootcode.bin"]])
+def test_the_event_script_exits_0_and_says_when_nothing_takes_its_record(gateway_ports, tmp_path, monkeypatch, capsys,
+                                                                         args):
+    monkeypatch.setattr(event, "SOCKET", str(tmp_path / "absent"))
+    assert event.main(args, ENV, NOW) == 0
+    assert "10.21.2.48 not published: [Errno 2]" in capsys.readouterr().err
 
 
-def test_the_event_script_publishes_to_the_sites_gw_lease_topic(gateway_ports, monkeypatch):
-    ran = []
-    monkeypatch.setattr(event, "read_config", lambda path: ("welland", "10.21.0.1"))
-    monkeypatch.setattr(event.subprocess, "run",
-                        lambda argv, **k: ran.append((argv, k["timeout"])) or types.SimpleNamespace(returncode=0))
+@pytest.mark.parametrize("name", ["bootcode.bin", "start.elf", "start4.elf", "config.txt", "cmdline.txt", "kernel8.img",
+                                  "kernel_2712.img", "initramfs7", "initramfs_2712", "default-arm-sunxi", "vmlinuz",
+                                  "initrd.img"])
+def test_the_files_that_say_how_far_a_boot_got_are_published(gateway_ports, monkeypatch, name):
+    sent = published(monkeypatch)
+    event.main(["tftp", "1", "10.21.2.48", f"/srv/tftp/{name}"], {}, NOW)
+    assert [d["file"] for d in sent] == [name]
+
+
+@pytest.mark.parametrize("name", ["fixup.dat", "bcm2710-rpi-3-b-plus.dtb", "overlays/disable-bt.dtbo", "overlay_map.dtb",
+                                  "overlays/README", ""])
+def test_the_other_boot_files_are_not(monkeypatch, name):
+    monkeypatch.setattr(event, "PORTS_CONF", "/absent: not even read")
+    sent = published(monkeypatch)
+    assert event.main(["tftp", "1", "10.21.2.48", f"/srv/tftp/{name}"], {}, NOW) == 0 and sent == []
+
+
+# --- the service that publishes the records --------------------------------------------------------------------
+
+
+@pytest.fixture()
+def gateway_socket(tmp_path, monkeypatch):
+    """The socket systemd makes for the service, where the event script looks for it."""
+    monkeypatch.chdir(tmp_path)  # a socket's path has about 100 characters at most, and tmp_path can be longer
+    monkeypatch.setattr(event, "SOCKET", "gw.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.bind("gw.sock")
+        yield sock
+
+
+def serve(sock):
+    threading.Thread(target=publisher.serve, args=(sock, "welland", "10.21.0.1"), daemon=True).start()
+
+
+def test_each_record_goes_from_the_script_to_its_topic_in_order(gateway_ports, gateway_socket, monkeypatch):
+    ran = queue.Queue()
+    monkeypatch.setattr(publisher.subprocess, "run",
+                        lambda argv, **k: ran.put((argv, k["timeout"])) or types.SimpleNamespace(returncode=0))
+    serve(gateway_socket)
     event.main(["add", "b8:27:eb:e3:e7:e4", "10.21.2.48"], ENV, NOW)
-    (argv, timeout), = ran
-    assert argv[:7] == ["/usr/bin/mosquitto_pub", "-h", "10.21.0.1", "-q", "1", "-t", "fpgas/welland/gw/lease"]
-    assert timeout == event.TIMEOUT
+    event.main(["tftp", "52624", "10.21.2.48", "/srv/tftp/bootcode.bin"], {}, NOW)
+    (lease, timeout), (netboot, _) = ran.get(timeout=5), ran.get(timeout=5)
+    assert lease[:7] == ["/usr/bin/mosquitto_pub", "-h", "10.21.0.1", "-q", "1", "-t", "fpgas/welland/gw/lease"]
+    assert json.loads(lease[-1]) == event.record(["add", "b8:27:eb:e3:e7:e4", "10.21.2.48"], ENV, NOW, PORTS)
+    assert netboot[6] == "fpgas/welland/gw/netboot" and json.loads(netboot[-1])["file"] == "bootcode.bin"
+    assert timeout == publisher.TIMEOUT
 
 
-def test_a_sent_file_goes_to_the_sites_gw_netboot_topic(gateway_ports, monkeypatch, capsys):
-    ran = []
-    monkeypatch.setattr(event, "read_config", lambda path: ("welland", "10.21.0.1"))
-    monkeypatch.setattr(event.subprocess, "run",
-                        lambda argv, **k: ran.append((argv, k["timeout"])) or types.SimpleNamespace(returncode=5, stderr="refused"))
-    assert event.main(["tftp", "52624", "10.21.2.48", "/srv/tftp/bootcode.bin"], {}, NOW) == 0
-    ((argv, timeout),) = ran
-    assert timeout == event.NETBOOT_TIMEOUT < event.TIMEOUT  # the leases wait behind it
-    assert argv[5:7] == ["-t", "fpgas/welland/gw/netboot"] and json.loads(argv[-1])["file"] == "bootcode.bin"
-    assert "bootcode.bin 10.21.2.48 not published" in capsys.readouterr().err
+@pytest.mark.parametrize("service", ["running", "stuck"])
+def test_the_script_never_waits_for_a_broker_that_hangs(gateway_ports, gateway_socket, monkeypatch, capsys, service):
+    """A boot of the whole fleet against a broker that hangs: every call returns in milliseconds, the queues have an
+    end, and what they cannot hold is said. "stuck": the service does not even take the records off the socket."""
+    hang = threading.Event()
+    monkeypatch.setattr(publisher.subprocess, "run", lambda argv, **k: hang.wait(30))
+    monkeypatch.setattr(publisher, "QUEUE", 50)
+    if service == "running":
+        serve(gateway_socket)
+    took = []
+    for n in range(1500):
+        start = time.perf_counter()
+        assert event.main(["tftp", "1", "10.21.2.48", "/srv/tftp/kernel8.img"], {}, NOW) == 0
+        took.append(time.perf_counter() - start)
+    assert sorted(took)[len(took) // 2] < 0.005 and max(took) < 0.5  # the longest is the test machine's own pause
+    err = capsys.readouterr().err
+    if service == "running":
+        assert "records dropped: 50 are waiting for the broker" in err
+    else:
+        assert "kernel8.img 10.21.2.48 not published: [Errno 11]" in err
+
+
+@pytest.mark.parametrize("fault, says", [
+    (lambda argv, **k: types.SimpleNamespace(returncode=5, stderr="Connection refused"), "exited 5: Connection refused"),
+    (lambda argv, **k: (_ for _ in ()).throw(publisher.subprocess.TimeoutExpired(argv, 3)), "timed out after 3 seconds"),
+])
+def test_a_record_the_broker_did_not_take_is_said(monkeypatch, capsys, fault, says):
+    monkeypatch.setattr(publisher.subprocess, "run", fault)
+    publisher.publish("welland", "10.21.0.1", "lease", {"event": "add", "address": "10.21.2.48"})
+    err = capsys.readouterr().err
+    assert "lease add 10.21.2.48 not published" in err and says in err
+
+
+@pytest.mark.parametrize("data", [b"", b"not json", b"[]", b'{"kind": "port", "record": {}}',
+                                  b'{"kind": "../x", "record": {}}', b'{"kind": "lease"}', b"\xff\xfe"])
+def test_anything_but_a_record_is_ignored(data):
+    with pytest.raises(ValueError):
+        publisher.parse(data)
 
 
 @pytest.mark.parametrize("text", ["site=welland\n", "broker=10.21.0.1\n", "site=Wel land\nbroker=10.21.0.1\n",
@@ -399,7 +468,7 @@ def test_a_sent_file_goes_to_the_sites_gw_netboot_topic(gateway_ports, monkeypat
 def test_a_config_without_a_site_and_a_broker_address_is_refused(tmp_path, text):
     path = tmp_path / "lease-events.conf"
     path.write_text(text)
-    for module in (release, event):
+    for module in (release, publisher):
         with pytest.raises(ValueError):
             module.read_config(path)
 

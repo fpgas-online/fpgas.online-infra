@@ -2,8 +2,10 @@
 # Per-port hosts only (included when switches is defined): the gateway's half of coord-56.
 #
 # - fpgas-lease-event is dnsmasq's dhcp-script: every per-port lease event, renewals included, is published to the
-#   site as a lease record, and every netboot file sent to a port as a netboot record (MQTT, the fleet broker). It
-#   replaces send_stat.py, which send_stat.conf named but nothing ever installed on the gateway (#194).
+#   site as a lease record, and the main netboot files sent to a port as netboot records. It replaces send_stat.py,
+#   which send_stat.conf named but nothing ever installed on the gateway (#194).
+# - fpgas-gateway-publish publishes those records (MQTT, the fleet broker). The script hands them over on a local socket
+#   and never waits for the broker, since dnsmasq runs it for one event at a time.
 # - fpgas-release-port-lease releases one port's leases with dnsmasq's own tools. The site's account may run it, and
 #   nothing else, through the sudoers rule below; fpgas.online-poe calls it on a power cycle, a power-off, a link
 #   going down, and for a lease found on a port that is down. While that account also has NOPASSWD:ALL
@@ -35,10 +37,43 @@
   ansible.builtin.copy:
     dest: /etc/fpgas/lease-events.conf
     content: |
-      # Managed by ansible (fpgas.online-infra, pxe role): read by fpgas-lease-event and fpgas-release-port-lease.
+      # Managed by ansible (fpgas.online-infra, pxe role): read by fpgas-gateway-publish and fpgas-release-port-lease.
       site={{ fleet_site }}
       broker={{ eth_local_address }}
     mode: "0644"
+  notify: Restart fpgas-gateway-publish
+
+# before the script that hands its records to it
+- name: The service that publishes the records
+  ansible.builtin.copy:
+    src: files/fpgas-gateway-publish
+    dest: /usr/local/sbin/fpgas-gateway-publish
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart fpgas-gateway-publish
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "files/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - fpgas-gateway-publish.socket
+    - fpgas-gateway-publish.service
+  notify: Restart fpgas-gateway-publish
+
+- name: The socket and the service run, now and at every boot
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop:
+    - fpgas-gateway-publish.socket
+    - fpgas-gateway-publish.service
 
 - name: The lease event script and the port lease release script
   ansible.builtin.copy:
