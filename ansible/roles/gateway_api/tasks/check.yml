@@ -48,3 +48,15 @@
     fail_msg: >-
       gateway_api_host is {{ domain_name }}, the name of this machine's web site. Give the service a name of its own, or
       leave gateway_api_host empty.
+
+- name: The service's public name is a host name
+  ansible.builtin.assert:
+    that: gateway_api_host | length == 0 or gateway_api_host is match('[a-z0-9-]+([.][a-z0-9-]+)+\Z')
+    fail_msg: "gateway_api_host is not a host name in small letters: {{ gateway_api_host }}"
+
+- name: The callers that nginx lets through are addresses
+  ansible.builtin.assert:
+    that: gateway_api_allow_from | gateway_api_not_addresses | length == 0
+    fail_msg: >-
+      gateway_api_allow_from takes only addresses, as 192.0.2.7, and networks, as 192.0.2.0/24. These are none:
+      {{ gateway_api_allow_from | gateway_api_not_addresses }}

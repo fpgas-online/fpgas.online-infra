@@ -228,6 +228,24 @@ def test_the_name_of_the_web_site_is_refused(tmp_path):
     assert done.returncode != 0 and "Give the service a name of its own" in re.sub(r"\s+", " ", done.stdout)
 
 
+@pytest.mark.parametrize("callers, named", [
+    (["192.0.2.7", "web.example.invalid"], "['web.example.invalid']"),
+    (["192.0.2.7/24"], "['192.0.2.7/24']"),
+    (["192.0.2.0/255.255.255.0"], "['192.0.2.0/255.255.255.0']"),
+    (["all"], "['all']"),
+    ("192.0.2.7", "it is not a list"),
+])
+def test_a_caller_that_nginx_would_not_take_is_refused_before_anything_is_installed(tmp_path, callers, named):
+    done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_allow_from=callers)
+    assert done.returncode != 0 and named in re.sub(r"\s+", " ", done.stdout)
+
+
+def test_addresses_and_networks_are_taken(tmp_path):
+    callers = ["192.0.2.7", "192.0.2.0/24", "2001:db8::7", "2001:db8::/64"]
+    done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_allow_from=callers)
+    assert done.returncode == 0, done.stdout
+
+
 def test_a_change_of_the_switches_file_or_of_a_package_changes_the_file_that_restarts_the_service():
     def inputs(switches="aa", packages="fpgas-online-gw @ git+x@1111\nparamiko==5.1"):
         return template("gw-inputs.j2", __gateway_api_switches={"stat": {"checksum": switches}},

@@ -40,20 +40,9 @@
   register: __gateway_api_tls
 
 - name: Install the service's nginx site
-  ansible.builtin.template:
-    src: nginx-fpgas-gw.conf.j2
-    dest: /etc/nginx/sites-enabled/fpgas-gw.conf
-    mode: "0644"
+  ansible.builtin.include_tasks: nginx-site.yml
   vars:
     __gateway_api_cert: "{{ __gateway_api_tls.results[0].stat.exists }}"
-  register: __gateway_api_site
-
-# Not a handler: certbot needs the site now.
-- name: Reload nginx so that it serves the site before certbot
-  ansible.builtin.systemd_service:
-    name: nginx
-    state: reloaded
-  when: __gateway_api_site is changed  # noqa: no-handler
 
 # A name without a public DNS record fails here.
 - name: Obtain the certificate (webroot http-01)
@@ -65,13 +54,8 @@
   register: __gateway_api_certonly
   when: gateway_api_certbot | bool and not __gateway_api_tls.results[0].stat.exists
 
-# Right after the certificate, not at the end of the play.
 - name: Install the service's nginx site, now with TLS
-  ansible.builtin.template:
-    src: nginx-fpgas-gw.conf.j2
-    dest: /etc/nginx/sites-enabled/fpgas-gw.conf
-    mode: "0644"
+  ansible.builtin.include_tasks: nginx-site.yml
   vars:
     __gateway_api_cert: true
   when: __gateway_api_certonly is changed  # noqa: no-handler
-  notify: Reload nginx (gateway_api)

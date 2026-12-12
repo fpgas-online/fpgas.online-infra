@@ -5,10 +5,19 @@
     state: absent
   register: __gateway_api_no_site
 
-# Not a handler: off.yml can stop the converge later, and then no handler runs,
-# now or at the next converge.
+- name: Look whether nginx may still have the site loaded
+  ansible.builtin.stat:
+    path: /etc/fpgas-online/gw-nginx-loaded
+  register: __gateway_api_loaded
+
+# Not a handler: off.yml can stop the converge later, and then none runs.
 - name: Reload nginx so that it gives the service out no more
   ansible.builtin.systemd_service:
     name: nginx
     state: reloaded
-  when: __gateway_api_no_site is changed  # noqa: no-handler
+  when: __gateway_api_no_site is changed or __gateway_api_loaded.stat.exists  # noqa: no-handler
+
+- name: Forget what nginx had loaded
+  ansible.builtin.file:
+    path: /etc/fpgas-online/gw-nginx-loaded
+    state: absent
