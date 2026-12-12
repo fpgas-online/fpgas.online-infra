@@ -39,6 +39,8 @@ def check(site, broker):
     message = json.dumps({"kind": "check", "record": {"token": token}}).encode()
     topic = f"fpgas/{site}/gw/check"
     got, full = b"", ""
+    if not os.access(MOSQUITTO_SUB, os.X_OK):
+        return f"{MOSQUITTO_SUB} is not there: the pxe role installs it (mosquitto-clients)"
     with subprocess.Popen([MOSQUITTO_SUB, "-h", broker, "-t", topic], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as sub:
         try:
@@ -46,7 +48,8 @@ def check(site, broker):
             end = time.monotonic() + WAIT
             while time.monotonic() < end:
                 if sub.poll() is not None:
-                    return f"mosquitto_sub ended with {sub.returncode}: {sub.stderr.read().decode().strip()[:200]}"
+                    return (f"mosquitto_sub on the broker {broker} ended with {sub.returncode}: "
+                            f"{sub.stderr.read().decode().strip()[:200]}: see `systemctl status mosquitto`")
                 try:
                     leave(message)
                     full = ""

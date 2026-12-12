@@ -63,7 +63,7 @@ def parse(data):
 
 def publish(site, broker, kind, record):
     """Publish one record. One that cannot be published is said in the journal and is otherwise lost."""
-    what = f"{kind} {record.get('event') or record.get('file')} {record.get('address')}"
+    what = " ".join(str(x) for x in (kind, record.get("event") or record.get("file"), record.get("address")) if x)
     try:
         done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/{kind}",
                                "-m", json.dumps(record)], env=CHILD_ENV, capture_output=True, text=True,

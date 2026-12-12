@@ -506,7 +506,18 @@ def test_verify_fails_without_the_socket_or_the_broker(fake_broker, monkeypatch)
     assert "the record was not taken at gone.sock" in checker.check("welland", "10.21.0.1")
     monkeypatch.setattr(checker, "SOCKET", "gw.sock")
     monkeypatch.setattr(checker, "MOSQUITTO_SUB", "/usr/bin/false")
-    assert "mosquitto_sub ended with 1" in checker.check("welland", "10.21.0.1")
+    assert "mosquitto_sub on the broker 10.21.0.1 ended with 1" in checker.check("welland", "10.21.0.1")
+    monkeypatch.setattr(checker, "MOSQUITTO_SUB", "/usr/bin/not-installed")
+    assert checker.check("welland", "10.21.0.1").startswith("/usr/bin/not-installed is not there")
+
+
+def test_the_journal_names_a_verify_record_without_empty_fields(monkeypatch, capsys):
+    monkeypatch.setattr(publisher, "MOSQUITTO_PUB", "/usr/bin/false")
+    publisher.publish("welland", "10.21.0.1", "check", {"token": "x"})
+    publisher.publish("welland", "10.21.0.1", "lease", {"event": "old", "address": "10.21.1.1"})
+    err = capsys.readouterr().err
+    assert "publish: check not published: mosquitto_pub exited 1" in err
+    assert "publish: lease old 10.21.1.1 not published" in err
 
 
 def test_verify_uses_the_socket_and_the_config_of_the_real_scripts():
