@@ -121,3 +121,18 @@
   retries: 30
   delay: 2
   when: not ansible_check_mode
+
+- name: Publish the service under its name
+  ansible.builtin.include_tasks: nginx.yml
+  when: gateway_api_host | length > 0
+
+- name: No nginx site without a name
+  ansible.builtin.include_tasks: no-nginx.yml
+  when: gateway_api_host | length == 0
+
+- name: Say that only this machine can call the service
+  ansible.builtin.debug:
+    msg: >-
+      gateway_api_host is empty, so there is no nginx site for the service: only programs on this machine can call it, at
+      http://127.0.0.1:{{ gateway_api_port }}
+  when: gateway_api_host | length == 0

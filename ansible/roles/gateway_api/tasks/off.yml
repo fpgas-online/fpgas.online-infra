@@ -1,6 +1,9 @@
 ---
 # Nothing of the service stays. On a gateway that never had it, this changes
 # nothing.
+- name: Take the service off the network
+  ansible.builtin.include_tasks: no-nginx.yml
+
 - name: Look for the service's unit
   ansible.builtin.stat:
     path: /etc/systemd/system/fpgas-gw.service

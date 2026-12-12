@@ -1,0 +1,6 @@
+---
+- name: Remove the service's nginx site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/fpgas-gw.conf
+    state: absent
+  notify: Reload nginx (gateway_api)

@@ -36,3 +36,10 @@
       {{ (gateway_api_tokens | rejectattr('token', 'defined') | map(attribute='name') | list)
          + (gateway_api_tokens | selectattr('token', 'defined')
             | rejectattr('token', 'match', '^[A-Za-z0-9_-]{43}\Z') | map(attribute='name') | list) }}
+
+- name: The service's public name is its own
+  ansible.builtin.assert:
+    that: gateway_api_host != domain_name
+    fail_msg: >-
+      gateway_api_host is {{ domain_name }}, the name of this machine's web site. Give the service a name of its own, or
+      leave gateway_api_host empty.

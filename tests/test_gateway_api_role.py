@@ -148,6 +148,40 @@ def test_the_unit_has_what_the_services_readme_asks_for():
     assert "NoNewPrivileges" not in service and service["ProtectSystem"] == "full"
 
 
+def site(cert=True, options=(False, False), **variables):
+    stats = {"results": [{"stat": {"exists": there}} for there in (cert, *options)]}
+    values = {"gateway_api_host": "gw.example.org", "__gateway_api_cert": cert, "__gateway_api_tls": stats}
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
+    env.filters["bool"] = bool
+    return env.from_string((ROLE / "templates/nginx-fpgas-gw.conf.j2").read_text()).render(
+        ansible_managed="managed", **DEFAULTS | values | variables)
+
+
+def test_without_a_certificate_nothing_is_passed_to_the_service():
+    assert "proxy_pass" not in site(cert=False) and "443" not in site(cert=False).replace("`listen 443 ssl`", "").replace(
+        "`listen [::]:443 ssl`", "")
+
+
+def test_a_token_is_passed_on_over_tls_only():
+    plain, tls = site().split("\nserver {\n")[1:]
+    assert "listen 80;" in plain and "return 403;" in plain and "proxy_pass" not in plain
+    assert "listen 443 ssl;" in tls and "listen [::]:443 ssl;" in tls and "listen 80" not in tls
+    # with a path, nginx would decode a file's name before it passes it on
+    assert "proxy_pass http://127.0.0.1:8090;\n" in tls
+
+
+def test_only_the_addresses_that_the_site_names_may_call():
+    assert "deny all;" not in site()
+    with_addresses = site(gateway_api_allow_from=["192.0.2.7", "2001:db8::/64"])
+    assert "    allow 192.0.2.7;\n    allow 2001:db8::/64;\n    deny all;\n" in with_addresses
+    assert "allow" not in with_addresses.split("listen 443 ssl;")[0].split("server {", 1)[1]  # ACME stays open
+
+
+def test_the_name_of_the_web_site_is_refused(tmp_path):
+    done = play(tmp_path, "fpgas.online", [include("check.yml")], gateway_api_host="welland.fpgas.online")
+    assert done.returncode != 0 and "Give the service a name of its own" in re.sub(r"\s+", " ", done.stdout)
+
+
 def test_a_change_of_the_switches_file_or_of_a_package_changes_the_file_that_restarts_the_service():
     def inputs(switches="aa", packages="fpgas-online-gw @ git+x@1111\nparamiko==5.1"):
         return template("gw-inputs.j2", __gateway_api_switches={"stat": {"checksum": switches}},

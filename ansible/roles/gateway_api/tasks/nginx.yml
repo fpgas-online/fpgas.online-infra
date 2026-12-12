@@ -1,0 +1,75 @@
+---
+# As roles/apt_cache/tasks/tls.yml and roles/site/tasks/certbot.yml do it: a site
+# on port 80 first, so that http-01 can be answered, then with TLS. One
+# difference: without a certificate the service is not given out at all,
+# because its callers send tokens.
+- name: Install nginx
+  ansible.builtin.apt:
+    name: nginx-extras
+
+# Debian's certbot must not replace the snap's (roles/site/tasks/certbot.yml).
+- name: Check for an existing certbot
+  ansible.builtin.stat:
+    path: /usr/bin/certbot
+  register: __gateway_api_certbot_bin
+
+- name: Install certbot
+  ansible.builtin.apt:
+    name: certbot
+  when: not __gateway_api_certbot_bin.stat.exists
+
+- name: Reload nginx whenever certbot renews a certificate
+  ansible.builtin.include_role:
+    name: certbot_reload
+
+- name: Create the ACME webroot
+  ansible.builtin.file:
+    path: /var/www/html
+    state: directory
+    mode: "0755"
+
+- name: Look for certbot's files
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/{{ item }}"
+  loop:
+    - "live/{{ gateway_api_host }}/fullchain.pem"
+    - options-ssl-nginx.conf
+    - ssl-dhparams.pem
+  register: __gateway_api_tls
+
+- name: Install the service's nginx site
+  ansible.builtin.template:
+    src: nginx-fpgas-gw.conf.j2
+    dest: /etc/nginx/sites-enabled/fpgas-gw.conf
+    mode: "0644"
+  vars:
+    __gateway_api_cert: "{{ __gateway_api_tls.results[0].stat.exists }}"
+  register: __gateway_api_site
+
+# Not a handler: certbot needs the site now.
+- name: Reload nginx so that it serves the site before certbot
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+  when: __gateway_api_site is changed  # noqa: no-handler
+
+# A name without a public DNS record fails here.
+- name: Obtain the certificate (webroot http-01)
+  ansible.builtin.command: >-
+    certbot certonly --webroot -w /var/www/html -d {{ gateway_api_host }}
+    --email {{ letsencrypt_account_email }} --agree-tos --non-interactive
+  args:
+    creates: "/etc/letsencrypt/live/{{ gateway_api_host }}/fullchain.pem"
+  register: __gateway_api_certonly
+  when: gateway_api_certbot | bool and not __gateway_api_tls.results[0].stat.exists
+
+# Right after the certificate, not at the end of the play.
+- name: Install the service's nginx site, now with TLS
+  ansible.builtin.template:
+    src: nginx-fpgas-gw.conf.j2
+    dest: /etc/nginx/sites-enabled/fpgas-gw.conf
+    mode: "0644"
+  vars:
+    __gateway_api_cert: true
+  when: __gateway_api_certonly is changed  # noqa: no-handler
+  notify: Reload nginx (gateway_api)
