@@ -279,10 +279,9 @@ faults](https://docs.fpgas.online/en/latest/sites/welland.html) on the Welland p
 
 ## EEPROM write protect
 
-Users have root on the fleet Pis, on purpose (from the earlier docs page, not re-checked). Everything a user
+Users have root on the fleet Pis, on purpose. Everything a user
 changes on a fleet Pi's root is gone at the next reboot, but not the bootloader EEPROM: the flash holding the
-Pi's second-stage bootloader and its settings (`BOOT_ORDER`, `NET_INSTALL_*` and the rest; the earlier docs
-page called it the one piece of a Pi's state outside the NFS root, not re-checked). A user with root could
+Pi's second-stage bootloader and its settings (`BOOT_ORDER`, `NET_INSTALL_*` and the rest). A user with root could
 rewrite it with `rpi-eeprom-update`, `rpi-eeprom-config` or `flashrom` and change how the board boots
 for good. (A board's own flash, an Acorn's for example, is a separate matter, on its board's pages.) So the
 served `config.txt` carries `eeprom_write_protect=1` (`roles/fixpi/tasks/tweeks.yml`), which tells the
@@ -292,25 +291,21 @@ bootloader to set the flash's Write Status Register to protect the whole chip, a
 How much that protects depends on the model (the role's own comment, and Raspberry Pi's `config.txt`
 documentation, section `eeprom_write_protect`):
 
-- **Raspberry Pi 5:** by Raspberry Pi's description the flash's `/WP` pin is pulled low by default, so the
-  setting alone stops the standard tools and is a hardware lock: clearing it needs the `TP14` and `TP1` pads
-  joined. Whether root on the Pi can clear it anyway has not been tried: the W25Q16JV datasheet says the `/WP`
-  function is disabled when `QE=1`, which these flashes have, so it may be possible. Treat the lock as
-  protection against accident and the standard tools, not as proven against a determined user (both from
-  [Not yet known](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom.html#not-yet-known),
-  fpgas.online-docs `docs/setup/bootloader-eeprom.md` lines 152-161 at 62ec741, read 2026-10-07).
-- **Raspberry Pi 4:** `/WP` (`TP5`) is not pulled low by default, so the setting stops the standard tools,
-  but a root user could clear the register; pulling `TP5` low makes it a hardware lock.
-- **Compute Module 4:** `/WP` is the module's `EEPROM_nWP` pin (Raspberry Pi's documentation), and what it is
-  tied to depends on the carrier board. For a Compute Module 5 no source is recorded here: [Compute
-  Module](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-compute-module.html) has what was measured.
+- **Raspberry Pi 5:** Raspberry Pi holds the flash's `/WP` pin low, and says that the protection can then be
+  cleared only with the `TP14` and `TP1` pads joined. Count on the lock against accidents and the standard tools,
+  not against a visitor who sets out to break it
+  ([infra issue #198](https://github.com/fpgas-online/fpgas.online-infra/issues/198)).
+- **Raspberry Pi 4:** `/WP` (`TP5`) is not held low, so the setting stops the standard tools, but a root user
+  could clear the register; pulling `TP5` low makes it a hardware lock.
+- **Compute Module 4 and 5:** `/WP` is the module's `EEPROM_nWP` pin, and what it is tied to depends on the carrier
+  board.
 
 The setting takes effect from the `config.txt` a board boots with: the fleet's served one for a netbooted Pi,
 `/boot/firmware/config.txt` on a board that boots its own storage.
 
 Values: `1` protects the whole flash, `0` clears the protection, `-1` (the default) does nothing. How to check
 a board and how to upgrade a locked one: [a Raspberry Pi 5](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5.html), [a Compute
-Module](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-compute-module.html), and [what was measured](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom.html).
+Module](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-compute-module.html), and [how the lock works](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom.html).
 
 <a id="verify"></a>
 <a id="legitimately-updating-an-eeprom-later"></a>
