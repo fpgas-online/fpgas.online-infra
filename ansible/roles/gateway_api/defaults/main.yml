@@ -1,0 +1,20 @@
+---
+# The gateway's HTTP service, fpgas.online-gw, for a web server that is another
+# machine. Off until a site turns it on: README.md says how, step by step.
+gateway_api_enabled: false
+
+# The web servers that may call it, each with a token of its own:
+#   - {name: web, token: "{{ vault_gateway_api_token_web }}", rights: [read]}
+# The token itself comes from the vault; only its SHA-256 reaches the gateway.
+# rights: [read], [read, power], [read, upload] or [read, power, upload].
+gateway_api_tokens: []
+
+# The TCP port on 127.0.0.1.
+gateway_api_port: 8090
+
+# From the repository's main at every converge, into an environment of its own:
+# it pins a commit of fpgas.online-poe, the other environments take its main.
+gateway_api_package: "fpgas-online-gw @ git+https://github.com/fpgas-online/fpgas.online-gw.git"
+gateway_api_venv: /opt/fpgas-gw/venv
+
+gateway_api_user: fpgas-gw

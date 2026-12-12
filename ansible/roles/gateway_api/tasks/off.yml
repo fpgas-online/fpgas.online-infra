@@ -1,0 +1,73 @@
+---
+# Nothing of the service stays. On a gateway that never had it, this changes
+# nothing.
+- name: Look for the service's unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/fpgas-gw.service
+  register: __gateway_api_installed
+
+# It finishes a port that it is switching, so this can take minutes.
+- name: Stop the service
+  ansible.builtin.systemd_service:
+    name: fpgas-gw
+    enabled: false
+    state: stopped
+  when: __gateway_api_installed.stat.exists
+
+# A unit that was killed at its stop stays `failed`, also without its file.
+- name: Forget how the service ended
+  ansible.builtin.command: systemctl reset-failed fpgas-gw.service
+  register: __gateway_api_reset
+  changed_when: false
+  failed_when: __gateway_api_reset.rc != 0 and 'not loaded' not in __gateway_api_reset.stderr
+  when: __gateway_api_installed.stat.exists
+
+- name: Remove the service's files, those with secrets too
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/fpgas-gw.service
+    - /etc/sudoers.d/fpgas-gw
+    - /etc/fpgas-online/gw.env
+    - /etc/fpgas-online/gw.yaml
+    - /etc/fpgas-online/gw-inputs
+    - "{{ gateway_api_venv | dirname }}"
+
+- name: Let systemd forget the unit
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: __gateway_api_installed.stat.exists
+
+# The service notes a port here before it cuts its power, and strikes it off
+# when the power is on again. A port that is still noted may be off, and
+# nothing switches it on any more.
+- name: Look for the service's notes
+  ansible.builtin.stat:
+    path: /var/lib/fpgas-gw/switch-on.json
+  register: __gateway_api_notes
+
+- name: Read which ports the service has noted
+  ansible.builtin.slurp:
+    src: /var/lib/fpgas-gw/switch-on.json
+  register: __gateway_api_noted
+  when: __gateway_api_notes.stat.exists
+
+- name: No port was left off
+  ansible.builtin.assert:
+    that: (__gateway_api_noted.content | b64decode | from_json).switch_on | length == 0
+    fail_msg: >-
+      The service is stopped, and did not get these ports confirmed as switched on ([switch, port]):
+      {{ __gateway_api_noted.content | b64decode }}. Switch each on, then delete /var/lib/fpgas-gw/switch-on.json
+      and converge again.
+  when: __gateway_api_notes.stat.exists
+
+- name: Remove the service's notes
+  ansible.builtin.file:
+    path: /var/lib/fpgas-gw
+    state: absent
+
+- name: Remove the service's user
+  ansible.builtin.user:
+    name: "{{ gateway_api_user }}"
+    state: absent

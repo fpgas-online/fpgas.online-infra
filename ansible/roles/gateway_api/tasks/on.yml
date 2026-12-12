@@ -1,0 +1,123 @@
+---
+- name: Check what the inventory gives
+  ansible.builtin.include_tasks: check.yml
+
+- name: Install what the service runs on and calls
+  ansible.builtin.apt:
+    name:
+      - git
+      - iproute2
+      - iputils-ping
+      - python3-packaging
+      - python3-venv
+      - snmp
+      - sudo
+
+- name: Create the service's user
+  ansible.builtin.user:
+    name: "{{ gateway_api_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: Install the service's package
+  ansible.builtin.pip:
+    name: "{{ gateway_api_package }}"
+    virtualenv: "{{ gateway_api_venv }}"
+    virtualenv_command: "python3 -m venv"
+    # The version never changes, so pip would keep an old commit (as in
+    # roles/switch_vlans). Whether it is another one, the record below says.
+    state: forcereinstall
+
+# The one right that the service's user has: to release the leases of a port
+# that it has switched off.
+- name: Let the service release a port's leases
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/fpgas-gw
+    content: "{{ gateway_api_user }} ALL=(root) NOPASSWD: /usr/local/sbin/fpgas-release-port-lease\n"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Create /etc/fpgas-online
+  ansible.builtin.file:
+    path: /etc/fpgas-online
+    state: directory
+    mode: "0755"
+
+# Root only: systemd reads it and gives the service what is in it.
+- name: Install where the switches are, and their communities
+  ansible.builtin.template:
+    src: gw.env.j2
+    dest: /etc/fpgas-online/gw.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart fpgas-gw
+
+- name: Install the service's configuration
+  ansible.builtin.template:
+    src: gw.yaml.j2
+    dest: /etc/fpgas-online/gw.yaml
+    owner: root
+    group: "{{ gateway_api_user }}"
+    mode: "0640"
+  # It has no token, only digests; but an error would show the variables.
+  no_log: true
+  notify: Restart fpgas-gw
+
+# The switches' file belongs to a role of an earlier play, which cannot notify
+# this one's handler, and pip always says "changed". So what the service
+# started with is kept in a file, and a change of the file restarts it.
+- name: Read which packages are installed
+  ansible.builtin.command:
+    cmd: "{{ gateway_api_venv }}/bin/pip freeze"
+    removes: "{{ gateway_api_venv }}/bin/pip"  # a dry run before the first install
+  changed_when: false
+  check_mode: false
+  register: __gateway_api_packages
+
+- name: Read the checksum of the switches' file
+  ansible.builtin.stat:
+    path: /etc/fpgas/switches.yml
+    checksum_algorithm: sha256
+  register: __gateway_api_switches
+
+- name: Record what the service starts with
+  ansible.builtin.template:
+    src: gw-inputs.j2
+    dest: /etc/fpgas-online/gw-inputs
+    mode: "0644"
+  notify: Restart fpgas-gw
+
+- name: Install the service's unit
+  ansible.builtin.template:
+    src: fpgas-gw.service.j2
+    dest: /etc/systemd/system/fpgas-gw.service
+    mode: "0644"
+  register: __gateway_api_unit
+  notify: Restart fpgas-gw
+
+- name: Start the service with what is new
+  ansible.builtin.meta: flush_handlers
+
+- name: Run the service, now and at every boot
+  ansible.builtin.systemd_service:
+    name: fpgas-gw
+    enabled: true
+    state: started
+  when: not (ansible_check_mode and __gateway_api_unit is changed)
+
+# systemd calls it started even when it then stops because of its
+# configuration. It can wait 30 seconds for a write to a switch from before.
+- name: Wait until the service answers (if it does not, see journalctl -u fpgas-gw)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ gateway_api_port }}/healthz"
+  register: __gateway_api_health
+  until: __gateway_api_health.status == 200
+  retries: 30
+  delay: 2
+  when: not ansible_check_mode

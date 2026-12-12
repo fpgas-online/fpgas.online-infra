@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+# What fpgas-gw reads at its start, besides its own files; a change here restarts it (roles/gateway_api).
+{{ __gateway_api_switches.stat.checksum | default('not there') }}  /etc/fpgas/switches.yml
+{{ __gateway_api_packages.stdout }}
