@@ -133,7 +133,7 @@
 
 # The mosquitto listener binds eth-local only (roles/mqtt), so the
 # consumer must dial that address -- 127.0.0.1 is not listening.
-- name: FLEET_MQTT broker address for the fleet consumer
+- name: FLEET_MQTT broker address for the fleet consumer, the switch poller and the pages
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
     state: present
@@ -141,6 +141,8 @@
     line: "FLEET_MQTT = {'host': '{{ eth_local_address }}', 'port': 1883}"
   when: fleet_broker | default(false)
   notify:
+    - Restart django services
+    - Restart switch-poller
     - Restart fleet-consumer
 
 # The switch poller's topic site name, and the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
