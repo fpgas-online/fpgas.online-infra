@@ -35,11 +35,11 @@ that is not a board the site offers, and a second cycle of the same port within 
 (fpgas.online-poe `README.md`). The switch settings it needs reached the welland gateway with
 fpgas.online-infra PR #84, merged 2026-09-14. The NeTV2 hosts have no board page.
 
-**By the site itself.** When the check that runs as a Pi starts says that its Acorn's FPGA did not restart with it, the
-site power-cycles that Pi's port once (`fleet-consumer.service`, `fleet/recovery.py` in fpgas.online-site), with up to
-three tries when the switch does not confirm it. The host's page says when and why. It does not do it again until that test has passed: if the next check fails for the same
-reason, the board stays failed, so look for a second supply feeding the card. A gateway without per-port VLANs (ps1)
-does not do this.
+**By the site itself.** When the check that runs as a Pi starts says that its Acorn's FPGA did not restart with it,
+the site power-cycles that Pi's port once (`fleet-consumer.service`, `fleet/recovery.py` in fpgas.online-site), with
+up to three tries when the switch does not confirm it. The host's page says when and why. It does not do it again
+until that test has passed: if the next check fails for the same reason, the board stays failed, so look for a second
+supply feeding the card. A gateway without per-port VLANs (ps1) does not do this.
 
 To stop the site from doing it, on the gateway:
 
