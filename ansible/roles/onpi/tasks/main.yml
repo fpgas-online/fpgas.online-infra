@@ -18,8 +18,15 @@
 - {name: Install the Tiny Tapeout bridge and site catalogue, ansible.builtin.include_tasks: tt.yml}
 - {name: Enable the fleet agent units, ansible.builtin.include_tasks: fleet.yml}
 - {name: Configure the Pi tftpd, ansible.builtin.include_tasks: tftpd.yml}
+- {name: "Let systemd-networkd manage the network, IPv4 and IPv6", ansible.builtin.include_tasks: networkd.yml}
+- {name: Give every I2C bus its /dev node, ansible.builtin.include_tasks: i2c.yml}
 # No ssh keys here: the site owns the root's authorized_keys (fixpi
 # authorized_keys.yml), and the image ships none.
 - {name: "Create the pi user's upload and download directories", ansible.builtin.include_tasks: tweeks.yml}
+# Before the boot check: its Acorn tools recommend the driver, and a prebuilt module already in the root is
+# what keeps apt from choosing the DKMS package (tasks/litepcie.yml).
+- name: Install the prebuilt LitePCIe driver for the Acorn DMA test
+  ansible.builtin.include_tasks: litepcie.yml
+  when: onpi_litepcie_modules
 - {name: Install and enable the FPGA boot check, ansible.builtin.include_tasks: fpga_verify.yml}
 - {name: Install and configure nfsroot-watchdog, ansible.builtin.include_tasks: stale_root.yml}

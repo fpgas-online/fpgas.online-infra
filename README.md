@@ -97,12 +97,12 @@ uv run ansible-playbook ansible/web.yml --limit fpgas.online
 ```
 
 The Welland server (inventory host `fpgas.online`, hostname tweed) is reached
-over the private ten64 <-> tweed link (`ansible_host: 10.99.21.2`) as the
-dedicated `ansible` user with `become`; its web interface is published by the
-nginx reverse proxy / SNI router on ten64 as `welland.fpgas.online`,
-`tweed.welland.mithis.com` and `tinytapeout.fpgas.online` (CNAME), so run the
-playbooks from inside the Welland network. Vault-encrypted host vars need
-`--vault-password-file`.
+by its public name over IPv6 (`ansible_host: gw.welland.fpgas.online`) as the
+dedicated `ansible` user with `become`, so the playbooks run from any machine
+with IPv6 and the automation key; nothing on the network above the gateway is
+needed. The first run from a machine learns the gateway's host key
+(`ansible/ssh.cfg`, accept-new); compare it with the gateway's before trusting
+it. Vault-encrypted host vars need `--vault-password-file`.
 
 Who can log in to tweed and to the netbooted Pis, with which keys, how to add
 or remove a person, and how to verify it: [docs/access.md](docs/access.md).
@@ -116,8 +116,10 @@ Two verification playbooks check the deployment:
 uv run ansible-playbook ansible/verify-server.yml
 
 # Verify running Pi (NFS mount, overlayfs, services, packages, camera, FPGA)
-# Run after Pis have booted. The inventory lists no Pis: name them by address.
-uv run ansible-playbook ansible/verify-pi.yml -i 10.21.2.33, -e verify_pi_hosts=all
+# Run after Pis have booted, from the repo root. The inventory lists no Pis:
+# name them by address, and name the gateway they boot from, through which
+# they are reached (docs/gateway/deploy.md, "Check").
+uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i 10.21.2.33, -e verify_pi_hosts='10.21.*' -e verify_pi_via=fpgas.online
 ```
 
 A `verify-pi.yml` run that selects no Pi fails: it does not pass by checking
@@ -204,7 +206,7 @@ test coverage grows correspondingly.
 | `nspawn_pi` | server (SSH) | Start/stop nspawn+sshd for Pi NFS root provisioning |
 | `site` | server (SSH) | Deploy Django web app (pip install, nginx, gunicorn, daphne) |
 | `wssh` | server (SSH) | Web SSH terminal (webssh) |
-| `ttsite` | server (SSH) | tinytapeout.fpgas.online: board catalogue, Commander embed bundle, nginx vhost + per-board WebSocket proxies (hosts with `tt_boards`) |
+| `ttsite` | server (SSH) | tinytapeout.fpgas.online: board catalogue (words by USB serial; boards are found from the Pis' boot check reports), Commander embed bundle, nginx vhost + one internal serial-bridge location (hosts with `tt_boards`) |
 | `stream_server` | server (SSH) | nginx-rtmp HLS streaming server |
 | `uhubctl` | server (SSH) | USB hub power control for FPGA board resets |
 | `fpgas_apt` | NFS root (nspawn) | Add fpgas.online apt repository |
