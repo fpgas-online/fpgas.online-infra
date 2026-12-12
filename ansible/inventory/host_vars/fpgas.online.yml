@@ -169,6 +169,12 @@ site_under_construction: true
 # Welland, South Australia.
 site_timezone: Australia/Adelaide
 
+# Where the site is, as its pages say it, and whom "Help out!" writes to
+# (roles/site/defaults/main.yml).
+site_place: Welland, South Australia
+site_place_short: Welland
+site_contact_emails: [me@mith.ro, carl@NextDayVideo.com]
+
 # Fleet self-registration (fpgas.online-infra#47): per-site mosquitto
 # broker on eth-local + the Django fleet consumer + the Pi agent config
 # baked into the nfsroot. The topic scheme is fpgas/<fleet_site>/pi/...
