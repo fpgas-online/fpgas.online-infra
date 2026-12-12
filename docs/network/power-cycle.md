@@ -47,7 +47,8 @@ To stop the site from doing it, on the gateway:
 $ sudo touch /etc/fpgas/no-site-power-cycle
 ```
 
-It works at once, and a converge leaves the file alone. Remove the file to let the site do it again.
+It works at once, and a converge leaves the file alone. A port that an unfinished power cycle of the site may have left
+off is still switched on. Remove the file to let the site do it again.
 
 **From the gateway**, as root, with the switch's SNMP write community. Both welland switches answer the
 standard PoE MIB (`pethPsePortAdminEnable`, `1.3.6.1.2.1.105.1.1.1.3.1.<port>`) over SNMP v2c: the
