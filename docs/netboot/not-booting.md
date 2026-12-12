@@ -6,14 +6,12 @@ watch one boot, in the order to try them. The Orange Pis boot the same root by a
 hosts](https://docs.fpgas.online/en/latest/setup/orange-pi.html). They take the same DHCP, TFTP root and NFS
 root, so the lease check (1) applies to them unchanged; the netconsole and gateway-serial methods (3, 7) do not,
 because their command line carries no `netconsole=` and no UART of theirs is wired to the gateway. Their console is
-the USB gadget log captured on their hub host (from the earlier docs page, not re-checked).
+the USB gadget log captured on their hub host.
 
 ## 1. Did it get an address?
 
 dnsmasq logs every DHCP exchange (`log-dhcp`) to the gateway's journal, and its lease file is
-`/var/lib/misc/dnsmasq.leases` (`roles/pxe/templates/dnsmasq-base.conf.j2`, fpgas.online-infra main). The absolute
-path is deliberate: dnsmasq daemonises and `chdir()`s to `/` before opening a relative lease, pid or log path, and
-silently fails if one is given relative (from the earlier docs page, not re-checked). On the
+`/var/lib/misc/dnsmasq.leases` (`roles/pxe/templates/dnsmasq-base.conf.j2`, fpgas.online-infra main). On the
 gateway, for the Pi on welland's switch 2, port 46:
 
 ```console
@@ -47,42 +45,45 @@ so means the Pi is rebooting in a loop: the kernel starts and something later fa
 
 ## 3. The kernel's own log, over the network
 
-The kernel command line carries `netconsole=@/eth-uplink,@10.21.0.1/`, which sends the kernel log to the gateway over
-UDP ([The kernel command line](../netboot.md#the-kernel-command-line)). The gateway's `netconsole` role runs a
-receiver (`netconsole-recv.service`) on `10.21.0.1`, UDP port 6666 (netconsole's default), that stores what arrives
-in one file per sender, named for the Pi's address: `/var/log/netconsole/<Pi address>.log`. Each line is the gateway's
-receive time (ISO 8601 with offset and microseconds), a space, then the kernel's text:
+The kernel sends its log to the gateway over UDP while it boots ([The kernel command
+line](../netboot.md#the-kernel-command-line)). The gateway stores it, one file for each address:
+`/var/log/netconsole/<Pi address>.log`. The Pi on switch 2, port 46 is `10.21.2.46`. On the gateway, follow its file
+while you power-cycle it:
 
 ```console
-$ tail -f /var/log/netconsole/10.21.1.1.log
-2026-10-18T09:30:01.123456+10:30 [   12.345678] eth-uplink: Link is Up - 1Gbps/Full
+$ tail -f /var/log/netconsole/10.21.2.46.log
 ```
 
-The time is the gateway's, not the Pi's clock, which is not set that early in the boot. Cut the file at the time the
-Pi was powered to get one boot. The files are readable by every user on the gateway; the site reads them for its
-board pages. They are rotated and the older ones compressed
-(`/etc/logrotate.d/netconsole`, sizes in the role's defaults); the unit's journal (`journalctl -u netconsole-recv`) says if the receiver
-failed or a flooding Pi's file reached its size cap.
+Each line starts with the gateway's time, to the microsecond and with the offset from UTC, and then has the kernel's
+own text. The Pi's clock is not set that early, so the time is when the gateway received the line.
 
-The gateway's rebuild log of 2026-08-25 records netconsole both failing and working within one night. That log's
-entry C1-3 calls netconsole's dynamic cmdline form "a dead cmdline feature" that never transmits, and C1-3b
-then reports it working on the next boot; the log's fallback was to plant a unit in the NFS root that streams the
-journal early. To read the datagrams as they arrive, bypassing the receiver,
-stop it first (`systemctl stop netconsole-recv`, then `nc -u -l 6666`): it holds the port.
+The file holds that day's earlier boots on the port too. To read one boot, print the lines from the time you powered the
+Pi, here 09:30 on 18 October 2026:
+
+```console
+$ awk '$1 >= "2026-10-18T09:30"' /var/log/netconsole/10.21.2.46.log
+```
+
+- **An earlier day:** the file is put aside once a day. Seven older ones are kept beside it: the newest as
+  `10.21.2.46.log.1`, the others compressed.
+- **No file, or no new lines:** the kernel did not start, or its network did not come up. Go back to
+  [step 2](#2-did-it-fetch-its-files), or read the [USB-C console](#4-a-console-on-the-pis-usb-c-port-pi-4-and-pi-5).
+- **No new lines from any Pi:** the receiver stopped. `sudo systemctl status netconsole-recv` says whether it runs,
+  and `sudo journalctl -u netconsole-recv` says why not. A Pi that floods the log until its file is 100 MB is named
+  there too.
 
 ## 4. A console on the Pi's USB-C port (Pi 4 and Pi 5)
 
 The served `config.txt` puts a Pi 4's or Pi 5's USB-C port in gadget mode (`dtoverlay=dwc2,dr_mode=peripheral`,
 `roles/fixpi/tasks/tweeks.yml`). fpgas-online-setup-pi's USB console then offers two serial ports on that
 cable: the kernel log on the Pi's `ttyGS0` and a login on `ttyGS1` (`verify-pi.yml` checks
-`serial-getty@ttyGS1`). A laptop plugged into the port sees them as USB serial devices (on Linux, `/dev/ttyACM*`);
-fpgas.online has not yet read a fleet Pi this way. The fleet Pis take their power over PoE, so the port is
+`serial-getty@ttyGS1`). A laptop plugged into the port sees them as USB serial devices (on Linux, `/dev/ttyACM*`).
+The fleet Pis take their power over PoE, so the port is
 free. Not on a Pi 3 or a Zero: there the gadget controller is the only USB controller.
 
 Nothing waits for a host: the gadget enumerates only when a host is plugged in, and boot proceeds identically
 either way. udev loads `g_serial` when a USB device controller appears, so a board without one (a Pi 3, the CI
-VM) never loads the gadget stack (`usb-console/70-fpgas-usb-console.rules` in fpgas.online-setup-pi main, read
-2026-10-07). The units behind the two ports are in [Units shipped by
+VM) never loads the gadget stack (`usb-console/70-fpgas-usb-console.rules` in fpgas.online-setup-pi). The units behind the two ports are in [Units shipped by
 fpgas-online-setup-pi](../pi/setup-pi-units.md).
 
 ## 5. Stale files after an update
@@ -104,4 +105,4 @@ account to the `dialout` group so `tio` can open the tty, masks `serial-getty@tt
 boot messages, and removes `brltty`, which grabs serial ports greedily and makes `ftdi_sio` lose the connection
 ([Debian #667616](https://bugs.debian.org/667616)). When the gateway is itself a Pi, it also adds
 `dtoverlay=disable-bt` to the gateway's own `/boot/firmware/config.txt` to free `/dev/serial0`. This needs a UART
-of the Pi wired to the gateway; the Orange Pis have none (from the earlier docs page; the `tweeks.yml` tasks read on main, 2026-10-07).
+of the Pi wired to the gateway; the Orange Pis have none.
