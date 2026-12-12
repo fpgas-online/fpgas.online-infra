@@ -1,33 +1,21 @@
 ---
-- name: Check maintenance.sh script exists
+# fixpi's "Remove the retired fixpi scripts from the gateway"; goes with it.
+- name: Check the retired fixpi scripts are gone
   ansible.builtin.stat:
-    path: /usr/local/sbin/maintenance.sh
-  register: fixpi_maintenance_stat
+    path: "/usr/local/sbin/{{ item }}"
+  register: fixpi_retired_scripts
+  loop:
+    - maintenance.sh
+    - production.sh
+    - chroot-mount-pi-fs.bash
 
-- name: Assert maintenance.sh exists
+- name: Assert the retired fixpi scripts are gone
   ansible.builtin.assert:
-    that: fixpi_maintenance_stat.stat.exists
-    fail_msg: "/usr/local/sbin/maintenance.sh not found"
-
-- name: Check production.sh script exists
-  ansible.builtin.stat:
-    path: /usr/local/sbin/production.sh
-  register: fixpi_production_stat
-
-- name: Assert production.sh exists
-  ansible.builtin.assert:
-    that: fixpi_production_stat.stat.exists
-    fail_msg: "/usr/local/sbin/production.sh not found"
-
-- name: Check chroot-mount-pi-fs.bash script exists
-  ansible.builtin.stat:
-    path: /usr/local/sbin/chroot-mount-pi-fs.bash
-  register: fixpi_chroot_stat
-
-- name: Assert chroot-mount-pi-fs.bash exists
-  ansible.builtin.assert:
-    that: fixpi_chroot_stat.stat.exists
-    fail_msg: "/usr/local/sbin/chroot-mount-pi-fs.bash not found"
+    that: not item.stat.exists
+    fail_msg: "/usr/local/sbin/{{ item.item }} is still on the gateway"
+  loop: "{{ fixpi_retired_scripts.results }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 - name: Check /srv/tftp/bootcode.bin symlink exists
   ansible.builtin.stat:

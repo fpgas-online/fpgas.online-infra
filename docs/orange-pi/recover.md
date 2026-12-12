@@ -27,8 +27,8 @@ $ journalctl -u 'fpgas-felboot@*'         # the FEL-boot attempts
 ```
 
 (fpgas-online-setup-pi `README.md`; the marker is what `verify-pi.yml` checks for each board.) The journal shows
-recent attempts only; the marker is there because the journal is no record to rely on: it is volatile, it rotates within minutes under the
-systemd debug logging, and a finished oneshot instance is unloaded from `systemctl` (`verify-pi.yml`, the
+recent attempts only; the marker is there because the journal is no record to rely on: it is volatile, its
+size is limited, and a finished oneshot instance is unloaded from `systemctl` (`verify-pi.yml`, the
 comment above the marker check, read 2026-10-07).
 
 - **A healthy boot, on the clock.** A board reaches `multi-user` about
@@ -51,9 +51,9 @@ Verified 2026-08-29 on pi-sw2-p21: `ttyACM0`/`ttyACM1` at `1.3.1`, 1.1 MB of log
 replayed in 4 s, and `pi-sw2-p21 login:` on the second port. A cold PoE cycle of
 pi-sw2-p20 the same day was captured from `[    0.000000] Booting Linux` — the
 gadget enumerated 55 s after power-on and the logger wrote `1-1.2.2.log` from
-the first byte. The capture-from-enumeration design exists because the cmdline
-carries `systemd.log_level=debug`, under which the 1 MB ring buffer wraps within
-minutes and a late reader cannot recover the early boot.
+the first byte. The capture-from-enumeration design exists because the command line
+then carried `systemd.log_level=debug`, under which the 1 MB ring buffer wrapped within
+minutes and a late reader could not recover the early boot. It is `info` since December 2026.
 
 ### No USB host attached does not block or delay the boot
 
@@ -71,7 +71,7 @@ Tested 2026-08-29 on pi-sw2-p20 by disabling its hub port in sysfs
 
 Re-enabling the port made the gadget enumerate immediately (`0525:a4a7`,
 `ttyACM2`/`ttyACM3` at `1-1.2.2`) and the log resumed streaming. Note that the
-board had by then been up for two minutes with `systemd.log_level=debug` and the
+board had by then been up for two minutes with `systemd.log_level=debug`, the setting of that time, and the
 ring buffer had already wrapped past `Booting Linux` — exactly why the hub host
 captures from enumeration rather than reading on demand.
 

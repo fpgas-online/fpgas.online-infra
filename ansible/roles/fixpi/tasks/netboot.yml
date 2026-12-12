@@ -273,6 +273,19 @@
     state: link
     force: true
 
+# A Pi's bootloader changes only when somebody runs the update. The rpi-eeprom
+# package enables a unit that runs `rpi-eeprom-update -s -a` at every boot. On
+# the fleet's ports eeprom_write_protect=1 (tweeks.yml) stops the write; the
+# setup port serves this root without it (setup_port_tree.py), so there the
+# unit would install whatever version the root carries (#327).
+# `rpi-eeprom-update` run by hand is not affected.
+- name: Mask rpi-eeprom-update.service in NFS root
+  ansible.builtin.file:
+    src: /dev/null
+    dest: "{{ nfs_root }}/root/etc/systemd/system/rpi-eeprom-update.service"
+    state: link
+    force: true
+
 # Pre-generate SSH host keys in the NFS root so sshd starts immediately without
 # waiting for ssh-keygen (slow under QEMU TCG ARM emulation). Generated here
 # on the server (native amd64 ssh-keygen), which is both faster and produces
