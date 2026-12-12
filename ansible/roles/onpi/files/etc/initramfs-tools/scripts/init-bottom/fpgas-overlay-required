@@ -14,8 +14,20 @@ esac
 
 . /scripts/functions
 
-# Without overlayroot=tmpfs the root is meant to be used as it is (docs/pi.md).
-grep -Eq '(^| )overlayroot=tmpfs([: ]|$)' /proc/cmdline || exit 0
+# No overlayroot= on the command line, or overlayroot=disabled, asks for the bare root. As for overlayroot itself, the
+# last one counts. Anything else, also a value that overlayroot does not know, must have given an overlay.
+asked=disabled
+read -r cmdline </proc/cmdline
+set -f # a word with a * in it stays as it is
+for word in $cmdline; do
+	case $word in
+	overlayroot=*) asked=${word#overlayroot=} ;;
+	esac
+done
+set +f
+case $asked in
+disabled | '') exit 0 ;;
+esac
 
 type=
 while read -r _ where what _; do

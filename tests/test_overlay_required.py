@@ -20,7 +20,7 @@ OTHER = "proc /proc proc rw 0 0\noverlay /rootfs overlay rw 0 0\n"
 def start(tmp_path):
     """Runs the script in the place initramfs-tools gives it; returns what panic was told, and the kernel log."""
 
-    def run(cmdline, mounts, panic=""):
+    def run(cmdline, mounts, panic="", rootmnt="/root"):
         files = {"/scripts/functions": 'panic() { echo "PANIC after $panic: $*"; }\n',
                  "/proc/cmdline": cmdline + "\n", "/proc/mounts": mounts, "/dev/kmsg": ""}
         text = SCRIPT.read_text()
@@ -29,7 +29,7 @@ def start(tmp_path):
             stand_in.write_text(content)
             assert path in text
             text = text.replace(path, str(stand_in))
-        result = subprocess.run(["sh", "-c", text, "fpgas-overlay-required"], env={"rootmnt": "/root", "panic": panic,
+        result = subprocess.run(["sh", "-c", text, "fpgas-overlay-required"], env={"rootmnt": rootmnt, "panic": panic,
                                 "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, check=True)
         assert result.stderr == ""
         return result.stdout, (tmp_path / "_dev_kmsg").read_text()
@@ -59,11 +59,28 @@ def test_no_root_at_all_restarts(start):
 def test_without_panic_on_the_command_line_it_restarts_too(start):
     """The Orange Pis' has none: initramfs-tools would open a shell that nobody sees."""
     assert start(CMDLINE, ROOT)[0].startswith("PANIC after 30: ")
+    assert start(CMDLINE, ROOT, "7")[0].startswith("PANIC after 7: ")  # one that is there is kept
 
 
-@pytest.mark.parametrize("cmdline", ["boot=nfs rw", "overlayroot=disabled", "xoverlayroot=tmpfs", "overlayroot=tmpfsx"])
+def test_the_root_is_where_initramfs_tools_says(start):
+    elsewhere = ROOT.replace(" /root ", " /newroot "), OVERLAY.replace(" /root ", " /newroot ")
+    assert start(CMDLINE, "".join(elsewhere), "30", rootmnt="/newroot") == ("", "")
+    assert start(CMDLINE, ROOT + OVERLAY + elsewhere[0], "30", rootmnt="/newroot")[0].startswith("PANIC")
+
+
+def test_it_is_written_for_the_initramfs_shell():
+    assert SCRIPT.read_text().startswith("#!/bin/sh\n")  # there is no bash there
+
+
+@pytest.mark.parametrize("cmdline", ["boot=nfs rw", "overlayroot=disabled", "overlayroot=", "xoverlayroot=tmpfs",
+                                     "overlayroot=tmpfs ro overlayroot=disabled"])
 def test_a_pi_not_asked_for_an_overlay_is_left_alone(start, cmdline):
     assert start(cmdline, ROOT, "30") == ("", "")
+
+
+@pytest.mark.parametrize("cmdline", ["overlayroot=tmpfsx", "overlayroot=disabled overlayroot=tmpfs"])
+def test_a_misspelt_overlay_is_still_one_that_was_asked_for(start, cmdline):
+    assert start(cmdline, ROOT, "30")[0].startswith("PANIC")
 
 
 def test_it_runs_after_overlayroot():

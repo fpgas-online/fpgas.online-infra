@@ -81,8 +81,8 @@ has no interface to bind to. `console=ttyS0` is the H3's UART0 3-pin debug heade
 rack, and `console=ttyGS0` would be inert because `CONFIG_U_SERIAL_CONSOLE` is unset in the kernels used (the
 template's header comment and `fpgas-usb-console.service`), which is why the usable console is fed from
 userspace. The line keeps `root=/dev/nfs` and `rootwait`, unlike the Pi's: for the same reason, a kernel with no
-initramfs has no network and cannot mount the share by itself. An initramfs that cannot mount the share opens a shell on
-the debug header and does not restart the board.
+initramfs has no network and cannot mount the share by itself. An initramfs that cannot mount the share, or cannot put the
+writable layer over it, says so on the debug header and restarts the board after 30 seconds (`fpgas-overlay-required`).
 
 <a id="board-mapping"></a>
 ## Which board is where
