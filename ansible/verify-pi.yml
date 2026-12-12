@@ -1350,8 +1350,8 @@
         verify_pi_sunxi: "{{ hostvars[verify_pi_server].sunxi_boards | default([]) }}"
 
     # fpgas-felboot.sh leaves /run/fpgas-felboot/<usb-device> on success; the
-    # journal is volatile and rotates within minutes under systemd debug
-    # logging, and finished oneshot instances are unloaded from systemctl.
+    # journal is volatile and limited in size, and finished oneshot
+    # instances are unloaded from systemctl.
     - name: List FEL-boot success markers on the hub host
       ansible.builtin.find:
         paths: /run/fpgas-felboot
