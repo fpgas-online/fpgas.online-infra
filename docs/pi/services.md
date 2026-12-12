@@ -21,7 +21,7 @@ gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html))
 | `networkd-dispatcher.service` | the Debian package; `onpi`, `networkd.yml` | Runs `fpgas-network-state` at every state change of that interface, which sends a `network-state` record to the site | every Pi, once the site writes `/etc/fpgas-online/fleet.toml` |
 | `fpgas-network-state-flush.timer` | `onpi`, `networkd.yml` | Every minute, sends the `network-state` records the broker did not take (only while there are any) | every Pi, once the site writes `/etc/fpgas-online/fleet.toml` |
 | `atftpd.socket` | the Debian package; `onpi`, `tftpd.yml`, moves its port off 69 | TFTP on the Pi | every Pi |
-| `lldpd.service` | the Debian package | Names the Pi to its switch over LLDP | every Pi |
+| `lldpd.service` | the Debian package | Names the Pi and its interface (`eth-uplink`) to its switch over LLDP; `onpi`, `lldpd.yml`, makes the port id the interface name | every Pi |
 
 `fixpi` also masks the first-boot wizard (`userconfig.service`), which would block the boot because it cannot
 see `/boot/firmware`, and the root-resize and swap services, which make no sense on a read-only NFS root.

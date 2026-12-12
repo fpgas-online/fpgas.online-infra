@@ -1,0 +1,6 @@
+---
+- name: Announce the interface name as the LLDP port id
+  ansible.builtin.copy:
+    src: etc/lldpd.d/fpgas-port-id.conf
+    dest: /etc/lldpd.d/fpgas-port-id.conf
+    mode: "0644"
