@@ -55,8 +55,7 @@ exists; and that the board on the port carries the HAT UUID of its row in `sunxi
 address ([Deploying to a gateway](../gateway/deploy.md#4-check) gives the command).
 
 `verify-pi.yml` does not check the FEL-boot markers. Its check runs only on a host named `pi-sw2-p30`, and the hub
-host calls itself `rpi5-new-13f59c` ([infra issue
-#240](https://github.com/fpgas-online/fpgas.online-infra/issues/240)). To check the markers, read them on the hub
+host calls itself `rpi5-new-13f59c`. To check the markers, read them on the hub
 host as above.
 
 ## Recover a board
@@ -72,7 +71,8 @@ host as above.
 
    The MAC must be the board's from [the table](../orange-pi.md#which-board-is-where). If another MAC answers,
    stop. A board that is up renews its 5-minute lease about every 150 s, so its lease line stays.
-3. **Power-cycle its port** on switch 2 ([Power-cycling a board](../network/power-cycle.md#at-welland)). Visitors
+3. **Power-cycle its port** on switch 2, from the site ([Power-cycling a
+   board](../network/power-cycle.md#at-welland)). While the site is down there is no tested way to do it. Visitors
    may be using it; a cycle ends their session. The board comes back in FEL mode on the hub host, which loads
    U-Boot into it, within about 3 s. `journalctl -u 'fpgas-felboot@*'` on the hub host shows the attempts: three
    tries, two seconds apart. The earliest output you can see is the USB console, which starts once Linux is up. To
@@ -86,8 +86,7 @@ host as above.
 
 - **Slow first boot after a cold FEL boot**: the board mounts the root but reads it so slowly that `sshd` never
   starts. A second power cycle fixes it.
-- **A board hangs or drops off while it is up**: no cause is known ([infra issue
-  #213](https://github.com/fpgas-online/fpgas.online-infra/issues/213)). The console logs on the hub host show its
+- **A board hangs or drops off while it is up**: no cause is known. The console logs on the hub host show its
   last messages. Power-cycle its port.
 - **The audio codec's modules are blacklisted** in the root (`fixpi`, `sunxi-image.yml`), because their probe crashed
   the kernel at boot.

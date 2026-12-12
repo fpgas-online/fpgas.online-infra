@@ -128,7 +128,7 @@ The VM test runs `verify-pi.yml` this way as well, through its virtual gateway (
 
 `verify-server.yml` has three plays, one per group. The `nbp` play runs each server role's own `verify/` tasks
 (`apt_client`, `automation_user`, `operators`, `jump`, `sshd`, `lldp`, `firewall`, `nfs`, `img`, `fixpi`, `nspawn_pi`,
-`apt_cache`, `pxe`; `verify-server.yml` on main), then asserts the
+`pxe`, `netconsole`, `apt_cache`), then asserts the
 per-port state on hosts with `switches:` (a `v*` interface in `networkctl list`, `dnsmasq --test` clean, the
 `forward` chain at `policy drop`, `ports.conf` present) and finally that the NFS root really contains what the Pis
 need. The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `server_user`, `site`, then `ttsite`
@@ -140,8 +140,13 @@ nothing checks the NIC naming or the switch converge directly.
 
 **A reinstalled host.** `ansible/ssh.cfg` gives the automation its own `known_hosts` with
 `StrictHostKeyChecking accept-new` (a new host is learned, a changed key is refused) and `IdentityAgent none`
-(a hung forwarded agent would otherwise stall every connection). After a deliberate reinstall, run
-`refresh-known-hosts.yml` before the next `site.yml`: it removes the old key, scans the new one and pins it.
+(a hung forwarded agent would otherwise stall every connection). After a deliberate reinstall, run this before the
+next `site.yml`. It removes the old key, scans the new one and pins it:
+
+```console
+$ uv run ansible-playbook ansible/refresh-known-hosts.yml
+```
+
 The file is separate from the host-wide one the site's network tooling generates. The
 playbook re-scans with retries while the host finishes booting (plain `ssh-keyscan`, never `-H`, because hashed names
 break the `known_hosts` module). It runs with `become: false` on purpose: it manages the control node's own files,

@@ -6,6 +6,9 @@ board](recover.md#recover-a-board)).
 
 ## The hub host
 
+No playbook in fpgas.online-infra sets up or checks this host. The facts on this page are as seen in August 2026,
+except where a line names another month.
+
 `pi-sw2-p30` is a Raspberry Pi 5 Rev 1.1, 1 GB, serial `3c1fc2b41d68ae81`, eth0 `98:fe:54:13:f5:9c`, on switch 2
 port 30. Its USB tree is one Realtek RTS5411 hub at `1-1` with four RTS5411 sub-hubs `1-1.1`
 to `1-1.4`, giving 16 downstream ports; the USB-3 twin at `2-1` (0bda:0411) has nothing attached.
@@ -13,7 +16,7 @@ to `1-1.4`, giving 16 downstream ports; the USB-3 twin at `2-1` (0bda:0411) has 
 - **It boots its own microSD**, not the NFS root. The card carries Raspberry Pi OS trixie with the host name
   `rpi5-new-13f59c` and the accounts `tim` and `ansible`. Its EEPROM holds `BOOT_ORDER=0xf21`: SD first, netboot only
   if the card fails. The gateway still hands it `10.21.2.30` and the name `pi-sw2-p30`.
-- **It refuses the fleet's `pi` login.** An update of the NFS root does not reach it, and it is not part of a reboot
+- **It refuses the fleet's `pi` login** (as seen in October 2026). An update of the NFS root does not reach it, and it is not part of a reboot
   of the fleet.
 
 Three things were configured on that OS by hand, outside this repository:

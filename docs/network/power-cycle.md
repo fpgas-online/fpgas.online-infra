@@ -38,8 +38,10 @@ switch's access range.
 After each switch the site holds the port: 60 s after it was switched on or cycled, 10 s after it was switched
 off. A request inside that time is refused, and the answer says how many seconds are left.
 
-**From the gateway**, you can read a port's state from the switch itself, with the switch's SNMP community. Both
-welland switches answer the standard PoE MIB over SNMP v2c. The `site` role renders each switch's write
+**While the site is down** there is no tested way to cycle a port.
+
+**Reading a port from the gateway.** The switch itself says whether a port is on and delivers power. Reading it needs
+the switch's SNMP community. Both welland switches answer the standard PoE MIB over SNMP v2c. The `site` role renders each switch's write
 community, root-only, into `/etc/fpgas/poe.env` as `FPGAS_SWITCH_COMMUNITY_<switch>`
 (`roles/site/templates/poe.env.j2`). Never copy one into a file, a commit or a page.
 

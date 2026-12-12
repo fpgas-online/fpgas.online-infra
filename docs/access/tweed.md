@@ -3,14 +3,14 @@
 **You operate the welland gateway and want to know who can log in to tweed, as which account, with which key, and how its sshd is set.** Logging in: [Logging in](logging-in.md).
 
 tweed is not publicly addressable over IPv4. `tweed.welland.mithis.com` is
-split-horizon DNS:
+split-horizon DNS (the public row as seen in December 2026, the inside row in September 2026):
 
 | Resolver | A | AAAA |
 |---|---|---|
 | public (ns1/ns2.rollernet.us) | `87.121.95.37`, which is [the upstream router](../upstream-gateway.md), not tweed | `2404:e80:a137:2100::1`, `2404:e80:a137:9921::2` (tweed) |
 | inside the site | `10.99.21.2` (uplink), `10.21.0.1` (eth-local) | the same two |
 
-Which path reaches tweed's sshd:
+Which path reaches tweed's sshd (as seen in September 2026):
 
 | From | Use | Why |
 |---|---|---|

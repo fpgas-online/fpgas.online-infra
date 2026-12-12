@@ -2,7 +2,7 @@
 
 **You operate the welland fleet and want to know how its Orange Pi boards boot and which board is on which
 port.** To read a board's console, recover one or add one, use the pages under [The tasks](#the-tasks). These
-hosts are meant to carry FPGA boards and have none. Until one is found on a host, [the site's Pi
+hosts are meant to carry FPGA boards; in October 2026 they had none. Until one is found on a host, [the site's Pi
 list](https://welland.fpgas.online/fleet/) shows the host as needing attention.
 
 ## The tasks
@@ -84,8 +84,9 @@ userspace, over USB.
 ## Which board is where
 
 Each board is identified by its Digilent Pmod HAT's UUID (`hat_uuid`, read from the HAT's ID EEPROM) and its
-MAC. Its port and USB path change if it is recabled. All are on switch 2, all `orangepi-pc`, all FEL-booted from
-`pi-sw2-p30`. The table is `sunxi_boards` in `ansible/inventory/host_vars/fpgas.online.yml`:
+MAC. Its port and USB path change if it is recabled. All are on switch 2 and FEL-booted from
+`pi-sw2-p30`. The inventory builds for the Orange Pi PC (`orangepi-pc`), and nobody has confirmed the model on the
+boards. The table is `sunxi_boards` in `ansible/inventory/host_vars/fpgas.online.yml`:
 
 | HAT UUID | MAC | Port | Name | USB path on the hub host |
 |---|---|---|---|---|

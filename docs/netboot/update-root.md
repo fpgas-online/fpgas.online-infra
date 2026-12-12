@@ -57,7 +57,7 @@ $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
 ```
 
 Without `-e img_nfsroot_image=…` the run pulls the rolling tag, which may have moved since you looked. A run that
-changes the root takes about half an hour at welland.
+changes the root took about half an hour at welland in October 2026.
 
 If the run fails part-way, the update lock stays on the root on purpose and no Pi reboots into a half-made
 root; `verify-server.yml` fails while the lock exists. Fix the cause and run the playbook again.

@@ -38,7 +38,7 @@ Notes on the table:
   PS1 defines neither, so PS1 does not run WebRTC.
 - The gateway forwards the per-board ports to the boards (built, in its firewall). Whether a site's
   upstream forwards them on to the gateway is the upstream's part. Welland's upstream forwards the ssh ports
-  and not the auxiliary ports. The per-board port scheme differs between sites: Welland uses `<s><pp>22`
+  and not the auxiliary ports (as seen in October 2026). The per-board port scheme differs between sites: Welland uses `<s><pp>22`
   and `<s><pp>44`, and PS1's legacy scheme uses `<100+N>22` and `<100+N>44`.
 - The tcp 22 and 2222 to 2224 rows are from the ssh proxy design
   ([`docs/superpowers/specs/2026-10-03-ssh-username-proxy-design.md`](../superpowers/specs/2026-10-03-ssh-username-proxy-design.md))

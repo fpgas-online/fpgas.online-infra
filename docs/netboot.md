@@ -157,7 +157,7 @@ them) starts 2 minutes late. The failed unit is in `systemctl --failed`.
 **Never taking the link down.** networkd must not take the uplink down or drop its address, at start, on a
 restart, on a carrier event, ever: the board would lose its root. `systemd-network-generator` would cause that. It
 turns `ip=dhcp` into a DHCP-only `.network` (`91-default.network`), and networkd's network-root default does not apply
-under the overlay. networkd then drops the kernel's address as soon as it starts, the root is unreachable, and the
+under the overlay. networkd then drops the kernel's address when it starts, the root is unreachable, and the
 hardware watchdog resets the board in a loop. The guards:
 
 - `systemd-network-generator` is masked. Enabling networkd would otherwise enable it too, through
@@ -269,8 +269,7 @@ How much that protects depends on the model:
 
 - **Raspberry Pi 5:** Raspberry Pi holds the flash's `/WP` pin low, and says that the protection can then be
   cleared only with the `TP14` and `TP1` pads joined. Count on the lock against accidents and the standard tools,
-  not against a visitor who sets out to break it
-  ([infra issue #198](https://github.com/fpgas-online/fpgas.online-infra/issues/198)).
+  not against a visitor who sets out to break it.
 - **Raspberry Pi 4:** `/WP` (`TP5`) is not held low, so the setting stops the standard tools, but a root user
   could clear the register; pulling `TP5` low makes it a hardware lock.
 - **Compute Module 4 and 5:** `/WP` is the module's `EEPROM_nWP` pin, and what it is tied to depends on the carrier

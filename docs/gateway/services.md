@@ -15,11 +15,11 @@
   On a per-port gateway it also writes `lease-events.conf`: dnsmasq runs `/usr/local/sbin/fpgas-lease-event` (as
   `nobody`) on every lease event and renewal, and that script publishes each one to the site as a lease record
   (MQTT topic `fpgas/<fleet_site>/gw/lease` on the fleet broker; site and broker in `/etc/fpgas/lease-events.conf`).
-  It replaces `send_stat.conf`, whose `send_stat.py` was never installed on the gateway (issue #194). The same
+  The same
   role installs `dnsmasq-utils`, `mosquitto-clients` and `/usr/local/sbin/fpgas-release-port-lease`, which
   releases one port's leases (`dhcp_release`, `dhcp_release6`) and checks the lease file; the site's account may run
   it, and only it through that rule, by `/etc/sudoers.d/fpgas-lease-release`. While that account also has
-  `NOPASSWD:ALL` (issue #290) the rule is a rail against mistakes, not a security boundary
+  `NOPASSWD:ALL` the rule is a rail against mistakes, not a security boundary
   (`roles/pxe/tasks/lease_events.yml`).
 - **nfs-kernel-server and rpcbind** (`nfs`) export the read-only NFS roots, with `host=` in `/etc/default/nfs-kernel-server` set to the local NIC address (`eth_local_address`, `roles/nfs/tasks/main.yml`) so the export is not offered on the uplink.
 - **chrony** (`pxe`, `chrony.service`) serves NTP to the Pi LAN: `/etc/chrony/conf.d/fpgas-lan.conf` allows `<pib_network>.0.0/16` (welland: `10.21.0.0/16`). dnsmasq advertises the gateway as the time source with `dhcp-option ntp-server`. The Pis have no route to the internet, so without a LAN time source their clocks never leave the `fake-hwclock` date (rebuild record, entry C2-2).
@@ -41,7 +41,7 @@
 - **nginx** (`site`, from `nginx-extras`, `nginx.service`) is installed first in the play, because the later web roles write into `/etc/nginx`. The role owns the port-80 catch-all vhost that serves ACME challenges and redirects everything else to HTTPS, plus the location includes that route each Django app.
 - **gunicorn** (`site`, `gunicorn.socket`, `gunicorn.service`) runs the Django site with the uvicorn worker class. nginx sends it every page request through `/run/gunicorn.sock`.
 - **daphne** (`site`, `daphne.service`) serves the WebSockets: nginx sends them to its port 8085.
-- **uvicorn** (`site`, `uvicorn.service`, port 8084) and `daphne.socket` (`/run/daphne.sock`) also start, but nginx sends nothing to either ([issue #325](https://github.com/fpgas-online/fpgas.online-infra/issues/325)).
+- **uvicorn** (`site`, `uvicorn.service`, port 8084) and `daphne.socket` (`/run/daphne.sock`) also start, but nginx sends nothing to either.
 - **switch-poller** (`site`, `switch-poller.service`, per-port gateways with a fleet broker) runs fpgas.online-poe's
   `manage.py switch_poller` as the site's account: every 2 s it reads each board port's link from the switches,
   publishes changes to the site (MQTT `fpgas/<fleet_site>/gw/port`), and releases the leases of a port whose link

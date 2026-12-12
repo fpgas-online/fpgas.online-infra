@@ -38,7 +38,8 @@ unmodified from Debian's `u-boot-sunxi_2025.01-3+deb13u1_armhf.deb`
 559488-byte `.bin` and
 `c34a1e756612a10ba3fa2abe4bdc6c0dd685cc472628879b0fe153251073c36a` for the
 `.deb`, with a refresh procedure of download, `dpkg-deb -x`, copy, update the
-hashes. The `orangepi_pc_plus` build runs on these PC boards because they share
+hashes. The inventory names the boards `orangepi-pc`, and nobody has confirmed the
+model on them. The `orangepi_pc_plus` build suits both models because they share
 the H3 and the 1 GB DRAM; the extra eMMC and wifi nodes are harmless, and it
 only has to reach distro-boot.
 

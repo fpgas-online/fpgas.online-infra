@@ -14,12 +14,15 @@ list](https://welland.fpgas.online/fleet/).
 | USB-C console (gadget mode) in welland's root | no: its only USB controller is the gadget one | yes (`[pi4]`) | yes (`[pi5]`) | no module at welland | no module at welland |
 
 The first three columns are what `roles/fixpi/tasks/tweeks.yml` and the two command-line templates set. The Compute
-Modules are in ps1's Compute Blades, which boot ps1's own root. That root puts the kernel console and a login on
-`ttyAMA0`, so JTAG and the FPGA's UART cannot be used on a blade as it boots ([infra issue
-#270](https://github.com/fpgas-online/fpgas.online-infra/issues/270)).
+Modules are in ps1's Compute Blades, which boot ps1's own root. As seen in October 2026, that root puts the
+kernel console and a login on `ttyAMA0`, so JTAG and the FPGA's UART cannot be used on a blade as it boots.
 
-**Compute Module 4 and Compute Module 5.** On both, GPIO14 is `TXD0` and GPIO15 is `RXD0`, so an FPGA's transmitter
-goes to GPIO15. To give the pins back to the serial port after JTAG, run `pinctrl set 14,15 a0` on a CM4 and
+**Compute Module 4.** GPIO14 is `TXD0` and GPIO15 is `RXD0`, so an FPGA's transmitter goes to GPIO15.
+
+**Compute Module 5.** Its `ttyAMA0` uses the same two pins the same way. Its RP1 also offers several UART instances
+and PIO, so software can assign the pins otherwise.
+
+To give the pins back to the serial port after JTAG, run `pinctrl set 14,15 a0` on a CM4 and
 `pinctrl set 14,15 a4` on a CM5 ([JTAG by hand on an Acorn on a Compute
 Blade](https://docs.fpgas.online/en/latest/boards/acorn/checks/compute-blade-jtag-by-hand.html)).
 

@@ -61,8 +61,11 @@ separate controllers (the VL805 on a Pi 4, the RP1 on a Pi 5), so nothing is los
 dwc2 is the only USB there is, and on a 3B+ that includes the Ethernet. The fleet Pis take their power over PoE,
 so the USB-C port is free. Orange Pi H3 boards need nothing here: `musb` autoloads (`tweeks.yml`).
 
-**`core_freq`** is not set, so each model runs at its own default. One Pi's camera failed with any value below 500
-(`TECHDEBT.md`, item 3).
+**`core_freq`** is not set, so each model runs at its own default. Two faults pull it in opposite
+directions (`TECHDEBT.md`, items 2 and 3):
+
+- 250 was tried, to draw less power, against boots that hang now and then. It may have helped a little.
+- One Pi's camera failed with any value below 500, and `core_freq=500` fixed it. That may bring the hung boots back.
 
 **Edits to the root itself.** `tweeks.yml` also edits the root, mostly to stop units failing where nobody can
 see them. It deletes `console-setup.service` from `multi-user.target.wants` (a failed console-setup on every

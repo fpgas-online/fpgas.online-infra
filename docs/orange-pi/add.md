@@ -38,8 +38,8 @@ A different sunxi board model needs its own U-Boot build, vendored in `fpgas.onl
 and possibly a per-MAC `pxelinux.cfg/01-<mac>` naming its DTB: U-Boot looks for that file first.
 
 A new board gets only the fallback `usb-<port>` link on the hub host. Its other [udev
-symlinks](hub-host.md#udev-symlinks-on-the-hub-host) come from that host's own configuration, outside this
-repository.
+symlinks](hub-host.md#udev-symlinks-on-the-hub-host) come from `/etc/udev/rules.d/70-fpgas-opi-ports.rules` on that
+host. No repository holds that file.
 
 Check afterwards, on the gateway:
 

@@ -64,8 +64,8 @@ For switch index `s` and port `p` at welland, and for port `N` at ps1:
 | Second forwarded port (to the Pi's 4444) | `<s><pp>44` | `<100+N>44` |
 | Example | sw1 p7: VLAN 2107, 10.21.1.7, `2404:e80:a137:2101::7`, `pi-sw1-p7`, `v2107`, 10722 | port 7: `pi7`, 10.21.0.107, 10722 |
 
-At welland the gateway forwards both ports over IPv4 and, at its second global address
-`2404:e80:a137:2100::1`, over IPv6 (`roles/firewall/templates/nftables.conf.j2`).
+At welland the gateway forwards both ports over IPv4. Over IPv6 it forwards them at `2404:e80:a137:2100::1`, the
+address of the site's name, and at no other address (`roles/firewall/templates/nftables.conf.j2`).
 
 Read a welland VLAN ID straight: the hundreds digit is the switch number, which is also the IPv4 third octet
 and the IPv6 subnet digit; the last two digits are the port, which is also the IPv4 last octet and the IPv6
@@ -115,7 +115,7 @@ What a fault looks like:
 
 - **Board swapped into a port, no address**: dnsmasq never hands a leased address to another client. The gateway
   releases the old board's lease when the port's link goes down. If that release fails, the lease runs out within 5
-  minutes (fpgas.online-infra issue #284).
+  minutes.
 
 "Isolated networks", as the public site puts it, is about the network only: a person with a shell on one Pi
 cannot reach another Pi. It does not give a person a board to themselves. There is no login, booking or lock on a

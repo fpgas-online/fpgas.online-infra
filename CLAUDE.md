@@ -63,7 +63,7 @@ from other repos:
 4. Pis PXE boot from the fully-provisioned server
 5. `verify-pi.yml` checks running Pis (NFS mount, overlayfs, services, packages)
 
-**Deploys run whole playbooks** (issue #157):
+**Deploys run whole playbooks**:
 
 - A deploy or a verification runs the whole playbook -- `site.yml` (or
   `web.yml`), `verify-server.yml`, `verify-pi.yml` -- never with `--tags`

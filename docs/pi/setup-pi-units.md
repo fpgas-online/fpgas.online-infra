@@ -21,7 +21,7 @@ The package is built from [fpgas.online-setup-pi](https://github.com/fpgas-onlin
 
 ## The pistat and Arty units
 
-Nothing enables these seven units ([infra issue #179](https://github.com/fpgas-online/fpgas.online-infra/issues/179)).
+Nothing enables these seven units.
 The fleet agent (`fpgas-fleet-agent`, `fpgas-fleet-event@…`) reports the Pi and its boot stages instead: see the table
 on [Services on a Pi host](services.md#the-units-the-root-enables).
 
