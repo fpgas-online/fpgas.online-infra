@@ -423,6 +423,7 @@
               "overlayroot": run("dpkg", "-l", "overlayroot"),
               "lldpd": run("dpkg", "-l", "lldpd"),
               "lldpd_active": run("systemctl", "is-active", "lldpd"),
+              "lldp_interfaces": run("sudo", "-n", "lldpcli", "-f", "json0", "show", "interfaces"),
               "watchdog_active": run("systemctl", "is-active", "nfsroot-watchdog-arm.service",
                                      "nfsroot-watchdog.timer"),
               "fpgatools": run("dpkg-query", "-W", "-f=${Package} ${Status}\n",
@@ -476,6 +477,7 @@
         verify_pi_overlayroot: "{{ verify_pi_state.overlayroot }}"
         verify_pi_lldpd: "{{ verify_pi_state.lldpd }}"
         verify_pi_lldpd_active: "{{ verify_pi_state.lldpd_active }}"
+        verify_pi_lldp_interfaces: "{{ verify_pi_state.lldp_interfaces }}"
         verify_pi_watchdog_active: "{{ verify_pi_state.watchdog_active }}"
         verify_pi_fpgatools: "{{ verify_pi_state.fpgatools }}"
         verify_pi_rpi_hwid_pkgs: "{{ verify_pi_state.rpi_hwid_pkgs }}"
@@ -853,6 +855,24 @@
       ansible.builtin.assert:
         that: verify_pi_lldpd_active.stdout == "active"
         fail_msg: "lldpd is not active on Pi (is-active: {{ verify_pi_lldpd_active.stdout }})"
+
+    # What lldpd says it sends, not the file that asks for it (issue #268).
+    - name: Assert the uplink announces its name as the LLDP port id
+      ansible.builtin.assert:
+        that:
+          - verify_pi_lldp_ports | length == 1
+          - verify_pi_lldp_ports[0].type == 'ifname'
+          - verify_pi_lldp_ports[0].value == verify_pi_network.uplink
+        fail_msg: >-
+          {{ ansible_hostname }}: lldpd announces {{ verify_pi_lldp_ports }} on {{ verify_pi_network.uplink }}, want
+          the interface name (/etc/lldpd.d/fpgas-port-id.conf; a Pi booted before the NFS root gained that file
+          needs a reboot to pick it up): {{ verify_pi_lldp_interfaces }}
+      vars:
+        verify_pi_lldp_ports: >-
+          {{ (verify_pi_lldp_interfaces.stdout | default('{}', true) | from_json).lldp | default([])
+             | map(attribute='interface', default=[]) | flatten
+             | selectattr('name', 'equalto', verify_pi_network.uplink)
+             | map(attribute='port') | flatten | map(attribute='id') | flatten }}
 
     # Stale-NFS-root watchdog (nfsroot-watchdog, roles/onpi stale_root.yml):
     # the arm unit stages a static busybox and the checker into /run at boot,
