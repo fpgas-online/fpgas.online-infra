@@ -1,0 +1,30 @@
+#!/bin/sh
+# Managed by Ansible (onpi). Runs in the initramfs, after Debian's overlayroot script and before the system starts.
+#
+# overlayroot puts a writable layer in memory over the shared root. When it fails at that it exits 0, and the Pi would
+# start on the shared root alone: read-only, half of its services down, and nothing that says why (issue 337). This
+# stops such a start: it says so on the console and in the network log, and restarts the Pi.
+
+case "$1" in
+prereqs)
+	echo overlayroot
+	exit 0
+	;;
+esac
+
+. /scripts/functions
+
+# Without overlayroot=tmpfs the root is meant to be used as it is (docs/pi.md).
+grep -Eq '(^| )overlayroot=tmpfs([: ]|$)' /proc/cmdline || exit 0
+
+type=
+while read -r _ where what _; do
+	[ "$where" = "$rootmnt" ] && type=$what # the last one mounted there is the one in use
+done </proc/mounts
+[ "$type" = overlay ] && exit 0
+
+why="fpgas-overlay-required: the root is '${type:-not mounted}', not an overlay: no writable layer, restarting"
+echo "<2>$why" >/dev/kmsg
+# initramfs-tools' panic restarts after $panic seconds, from panic= on the command line; with none it opens a shell.
+panic=${panic:-30}
+panic "$why"

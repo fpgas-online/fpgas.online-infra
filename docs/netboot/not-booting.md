@@ -115,7 +115,8 @@ $ sudo journalctl -u dnsmasq --since -15min | grep 10.21.2.46 | tail -n 40
   Test the Pi's network link: lost packets there are the likely cause.
 * **New lines at each try: the initramfs runs.** If it cannot mount the root it tries for three minutes or more, then
   restarts the Pi. The network log shows how far it came. Check that the gateway's NFS server runs and exports the
-  root.
+  root. If the log has a line with `fpgas-overlay-required`, the root is there and the writable layer over it could
+  not be made. Why is only on the Pi's HDMI output or debug UART: the lines from `overlayroot` before it.
 
 Leaving its port switched off needs the site owner's word; report it with what the journal shows.
 

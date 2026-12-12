@@ -274,6 +274,10 @@ The `noauto` on `/boot/firmware` has consequences all over the build: [What is i
 > including anything copied to `/home/pi`. A bitstream that loaded a minute ago fails to open after a reboot
 > because the file is not there any more: openFPGALoader prints `Open file … FAIL`. Copy it again.
 
+A Pi never runs without that layer. Debian's `overlayroot` starts the system on the read-only root when it cannot make
+the layer, so a script of ours runs after it in the initramfs (`fpgas-overlay-required`, installed by `onpi`). It
+writes the reason to the console and the network log and restarts the Pi.
+
 Automation has to account for this. The hardware verification script in `fpgas.online-test-designs` power-cycles a
 Pi to recover a Fomu whose DFU bootloader has timed out, and after the Pi comes back (roughly two minutes) it
 re-uploads every file, because the tmpfs is empty again, and re-runs its pre-test, because the `serial-getty` mask
