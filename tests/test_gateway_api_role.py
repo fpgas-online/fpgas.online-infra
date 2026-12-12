@@ -275,16 +275,22 @@ def test_a_change_of_any_file_or_package_changes_what_is_compared_with_the_last_
     assert "/etc/fpgas/switches.yml" in paths
 
 
-def test_what_was_started_is_written_down_only_after_the_service_has_answered():
-    """Else a converge that stops in between leaves an old service that the next one takes for the new."""
-    steps = tasks("on.yml")
-    (new,) = [i for i, t in enumerate(steps) if t.get("register") == "__gateway_api_new"]
-    (restart,) = [i for i, t in enumerate(steps) if t.get("ansible.builtin.systemd_service", {}).get("state") == "restarted"]
-    (answers,) = [i for i, t in enumerate(steps) if "ansible.builtin.uri" in t]
-    (written,) = [i for i, t in enumerate(steps) if "gw-started.j2" in str(t) and not t.get("check_mode")]
-    assert new < restart < answers < written
-    assert steps[new]["check_mode"] is True and steps[new]["ansible.builtin.template"] == steps[written]["ansible.builtin.template"]
-    assert "__gateway_api_new is changed" in steps[restart]["when"]
+@pytest.mark.parametrize("name, record, act, after", [
+    ("on.yml", "gw-started", "restarted", "ansible.builtin.uri"),
+    ("nginx-site.yml", "gw-nginx-loaded", "reloaded", None),
+])
+def test_a_record_is_gone_before_a_file_changes_and_back_only_after_the_restart(name, record, act, after):
+    steps = tasks(name)
+    path = f"/etc/fpgas-online/{record}"
+    (taken,) = [i for i, t in enumerate(steps) if t.get("vars") == {"__gateway_api_record": path}]
+    (loaded,) = [i for i, t in enumerate(steps) if t.get("ansible.builtin.systemd_service", {}).get("state") == act]
+    (written,) = [i for i, t in enumerate(steps) if t.get("ansible.builtin.template", {}).get("dest") == path]
+    changes = [i for i, t in enumerate(steps) if i != written and
+               ("block" in t or "ansible.builtin.template" in t or "ansible.builtin.pip" in t)]
+    assert taken < min(changes) <= max(changes) < loaded < written == max(written, loaded)
+    if after:
+        assert loaded < [i for i, t in enumerate(steps) if after in t][0] < written
+    assert f"'{record}.j2'" in steps[loaded]["when"][1]
 
 
 def test_every_file_the_role_installs_goes_when_it_is_turned_off():

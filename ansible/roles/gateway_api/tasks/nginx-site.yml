@@ -3,6 +3,11 @@
 # configuration, also when nothing changed. If nginx refuses, the site from
 # before comes back, or none is there: nginx must be able to start again, for
 # the gateway's other web sites. Wants __gateway_api_cert.
+- name: Take the record of what nginx has loaded
+  ansible.builtin.include_tasks: take-record.yml
+  vars:
+    __gateway_api_record: /etc/fpgas-online/gw-nginx-loaded
+
 - name: Look for the service's nginx site from before
   ansible.builtin.stat:
     path: /etc/nginx/sites-enabled/fpgas-gw.conf
@@ -61,22 +66,19 @@
     checksum_algorithm: sha256
   register: __gateway_api_site
 
-- name: Compare it with what nginx has loaded
-  ansible.builtin.template:
-    src: gw-nginx-loaded.j2
-    dest: /etc/fpgas-online/gw-nginx-loaded
-    mode: "0644"
-  check_mode: true
-  register: __gateway_api_site_new
-
 - name: Reload nginx with the service's site
   ansible.builtin.systemd_service:
     name: nginx
     state: reloaded
-  when: __gateway_api_site_new is changed  # noqa: no-handler
+  when:
+    - not ansible_check_mode
+    - >-
+      (__gateway_api_loaded_before.content | default('') | b64decode | trim)
+      != (lookup('ansible.builtin.template', 'gw-nginx-loaded.j2') | trim)
 
 - name: Write down what nginx has loaded
   ansible.builtin.template:
     src: gw-nginx-loaded.j2
     dest: /etc/fpgas-online/gw-nginx-loaded
     mode: "0644"
+  changed_when: false

@@ -1,9 +1,21 @@
 ---
+- name: Look for the service's nginx site
+  ansible.builtin.stat:
+    path: /etc/nginx/sites-enabled/fpgas-gw.conf
+  register: __gateway_api_site_there
+
+# So that a converge that stops before the reload is made up for by the next.
+- name: Note that nginx may have the site loaded
+  ansible.builtin.copy:
+    content: "The site is being removed, and nginx must be reloaded.\n"
+    dest: /etc/fpgas-online/gw-nginx-loaded
+    mode: "0644"
+  when: __gateway_api_site_there.stat.exists
+
 - name: Remove the service's nginx site
   ansible.builtin.file:
     path: /etc/nginx/sites-enabled/fpgas-gw.conf
     state: absent
-  register: __gateway_api_no_site
 
 - name: Look whether nginx may still have the site loaded
   ansible.builtin.stat:
@@ -15,7 +27,7 @@
   ansible.builtin.systemd_service:
     name: nginx
     state: reloaded
-  when: __gateway_api_no_site is changed or __gateway_api_loaded.stat.exists  # noqa: no-handler
+  when: __gateway_api_loaded.stat.exists and not ansible_check_mode
 
 - name: Forget what nginx had loaded
   ansible.builtin.file:

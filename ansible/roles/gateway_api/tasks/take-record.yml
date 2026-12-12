@@ -1,0 +1,23 @@
+---
+# Reads a record of what is loaded, and removes it before a file changes. It is
+# written again only after the restart. In between, a converge can stop and the
+# service can be restarted by hand or by a reboot, with files that a later
+# converge takes back: then no record may say that the old ones are loaded.
+# Wants __gateway_api_record, its path. (Not "changed": the same record comes
+# back if nothing is new.)
+- name: Look for the record of what is loaded
+  ansible.builtin.stat:
+    path: "{{ __gateway_api_record }}"
+  register: __gateway_api_record_there
+
+- name: Read the record of what is loaded
+  ansible.builtin.slurp:
+    src: "{{ __gateway_api_record }}"
+  register: __gateway_api_loaded_before
+  when: __gateway_api_record_there.stat.exists
+
+- name: Remove the record until it is true again
+  ansible.builtin.file:
+    path: "{{ __gateway_api_record }}"
+    state: absent
+  changed_when: false

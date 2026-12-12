@@ -41,6 +41,10 @@ def pid():
     return pathlib.Path("/run/fpgas-gw.pid").read_text()
 
 
+def community():
+    return pathlib.Path(f"/proc/{pid()}/environ").read_bytes()
+
+
 def status(url):
     return subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", "gw.test:443:127.0.0.1", url],
                           capture_output=True, text=True).stdout
@@ -64,14 +68,17 @@ verify(**ON)
 
 # A new community is on the disk when the converge stops, because the root has no host key.
 first, key = pid(), ROOT_KEY.read_text()
-ON["switches"] = [{"index": 1, "access_ports": 2, "snmp_rw_community": "new"}]
+changed = ON | {"switches": [{"index": 1, "access_ports": 2, "snmp_rw_community": "new"}]}
 ROOT_KEY.unlink()
-converge("stopped before the restart", ok=False, **ON)
+converge("stopped before the restart", ok=False, **changed)
 assert pid() == first
+subprocess.run(["systemctl", "restart", "fpgas-gw"], check=True)
+by_hand = pid()
+assert b'COMMUNITY_1=new' in community()
 ROOT_KEY.write_text(key)
-converge("the next one makes up for the restart", **ON)
+converge("after a restart by hand, back to what was there before: it must be loaded again", **ON)
 second = pid()
-assert second != first
+assert second not in (first, by_hand) and b"COMMUNITY_1=test-community" in community()
 
 NAMED = ON | {"gateway_api_host": "gw.test"}
 TLS_OPTIONS.write_text("no such directive;\n")

@@ -21,6 +21,11 @@
     home: /nonexistent
     create_home: false
 
+- name: Take the record of what the service was started with
+  ansible.builtin.include_tasks: take-record.yml
+  vars:
+    __gateway_api_record: /etc/fpgas-online/gw-started
+
 - name: Install the service's package
   ansible.builtin.pip:
     name: "{{ gateway_api_package }}"
@@ -107,22 +112,16 @@
     - /etc/fpgas/switches.yml
   register: __gateway_api_files
 
-- name: Compare them with what the service was started with
-  ansible.builtin.template:
-    src: gw-started.j2
-    dest: /etc/fpgas-online/gw-started
-    owner: root
-    group: root
-    mode: "0600"
-  check_mode: true
-  register: __gateway_api_new
-
 - name: Restart the service with what is new
   ansible.builtin.systemd_service:
     name: fpgas-gw
     state: restarted
     daemon_reload: true
-  when: __gateway_api_new is changed and not ansible_check_mode  # noqa: no-handler
+  when:
+    - not ansible_check_mode
+    - >-
+      (__gateway_api_loaded_before.content | default('') | b64decode | trim)
+      != (lookup('ansible.builtin.template', 'gw-started.j2') | trim)
 
 - name: Run the service, now and at every boot
   ansible.builtin.systemd_service:
@@ -149,6 +148,7 @@
     owner: root
     group: root
     mode: "0600"
+  changed_when: false
 
 - name: Publish the service under its name
   ansible.builtin.include_tasks: nginx.yml
