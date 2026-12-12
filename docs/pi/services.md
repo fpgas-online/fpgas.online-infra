@@ -24,7 +24,9 @@ gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html))
 | `lldpd.service` | the Debian package | Names the Pi to its switch over LLDP | every Pi |
 
 `fixpi` also masks the first-boot wizard (`userconfig.service`), which would block the boot because it cannot
-see `/boot/firmware`, and the root-resize and swap services, which make no sense on a read-only NFS root.
+see `/boot/firmware`, and the root-resize and swap services, which make no sense on a read-only NFS root. It masks
+`rpi-eeprom-update.service` too, which would update the bootloader by itself at every boot; `rpi-eeprom-update` run
+by hand is not affected.
 
 The units get into the root through the include chain of `roles/onpi/tasks/main.yml`: `apt.yml`, the
 `fpgas-online-setup-pi` install, `nonfs.yml`, `tt.yml`, `fleet.yml`, `tftpd.yml`, `tweeks.yml`, `litepcie.yml`

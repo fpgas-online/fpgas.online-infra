@@ -342,6 +342,18 @@
         that: verify_eeprom_wp.rc == 0
         fail_msg: "eeprom_write_protect=1 missing from {{ nfs_root }}/boot/config.txt — bootloader EEPROM would be writable"
 
+    # The setup port serves the same root with the EEPROM unprotected: no unit
+    # may update a bootloader at boot (fixpi netboot.yml, #327).
+    - name: Read the bootloader update unit in NFS root
+      ansible.builtin.stat:
+        path: "{{ nfs_root }}/root/etc/systemd/system/rpi-eeprom-update.service"
+      register: verify_eeprom_unit
+
+    - name: Assert no Pi updates its bootloader at boot
+      ansible.builtin.assert:
+        that: verify_eeprom_unit.stat.lnk_source | default('') == '/dev/null'
+        fail_msg: "rpi-eeprom-update.service is not masked in {{ nfs_root }}/root: a Pi on the setup port would update its bootloader at boot"
+
     # Full USB current on a Pi 5 on every port (fixpi tweeks.yml): the setup
     # port's tree, derived from this file, is checked to keep it below.
     - name: Read the fleet's config.txt

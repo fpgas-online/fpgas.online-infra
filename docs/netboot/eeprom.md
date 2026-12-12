@@ -23,7 +23,9 @@ On a running board, `vcgencmd bootloader_config` and `sudo rpi-eeprom-update` sh
 
 `sudo rpi-eeprom-update -a` is expected not to reach the flash on a protected board. fpgas.online has not run it; a netboot self-update against a protected Pi 5 wrote nothing and reported nothing (from the earlier docs page; see [what was measured](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom.html)).
 
-The build is checked in CI too: `verify-server.yml` asserts that the built NFS-root `config.txt` contains `eeprom_write_protect=1` (from the earlier docs page, not re-checked against `verify-server.yml`).
+The service that would update the bootloader by itself at every boot (`rpi-eeprom-update.service`) is masked in the NFS root. That also covers the setup port, which boots without the write protection.
+
+The build is checked in CI too: `verify-server.yml` asserts that the built NFS-root `config.txt` contains `eeprom_write_protect=1`, and that the service is masked.
 
 ## Upgrading a locked Pi 4
 
