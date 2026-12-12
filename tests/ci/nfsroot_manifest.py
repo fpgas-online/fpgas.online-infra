@@ -41,7 +41,6 @@ CONFIG_FILES = [
     "root/etc/resolv.conf",
     "root/etc/hostname",
     "root/etc/systemd/timesyncd.conf.d/fpgas.conf",
-    "root/etc/fpgas-online/tt-boards.yaml",
     "root/usr/sbin/policy-rc.d",
 ]
 CONFIG_GLOBS = [
