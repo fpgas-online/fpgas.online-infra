@@ -1,6 +1,6 @@
 ---
 # snmp_switch - PoE switch management
-# pip install handled by fpgas-online-site.yml (installs fpgas-online-poe[cli])
+# pip install handled by fpgas-online-site.yml
 # poe.sh/allpoe.sh scripts are now in the fpgas-online-poe pip package
 
 # mpi_port/mpi_ip/pi_ports below come from the legacy MAC-table scheme's
@@ -15,6 +15,7 @@
     line: "{{ 'export ' if 'export' in item[0] else '' }}{{ item[1].key }}={{ item[1].value }}"
   loop: "{{ env_files | ansible.builtin.product(env_vars) }}"
   when: switch.mpi_port is defined
+  notify: Restart django services
   vars:
     env_files:
       - "/etc/environment"

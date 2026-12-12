@@ -3,8 +3,7 @@
 Run with the virtualenv's own python. Only what differs is installed, so a second run changes nothing. pip alone cannot
 do that: it takes fpgas-online-poe 0.1.0 at one commit for fpgas-online-poe 0.1.0 at another, and reinstalls all or none.
 
-The last line of output is `changed`, `restart due` (nothing to change, but an earlier run did not get as far as its restarts)
-or `unchanged`. Anything else that happens is an error, and the exit status is not 0.
+The last line of output is `changed` or `unchanged`. Anything else that happens is an error, and the exit status is not 0.
 """
 
 import argparse
@@ -130,7 +129,6 @@ def main():
     parser.add_argument("--list", type=Path, required=True)
     parser.add_argument("--site", required=True, help="the site itself, as a pip requirement with its commit")
     parser.add_argument("--override", help="a requirement in place of the list's one of the same name (tests only)")
-    parser.add_argument("--restart-due", type=Path, help="a file that exists from the first change until the services restarted")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # in order with pip's own output
 
@@ -140,8 +138,6 @@ def main():
         print(f"{wanted[name][0]}: {what}")
     for name in unlisted:
         print(f"{name}: not in the list, removed")
-    if (wrong or unlisted) and args.restart_due:
-        args.restart_due.touch()
     if wrong:
         # a package from the index without a wheel for this python would be compiled here: pip names it and stops
         wheels = [name for name in wrong if not wanted[name][2]]
@@ -154,7 +150,7 @@ def main():
         if any(still):
             sys.exit(f"not what the list says, after the install: {still}")
     pip("check")
-    print("changed" if wrong or unlisted else "restart due" if args.restart_due and args.restart_due.exists() else "unchanged")
+    print("changed" if wrong or unlisted else "unchanged")
 
 
 if __name__ == "__main__":

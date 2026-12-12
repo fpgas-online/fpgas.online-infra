@@ -119,6 +119,8 @@
     state: present
     regexp: '^PI_PW = '
     line: "PI_PW = '{{ pi_pw | b64encode }}'"
+  notify:
+    - Restart django services
 
 - name: Sites's domain name
   ansible.builtin.lineinfile:
@@ -126,6 +128,8 @@
     state: present
     regexp: '^DOMAIN_NAME = '
     line: "DOMAIN_NAME = '{{ domain_name }}'"
+  notify:
+    - Restart django services
 
 # The mosquitto listener binds eth-local only (roles/mqtt), so the
 # consumer must dial that address -- 127.0.0.1 is not listening.
@@ -249,6 +253,8 @@
     state: present
     regexp: '^STATIC_ROOT = '
     line: "STATIC_ROOT = '{{ static_dir }}'"
+  notify:
+    - Restart django services
 
 - name: Manage.py
   ansible.builtin.copy:

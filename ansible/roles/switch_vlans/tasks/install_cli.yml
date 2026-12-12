@@ -1,0 +1,24 @@
+---
+# Also run by roles/site, so that the CLI's virtualenv follows the site's when web.yml runs alone.
+
+- name: Install venv/git prerequisites for the switch CLI
+  ansible.builtin.apt:
+    name:
+      - python3-venv
+      # ansible's pip module imports `packaging` on the target's system
+      # python. The CI VM's genericcloud image ships it, but a fresh
+      # minimal d-i install does not (tweed rebuild B1-1, 2026-08-25).
+      - python3-packaging
+      - git
+      # fpgas-switch-setup's SNMP transport shells out to net-snmp CLI tools
+      # (snmpbulkwalk et al). CI never notices it missing because the VM test
+      # sets switches_manage=false and the converge step is the only consumer
+      # (tweed rebuild B1-3, 2026-08-25).
+      - snmp
+
+# The list is the site's, so this virtualenv has packages that the CLI does not need, and always the site's fpgas.online-poe.
+- name: Install fpgas-switch-setup (fpgas.online-poe) into its venv
+  ansible.builtin.include_role:
+    name: site_venv
+  vars:
+    site_venv_path: "{{ switch_vlans_cli_venv }}"

@@ -90,15 +90,18 @@ The web tier alone, without the server roles or the root:
 $ uv run ansible-playbook ansible/web.yml --limit fpgas.online
 ```
 
-`web.yml` reinstalls the `fpgas-online-site` package every run (`state: forcereinstall`) and then restarts
-gunicorn, daphne and uvicorn, so the new code is served. The host's `local_settings.py`, which holds the
+`web.yml` installs the tip of fpgas.online-site's `main`, with the package versions that its `gateway-requirements.txt`
+names, and nothing newer: a merge in fpgas.online-poe or rpi-hwid reaches a gateway through a pull request in
+fpgas.online-site ([What a deploy does](https://github.com/fpgas-online/fpgas.online-site/blob/main/docs/webapp/deploy.md)).
+Only what differs is installed. When that, or a setting, changed something, gunicorn, daphne and uvicorn restart, so the
+new code is served; a run of unchanged code restarts nothing. The host's `local_settings.py`, which holds the
 production settings, is created once and never overwritten.
 
 A new wheel means new code and templates that the running `gunicorn`, `daphne` and `uvicorn` keep serving the old
 versions of until they are restarted, so the install task notifies a `restart django services` handler that
-restarts all three. The way back is to pip an older `fpgas-online-site` reference into the Django venv by hand and
-restart the three; `local_settings.py` survives both directions (from the earlier docs page, not re-checked; its
-`--tags django` route is gone with the tags).
+restarts all three. The way back is a run with `-e site_version=<commit>`, the whole hash of an older commit that has a
+`gateway-requirements.txt`; it brings back that commit's package versions too. The database is not taken back. The next
+run without it installs `main` again.
 
 ## 4. Check
 

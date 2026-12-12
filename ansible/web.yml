@@ -24,3 +24,10 @@
     # ttsite deploys INTO the site role's Django install (manage.py, venv),
     # so it comes after site.
     - {role: ttsite, when: tt_boards is defined}
+  # After the handlers of the roles: every restart that the run asked for has been made.
+  post_tasks:
+    - name: Note that the run of the web tier is through
+      ansible.builtin.file:
+        path: "{{ site_unfinished_file }}"
+        state: absent
+      changed_when: false
