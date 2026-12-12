@@ -1,5 +1,5 @@
 ---
-- name: Check fleet-watchdog's state
+- name: Check fleet-watchdog's state  # noqa: command-instead-of-module
   ansible.builtin.command: systemctl show -p ActiveState -p UnitFileState fleet-watchdog.service
   changed_when: false
   register: __fleet_watchdog_v_unit
