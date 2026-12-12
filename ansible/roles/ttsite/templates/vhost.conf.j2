@@ -14,8 +14,10 @@
     include includes/{{ conference_name }}-live-hls.conf;
     include includes/{{ ttsite_domain }}-*.conf;
 
-    location /ws/pistat/ {
-        proxy_pass http://127.0.0.1:8085/ws/pistat/;
+    # What daphne serves (fpgas.online-site pistat/routing.py): a board's status log and the switch page's link
+    # changes. Not all of /ws/: /ws/board/<slug>/serial is Django's, which hands it to the board's Pi.
+    location ~ ^/ws/(pistat|switches)/ {
+        proxy_pass http://127.0.0.1:8085;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
