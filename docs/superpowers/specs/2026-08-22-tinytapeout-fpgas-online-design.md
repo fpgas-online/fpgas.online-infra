@@ -10,12 +10,13 @@ and each part in its own repository's README. The design and what was built diff
 | Here | Built |
 |---|---|
 | §5.3: the daemon copies demos and uploads to the demo board (`POST /demos/sync`, `/bitstreams`) | **Nothing writes to the demo board.** Every design is a file on the Pi, and loading one streams it into the board's memory. There is no `/demos/sync`. |
-| §6.1, §7.1: a board is a row with a switch and a port | A row names a board by its USB serial and gives it only a page address, a title and a description. Each Pi's boot check says which board it carries and what that board is; a board in no row is shown too. Nothing renders a list into the Pi root. |
-| §A.2: one Commander bundle, with a `webserial` transport | WebSocket only, with `reconnect` and `csrfToken` options; and a second, legacy bundle for boards on an SDK older than 2, chosen by the SDK the boot check read. |
+| §6.1, §7.1: a board is a row with a switch and a port | A row names a board by its USB serial and gives it words: a page address, a title, a description, links. Each Pi's boot check says which board it carries and what that board is; a board in no row is shown too. Nothing renders a list into the Pi root. |
+| §A.2: one Commander bundle, with a `webserial` transport | WebSocket only, with `reconnect` and `csrfToken` options; and a second, legacy bundle for boards on an SDK older than 2, chosen by the SDK the boot check read. No row names a bundle. |
 | §5.3: `GET /health` gives `slug` and `kind` | No `slug`; `kind` says what the board told the boot check it is. Also the board's serial, the idle display and the safe state. |
 | §8: six demos built with `tt_fpga.py harden`, and KianV if it fits | Five demos, built by `tools/build.py` in tinytapeout-fpga-demos. |
 | Not here | The VGA library, the idle display and the safe state of chip boards. |
-| §5.4, §11 phases 3 and 4: KianV booting Linux, Verilog compiled for the visitor, designs that use the Pmod HAT | Not built; see [fpgas.online-tt issue 28](https://github.com/fpgas-online/fpgas.online-tt/issues/28). |
+| §5.4, §11 phases 3 and 4: KianV booting Linux, Verilog compiled for the visitor (`POST /build`, called phase 2 in §5.3), designs that use the Pmod HAT | Not built; see [fpgas.online-tt issue 28](https://github.com/fpgas-online/fpgas.online-tt/issues/28). |
+| §13: open items | 1 (the KianV UART) is part of issue 28. 2 (which firmware is on which port) is gone: each boot check reads it from the board. 3 (telling the Tiny Tapeout team) is recorded nowhere as done. 4: the Pi root is 32-bit (armhf). |
 
 A Tiny Tapeout–branded front end to the Welland fpgas.online hardware: the
 TT ASIC demo boards on s3300 ports 1–10 (TT01–TT10), specialised KianV
