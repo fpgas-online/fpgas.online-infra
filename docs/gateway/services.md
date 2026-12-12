@@ -50,6 +50,9 @@
   fleet consumer (`fleet-consumer.service`, which can power-cycle an Acorn's Pi: [Power-cycling a board](../network/power-cycle.md#at-welland)) read the
   switches and their communities from `/etc/fpgas/poe.env` (root, 0600) (`roles/site/tasks/switch_poller.yml`,
   read 2026-10-14).
+- **fpgas-gw** (`gateway_api`, `fpgas-gw.service`, per-port gateways, off unless the site sets `gateway_api_enabled`)
+  gives a web server on another machine the ports, the boards' console lines, the switching of power and the sending of
+  files to boards, over HTTPS with a token: [the role's README](../../ansible/roles/gateway_api/README.md).
 - **redis** (`site`, `redis-server.service`; the role installs the Debian `redis` package without naming a unit, and its own verify tasks assert `redis-server.service`) backs the `channels_redis` layer the live Pi status page uses.
 - **certbot** (`site`; the role writes no unit of its own, renewal is whatever the installed certbot ships, and on tweed that is the snap build) obtains the TLS certificate: [Certificates and the web at welland](certificates.md).
 - **webssh** (`wssh`, `wssh.socket`, `wssh.service`) runs in its own venv behind a systemd socket, with an nginx include that publishes the browser terminal.
