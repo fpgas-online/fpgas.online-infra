@@ -34,7 +34,7 @@
     - /etc/sudoers.d/fpgas-gw
     - /etc/fpgas-online/gw.env
     - /etc/fpgas-online/gw.yaml
-    - /etc/fpgas-online/gw-inputs
+    - /etc/fpgas-online/gw-started
     - "{{ gateway_api_venv | dirname }}"
 
 - name: Remove the service's way to the boards

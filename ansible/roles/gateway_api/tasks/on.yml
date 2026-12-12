@@ -56,7 +56,6 @@
     group: root
     mode: "0600"
   no_log: true
-  notify: Restart fpgas-gw
 
 - name: Give the service what it needs to send files to boards
   ansible.builtin.include_tasks: uploads.yml
@@ -75,11 +74,18 @@
     mode: "0640"
   # It has no token, only digests; but an error would show the variables.
   no_log: true
-  notify: Restart fpgas-gw
 
-# The switches' file belongs to a role of an earlier play, which cannot notify
-# this one's handler, and pip always says "changed". So what the service
-# started with is kept in a file, and a change of the file restarts it.
+- name: Install the service's unit
+  ansible.builtin.template:
+    src: fpgas-gw.service.j2
+    dest: /etc/systemd/system/fpgas-gw.service
+    mode: "0644"
+
+# No handler restarts the service: a converge that stops before its handlers
+# loses them, and the next one finds nothing changed. So what the service was
+# started with is written down after the restart, and each converge compares.
+# That also sees what another role changed (the switches' file), and that pip,
+# which always says "changed", brought the same packages.
 - name: Read which packages are installed
   ansible.builtin.command:
     cmd: "{{ gateway_api_venv }}/bin/pip freeze"
@@ -88,36 +94,42 @@
   check_mode: false
   register: __gateway_api_packages
 
-- name: Read the checksum of the switches' file
+- name: Read the checksums of the files that the service starts with
   ansible.builtin.stat:
-    path: /etc/fpgas/switches.yml
+    path: "{{ item }}"
     checksum_algorithm: sha256
-  register: __gateway_api_switches
+  loop:
+    - /etc/systemd/system/fpgas-gw.service
+    - /etc/fpgas-online/gw.env
+    - /etc/fpgas-online/gw.yaml
+    - /etc/fpgas-online/board-key
+    - /etc/fpgas-online/boards-known-hosts
+    - /etc/fpgas/switches.yml
+  register: __gateway_api_files
 
-- name: Record what the service starts with
+- name: Compare them with what the service was started with
   ansible.builtin.template:
-    src: gw-inputs.j2
-    dest: /etc/fpgas-online/gw-inputs
-    mode: "0644"
-  notify: Restart fpgas-gw
+    src: gw-started.j2
+    dest: /etc/fpgas-online/gw-started
+    owner: root
+    group: root
+    mode: "0600"
+  check_mode: true
+  register: __gateway_api_new
 
-- name: Install the service's unit
-  ansible.builtin.template:
-    src: fpgas-gw.service.j2
-    dest: /etc/systemd/system/fpgas-gw.service
-    mode: "0644"
-  register: __gateway_api_unit
-  notify: Restart fpgas-gw
-
-- name: Start the service with what is new
-  ansible.builtin.meta: flush_handlers
+- name: Restart the service with what is new
+  ansible.builtin.systemd_service:
+    name: fpgas-gw
+    state: restarted
+    daemon_reload: true
+  when: __gateway_api_new is changed and not ansible_check_mode  # noqa: no-handler
 
 - name: Run the service, now and at every boot
   ansible.builtin.systemd_service:
     name: fpgas-gw
     enabled: true
     state: started
-  when: not (ansible_check_mode and __gateway_api_unit is changed)
+  when: not ansible_check_mode
 
 # systemd calls it started even when it then stops because of its
 # configuration. It can wait 30 seconds for a write to a switch from before.
@@ -130,6 +142,14 @@
   delay: 2
   when: not ansible_check_mode
 
+- name: Write down what the service was started with
+  ansible.builtin.template:
+    src: gw-started.j2
+    dest: /etc/fpgas-online/gw-started
+    owner: root
+    group: root
+    mode: "0600"
+
 - name: Publish the service under its name
   ansible.builtin.include_tasks: nginx.yml
   when: gateway_api_host | length > 0
@@ -138,9 +158,9 @@
   ansible.builtin.include_tasks: no-nginx.yml
   when: gateway_api_host | length == 0
 
-- name: Say that only this machine can call the service
+- name: Say that the service is on the loopback address only
   ansible.builtin.debug:
     msg: >-
-      gateway_api_host is empty, so there is no nginx site for the service: only programs on this machine can call it, at
-      http://127.0.0.1:{{ gateway_api_port }}
+      gateway_api_host is empty, so there is no nginx site for the service. It can be called on this machine only, or through a
+      login that forwards a port, at http://127.0.0.1:{{ gateway_api_port }}
   when: gateway_api_host | length == 0

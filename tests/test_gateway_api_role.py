@@ -112,7 +112,6 @@ def test_the_service_reads_its_key_to_the_boards_and_their_host_key(tmp_path, ke
         (module,) = [m for m in ("ansible.builtin.template", "ansible.builtin.copy") if m in task]
         task[module] = {k: v for k, v in task[module].items() if k not in ("owner", "group")}
         task[module]["dest"] = str(tmp_path / pathlib.Path(task[module]["dest"]).name)
-        task.pop("notify")
     writes[1]["ansible.builtin.template"]["src"] = str(ROLE / "templates/boards-known-hosts.j2")
     private = key.read_text()
     done = play(tmp_path, "fpgas.online", writes, nfs_root=str(tmp_path), gateway_api_upload_key=private + "\n\n")
@@ -246,25 +245,42 @@ def test_addresses_and_networks_are_taken(tmp_path):
     assert done.returncode == 0, done.stdout
 
 
-def test_a_change_of_the_switches_file_or_of_a_package_changes_the_file_that_restarts_the_service():
-    def inputs(switches="aa", packages="fpgas-online-gw @ git+x@1111\nparamiko==5.1"):
-        return template("gw-inputs.j2", __gateway_api_switches={"stat": {"checksum": switches}},
-                        __gateway_api_packages={"stdout": packages})
+def test_a_change_of_any_file_or_package_changes_what_is_compared_with_the_last_start():
+    (read_files,) = [t for t in tasks("on.yml") if t.get("register") == "__gateway_api_files"]
+    paths = read_files["loop"]
 
-    assert inputs() == inputs()
-    assert len({inputs(), inputs(switches="ab"), inputs(packages="fpgas-online-gw @ git+x@2222\nparamiko==5.1")}) == 3
+    def started(changed=None, packages="fpgas-online-gw @ git+x@1111"):
+        results = [{"item": path, "stat": {"checksum": "new" if path == changed else "old"}} for path in paths]
+        return template("gw-started.j2", __gateway_api_files={"results": results}, __gateway_api_packages={"stdout": packages})
+
+    assert started() == started()
+    assert len({started(), started(packages="fpgas-online-gw @ git+x@2222"), *map(started, paths)}) == 2 + len(paths)
+    written = {task[module]["dest"] for task in tasks("on.yml") + tasks("uploads.yml")
+               for module in ("ansible.builtin.template", "ansible.builtin.copy") if module in task}
+    # sudo reads its rule at each call
+    assert written - set(paths) == {"/etc/sudoers.d/fpgas-gw", "/etc/fpgas-online/gw-started"}
+    assert "/etc/fpgas/switches.yml" in paths
 
 
-def test_every_file_the_role_installs_restarts_the_service_and_goes_when_it_is_turned_off():
-    (removal,) = [t for t in tasks("off.yml") if "loop" in t]
-    (way_to_boards,) = tasks("no-uploads.yml")
-    removed = removal["loop"] + [f"/etc/fpgas-online/{name}" for name in way_to_boards["loop"]]
+def test_what_was_started_is_written_down_only_after_the_service_has_answered():
+    """Else a converge that stops in between leaves an old service that the next one takes for the new."""
+    steps = tasks("on.yml")
+    (new,) = [i for i, t in enumerate(steps) if t.get("register") == "__gateway_api_new"]
+    (restart,) = [i for i, t in enumerate(steps) if t.get("ansible.builtin.systemd_service", {}).get("state") == "restarted"]
+    (answers,) = [i for i, t in enumerate(steps) if "ansible.builtin.uri" in t]
+    (written,) = [i for i, t in enumerate(steps) if "gw-started.j2" in str(t) and not t.get("check_mode")]
+    assert new < restart < answers < written
+    assert steps[new]["check_mode"] is True and steps[new]["ansible.builtin.template"] == steps[written]["ansible.builtin.template"]
+    assert "__gateway_api_new is changed" in steps[restart]["when"]
+
+
+def test_every_file_the_role_installs_goes_when_it_is_turned_off():
+    removed = {item for name in ("off.yml", "no-uploads.yml") for t in tasks(name) for item in t.get("loop", [])}
+    removed |= {f"/etc/fpgas-online/{name}" for name in removed}
     for task in tasks("on.yml") + tasks("uploads.yml"):
-        if path := task.get("ansible.builtin.template", {}).get("dest"):
-            assert task["notify"] == "Restart fpgas-gw", path
-            assert path in removed
-        if path := task.get("ansible.builtin.copy", {}).get("dest"):
-            assert path in removed
+        for module in ("ansible.builtin.template", "ansible.builtin.copy"):
+            if module in task:
+                assert task[module]["dest"] in removed
 
 
 @pytest.mark.parametrize("name, mode", [("gw.env", "0600"), ("gw.yaml", "0640")])
