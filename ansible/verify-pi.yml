@@ -5,9 +5,17 @@
 #
 # Usage:
 #   uv run ansible-playbook ansible/verify-pi.yml -i tests/inventory/test-hosts --limit pi_live
-#   uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory --limit pi
-#   # a live Pi by address (the static inventory has no per-Pi hosts):
-#   uv run ansible-playbook ansible/verify-pi.yml -i 10.21.2.33, -u root -e verify_pi_hosts=all
+#   # live Pis by address (the site inventory has no per-Pi hosts), reached
+#   # as the automation account through the gateway they boot from:
+#   uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i 10.21.2.33,10.21.1.17, \
+#       -e verify_pi_hosts='10.21.*' -e verify_pi_via=fpgas.online
+#   # (ps1: -e verify_pi_via=ps1.fpgas.online). The run refuses to start with
+#   # no gateway in the inventory, or two and none named.
+#
+# The static inventory has no Pis in it, so a plain run, or one with only
+# --limit <server>, selects nothing. Ansible calls that "skipping: no hosts
+# matched" and exits 0, which reads as a pass. The first play below makes it
+# an error instead.
 #
 # Every Pi runs every check (#157: no --tags / --skip-tags). The camera and
 # FPGA checks look for that hardware on the Pi itself, as the Pi's own
@@ -16,9 +24,51 @@
 # has neither, so it passes because nothing is found, not because anything
 # was skipped.
 
+# Runs once, on the controller, whatever --limit is: `all` so that a limit
+# naming any inventory host keeps the play (a `localhost` play is dropped by
+# a limit that does not name localhost, and would then guard nothing), and
+# `localhost` so that it still runs when the inventory is empty. A limit that
+# matches no host at all is already an error in Ansible itself.
+# --start-at-task skips every task before the one named, this one included:
+# a run with it is not a verification.
+- name: Refuse to verify no Pis
+  hosts: all:localhost
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Assert the run selects at least one Pi
+      ansible.builtin.assert:
+        that: verify_pi_selected | length > 0
+        fail_msg: >-
+          verify-pi.yml selects no hosts: the pattern
+          '{{ verify_pi_pattern }}'{{ (" under --limit '" ~ ansible_limit ~ "'") if ansible_limit is defined else '' }}
+          matches {{ verify_pi_matched | length }} host(s) in the inventory and none is left to check.
+          Nothing was verified. Name the Pis and their gateway, for example
+          `-i ansible/inventory -i 10.21.2.33, -e verify_pi_hosts='10.21.*' -e verify_pi_via=fpgas.online`.
+        success_msg: "verify-pi.yml will check: {{ verify_pi_selected | join(', ') }}"
+      vars:
+        verify_pi_pattern: "{{ verify_pi_hosts | default('pi_live') }}"
+        verify_pi_matched: "{{ query('ansible.builtin.inventory_hostnames', verify_pi_pattern) }}"
+        # ansible_play_hosts_all is this play's `all:localhost` after --limit.
+        verify_pi_selected: "{{ verify_pi_matched | intersect(ansible_play_hosts_all) }}"
+      # One answer for the whole run, not one per host. No play here uses the
+      # free strategy, which is what the rule warns about.
+      run_once: true  # noqa: run-once[task]
+      delegate_to: localhost
+      connection: local
+
 - name: Verify running Pi
-  hosts: "{{ verify_pi_hosts | default('pi_live:pi') }}"
+  hosts: "{{ verify_pi_hosts | default('pi_live') }}"
   vars:
+    # The gateway these Pis boot from: the one the fleet registration, the
+    # pi password, the sunxi boards and the jump-account hop are checked
+    # against. -e verify_pi_via=<inventory host> names it, and also reaches
+    # the Pis through it; an inventory with exactly one gateway (the VM
+    # test's) needs neither. Never "the first host in nbp": the production
+    # inventory has two sites.
+    verify_pi_server: >-
+      {{ verify_pi_via if (verify_pi_via | default('') | length) > 0
+         else ((groups['nbp'] | default([]))[0] if (groups['nbp'] | default([]) | length) == 1 else '') }}
     # The camera fpgas-cam would use, found the way it finds one
     # (find_camera() in fpgas.online-cam's gst-libcam.sh): a CSI sensor the
     # kernel bound (a v4l-subdev named "<driver> <i2c bus>-<addr>", e.g.
@@ -60,6 +110,68 @@
           except (OSError, subprocess.TimeoutExpired) as e:
               return {"error": str(e)}
           return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    # This boot's run of fpgas-verify, as the FPGA checks below poll it: the
+    # unit's state (systemctl show, with TZ=UTC and LC_ALL=C so its wall-clock
+    # timestamps parse), any job still queued for it, and then -- read after those, so
+    # the report of a run seen finished is the one that run wrote --
+    # /run/fpgas-online/verify.json, with the fields the checks need parsed
+    # here, so that a garbled report is a finding rather than a template
+    # error. Paths are parameters so a test can point them at scratch files.
+    # No `{{`/`{%` in here: it is templated.
+    verify_pi_fpga_verify_probe: |
+      import base64, datetime, json, os, subprocess
+      def _utc_epoch(text):
+          # systemd's "Sat 2026-10-03 01:02:03 UTC" under TZ=UTC; "" or "n/a" when unset.
+          try:
+              when = datetime.datetime.strptime(text, "%a %Y-%m-%d %H:%M:%S UTC")
+          except (TypeError, ValueError):
+              return None
+          return when.replace(tzinfo=datetime.timezone.utc).timestamp()
+      def fpga_verify(unit="fpgas-verify.service", report="/run/fpgas-online/verify.json", systemctl="systemctl"):
+          def call(*argv):
+              try:
+                  return subprocess.run([systemctl, *argv], capture_output=True, text=True, timeout=60,
+                                        env=dict(os.environ, TZ="UTC", LC_ALL="C")).stdout
+              except (OSError, subprocess.TimeoutExpired):
+                  return ""
+          show = call("show", unit, "-p", "ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,"
+                      "ExecMainExitTimestamp,ExecMainExitTimestampMonotonic,ActiveEnterTimestamp,"
+                      "InactiveEnterTimestamp")
+          state = dict(line.split("=", 1) for line in show.splitlines() if "=" in line)
+          state["ExecMainStartEpoch"] = _utc_epoch(state.get("ExecMainStartTimestamp"))
+          state["ExecMainExitEpoch"] = _utc_epoch(state.get("ExecMainExitTimestamp"))
+          jobs = [line.strip() for line in call("list-jobs", "--no-legend", unit).splitlines()
+                  if unit in line.split()]
+          out = {"unit": state, "jobs": jobs, "parsed": {}}
+          try:
+              with open(report, "rb") as f:
+                  raw = f.read()
+          except OSError as e:
+              out["report"] = {"msg": "not readable or missing: " + str(e)}
+              return out
+          out["report"] = {"content": base64.b64encode(raw).decode()}
+          try:
+              parsed = json.loads(raw)
+          except ValueError as e:
+              out["parsed"] = {"error": "not JSON: " + str(e)}
+              return out
+          if not isinstance(parsed, dict):
+              out["parsed"] = {"error": "not a JSON object"}
+              return out
+          checked_at = parsed.get("checked_at")
+          try:
+              checked_epoch = datetime.datetime.fromisoformat(checked_at).timestamp()
+          except (TypeError, ValueError):
+              checked_epoch = None
+          out["parsed"] = {"result": parsed.get("result"), "checked_at": checked_at,
+                           "checked_at_epoch": checked_epoch}
+          return out
+    # Every result fpgas-verify writes (SEVERITY in fpgas.online-test-designs
+    # verify/src/fpgas_online_verify/core.py): pass, changed, fail, missing,
+    # error. driver-bound, degraded and unconverted are results it gave
+    # before 2026-10-01 (test-designs 7f7d91d), which an older NFS root
+    # still writes.
+    verify_pi_fpga_verify_results: [pass, changed, fail, missing, error, driver-bound, degraded, unconverted]
   # Checks run as the login user; only the few that need root say so.
   # Every sudo costs ~5 s on the TCG-emulated Pi (and real time on a
   # loaded board), and almost every check here reads world-readable state.
@@ -69,6 +181,64 @@
   # (16 s on the TCG-emulated Pi).
   gather_facts: false
   tasks:
+    # Before any connection, once: refuse a run that would skip checks or
+    # die. Without a gateway in the inventory (-i <addresses>, alone) the
+    # fleet, password, sunxi and jump checks below have nothing to check
+    # against. A malformed -e ansible_ssh_common_args (key=value parsing
+    # splits "-o ProxyJump=..." at the space, leaving a bare -o) kills
+    # ansible's worker with "A worker was found in a dead state".
+    - name: Assert the run names the Pis' gateway and sane ssh arguments
+      ansible.builtin.assert:
+        that:
+          - groups['nbp'] | default([]) | length > 0
+          - verify_pi_server | length > 0
+          - verify_pi_server in groups['nbp']
+          - not (ansible_ssh_common_args | default('') is search('(^|\\s)-[BbcDEeFIiJLlmOoPpQRSWw]\\s*$'))
+        fail_msg: >-
+          verify-pi.yml needs the gateway of the Pis it checks.
+          {% if groups['nbp'] | default([]) | length == 0 %}No gateway (group nbp) is in the inventory:
+          load it too, `-i ansible/inventory -i <addresses>,`.
+          {% elif verify_pi_server | length == 0 %}The inventory has {{ groups['nbp'] | length }} gateways
+          ({{ groups['nbp'] | join(', ') }}): name these Pis' gateway with -e verify_pi_via=<one of them>.
+          {% elif verify_pi_server not in groups['nbp'] %}verify_pi_via={{ verify_pi_via | default('') }} is not one of
+          the gateways ({{ groups['nbp'] | join(', ') }}).
+          {% else %}ansible_ssh_common_args ends in an option with no value: '{{ ansible_ssh_common_args | default('') }}'.
+          Pass it as JSON, -e '{"ansible_ssh_common_args": "-o ..."}', or not at all
+          (-e verify_pi_via=<gateway> sets the connection).{% endif %}
+        quiet: true
+      run_once: true  # noqa: run-once[task]
+      delegate_to: localhost
+      connection: local
+
+    # -e verify_pi_via=<gateway>: reach each Pi as the automation account
+    # through the gateway, as the Pis trust the automation key for `ansible`
+    # (fixpi's home/ansible authorized_keys). ProxyCommand, not ProxyJump, so
+    # the hop uses the gateway's own connection settings (its port, user,
+    # key and ssh args from the inventory) and ansible's ssh config. Set as
+    # facts of each Pi, so tasks delegated to the gateway keep the gateway's
+    # own settings.
+    - name: Reach the Pis through their gateway
+      ansible.builtin.set_fact:
+        ansible_user: "{{ fixpi_ansible_user | default('ansible') }}"
+        ansible_ssh_common_args: >-
+          -o ProxyCommand="ssh -F ansible/ssh.cfg
+          {{- (' -i ' ~ gw.ansible_ssh_private_key_file) if gw.ansible_ssh_private_key_file is defined else '' }}
+          {{- (' ' ~ gw.ansible_ssh_common_args) if gw.ansible_ssh_common_args is defined else '' }}
+          -p {{ gw.ansible_port | default(22) }}
+          -W %h:%p {{ (gw.ansible_user ~ '@') if gw.ansible_user is defined else '' }}{{ gw.ansible_host | default(verify_pi_server) }}"
+      vars:
+        gw: "{{ hostvars[verify_pi_server] }}"
+      when: verify_pi_via | default('') | length > 0
+
+    # The automation key, as the gateway resolves it: an address given with
+    # -i <addresses>, has no inventory_dir to resolve a relative path from.
+    - name: Use the gateway's automation key for the Pis
+      ansible.builtin.set_fact:
+        ansible_ssh_private_key_file: "{{ hostvars[verify_pi_server].ansible_ssh_private_key_file }}"
+      when:
+        - verify_pi_via | default('') | length > 0
+        - hostvars[verify_pi_server].ansible_ssh_private_key_file is defined
+
     # One remote call gathers everything the checks below read (each task on
     # the TCG-emulated Pi costs seconds of module start-up; on a real board it
     # is still a round trip per check). The results keep the shapes the
@@ -83,17 +253,26 @@
       register: verify_pi_collected
       vars:
         verify_pi_collector: |
-          import base64, json, os, subprocess
+          import base64, configparser, json, os, subprocess, time
           {{ verify_pi_camera_probe }}
-          def run(*argv):
+          def run(*argv, timeout=60):
               try:
-                  r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+                  r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
                   out, err, rc = r.stdout.rstrip("\r\n"), r.stderr.rstrip("\r\n"), r.returncode
               except (OSError, subprocess.TimeoutExpired) as e:
                   out, err, rc = "", str(e), 127
               return {"rc": rc, "stdout": out, "stderr": err, "stdout_lines": out.splitlines()}
           def exists(path):
               return {"stat": {"exists": os.path.lexists(path)}}
+          def ini_value(path, section, key):
+              # As fpgas-verify reads its configuration: configparser, one section, a missing key is None.
+              parser = configparser.ConfigParser()
+              try:
+                  with open(path) as f:
+                      parser.read_file(f)
+              except (OSError, configparser.Error, UnicodeDecodeError) as e:
+                  return {"value": None, "error": type(e).__name__ + ": " + str(e)}
+              return {"value": parser.get(section, key, fallback=None), "error": ""}
           def read(path):
               try:
                   with open(path, "rb") as f:
@@ -108,24 +287,137 @@
           udc = sorted(os.listdir("/sys/class/udc")) if os.path.isdir("/sys/class/udc") else []
           fleet_agent = run("systemctl", "is-active", "fpgas-fleet-agent.service")
           uname = os.uname()
-          fpga_verify_report = read("/run/fpgas-online/verify.json")
-          # The tty behind the device tree's serial0 alias: the 40-pin header UART on
-          # every Raspberry Pi. Not /dev/serial0, which udev points at the DT `console`
-          # alias where there is one (ttyAMA10, the Pi 5's debug UART).
-          def dt_serial0_tty():
-              alias = (read("/proc/device-tree/aliases/serial0") or b"").rstrip(b"\x00").decode()
-              if not alias or not os.path.isdir("/sys/class/tty"):
+          # The tty of the 40-pin header's UART (TX/RX on pins 8/10), found by its
+          # device-tree node, per SoC (#261). Raspberry Pi: the node behind the
+          # serial0 alias (with disable-bt / uart0-pi5 that is the header PL011). Not
+          # /dev/serial0, which udev points at the DT `console` alias where there is
+          # one (ttyAMA10, the Pi 5's debug UART). Allwinner H3: UART3, which has no
+          # alias; there serial0 is UART0, the console on the separate debug header.
+          def header_uart_node():
+              compatible = (read("/proc/device-tree/compatible") or b"").split(b"\x00")
+              if b"allwinner,sun8i-h3" in compatible:
+                  return "/soc/serial@1c28c00"
+              return (read("/proc/device-tree/aliases/serial0") or b"").rstrip(b"\x00").decode()
+          def header_uart_tty():
+              node = header_uart_node()
+              if not node or not os.path.isdir("/sys/class/tty"):
                   return ""
               for tty in sorted(os.listdir("/sys/class/tty")):
-                  node = "/sys/class/tty/" + tty + "/device/of_node"
-                  if os.path.realpath(node) == "/sys/firmware/devicetree/base" + alias:
+                  of_node = "/sys/class/tty/" + tty + "/device/of_node"
+                  if os.path.realpath(of_node) == "/sys/firmware/devicetree/base" + node:
                       return tty
               return ""
+          # The network under systemd-networkd (#230): the interface fpgas-uplink-network handed to networkd (the
+          # one with the [Match] MACAddress= of the .network it wrote at boot), the lease networkd last saved for
+          # it and how old that file is (networkd rewrites it at every DHCPACK, renewals included), when networkd
+          # last acquired the lease this boot (at boot, or again after a networkd restart or a lease that ran out;
+          # a renewal logs nothing at this level), from the journal's monotonic time, which the clock's jump at
+          # the first NTP sync does not move, and where timesyncd got its server.
+          def network_state():
+              text = (read("/run/systemd/network/10-fpgas-uplink.network") or b"").decode()
+              match = text.split("[Match]", 1)[1].split("[", 1)[0] if "[Match]" in text else ""
+              mac = next((l.split("=", 1)[1].strip().lower() for l in match.splitlines()
+                          if l.startswith("MACAddress=")), "")
+              uplink = next((n for n in sorted(os.listdir("/sys/class/net"))
+                             if mac and (read("/sys/class/net/" + n + "/address") or b"").decode().strip() == mac), "")
+              # sudo: the system journal is not readable by the automation account (verify-pi's operator run).
+              acquired = run("sudo", "-n", "journalctl", "-b", "-u", "systemd-networkd", "-o", "json", "--no-pager",
+                             "--output-fields=MESSAGE")
+              if acquired["rc"] != 0:  # the read itself failed (sudo, journald): say so, not "networkd never took it"
+                  raise SystemExit("reading networkd's journal failed (rc " + str(acquired["rc"]) + "): "
+                                   + acquired["stderr"][:400])
+              last = next((json.loads(l) for l in reversed(acquired["stdout_lines"])
+                            if "DHCPv4 address" in l and "acquired from" in l), None)
+              with open("/proc/uptime") as f:
+                  uptime = float(f.read().split()[0])
+              acquired_epoch = (int(time.time() - uptime + int(last["__MONOTONIC_TIMESTAMP"]) / 1e6)
+                                if last else 0)
+              ifindex = (read("/sys/class/net/" + uplink + "/ifindex") or b"").decode().strip() if uplink else ""
+              lease_path = "/run/systemd/netif/leases/" + ifindex
+              lease = {}
+              if ifindex and os.path.exists(lease_path):
+                  values = dict(l.split("=", 1) for l in (read(lease_path) or b"").decode().splitlines()
+                                if "=" in l and not l.startswith("#"))
+                  lease = {"address": values.get("ADDRESS", ""), "server": values.get("SERVER_ADDRESS", ""),
+                           "lifetime_s": int(values.get("LIFETIME", "0")),
+                           "age_s": int(time.time() - os.stat(lease_path).st_mtime)}
+              before = dict(l.split("=", 1) for l in (read("/run/fpgas-uplink-network.carrier") or b"").decode().splitlines()
+                            if "=" in l)
+              now = {k: (read("/sys/class/net/" + uplink + "/" + k) or b"").decode().strip() if uplink else ""
+                     for k in ("carrier_down_count", "carrier_up_count", "operstate")}
+              return {
+                  "uplink": uplink,
+                  "mac": mac,
+                  # initramfs-tools' configure_networking records each interface it configured (#299).
+                  "initramfs_records": sorted(f for f in os.listdir("/run") if f.startswith("net-") and f.endswith(".conf")),
+                  "carrier_before_networkd": before,
+                  "carrier_now": now,
+                  "acquired_epoch": acquired_epoch,
+                  "units": run("systemctl", "is-active", "systemd-networkd.service", "fpgas-uplink-network.service",
+                               "networkd-dispatcher.service"),
+                  "packages": run("dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n",
+                                  "network-manager", "ifupdown", "isc-dhcp-client"),
+                  "networkctl": run("networkctl", "list", "--no-legend", "--no-pager"),
+                  "status": run("networkctl", "status", "--no-pager", uplink) if uplink else {"stdout": ""},
+                  "generator": run("systemctl", "is-enabled", "systemd-network-generator.service"),
+                  "other_network_files": sorted(f for d in ("/run/systemd/network", "/etc/systemd/network")
+                                                if os.path.isdir(d) for f in os.listdir(d)
+                                                if f.endswith(".network") and f != "10-fpgas-uplink.network"),
+                  "lease": lease,
+                  "timesync": run("timedatectl", "show-timesync", "-p", "LinkNTPServers", "-p", "SystemNTPServers",
+                                  "-p", "ServerAddress"),
+              }
+          # The overlay root (overlayroot=tmpfs, fpgas.online-infra #271): what this boot wrote lands in the
+          # tmpfs upper layer and is gone at the next boot. The network configuration must come from the read-only
+          # NFS root or be regenerated under /run every boot, so none of it may be in the upper layer: no unit,
+          # .network, dispatcher hook, timesyncd drop-in, package or binary written on the Pi.
+          OVERLAY_WATCHED = ("etc/systemd/system", "etc/systemd/network", "etc/systemd/timesyncd.conf.d",
+                             "etc/systemd/networkd.conf.d", "etc/networkd-dispatcher", "etc/network",
+                             "etc/NetworkManager", "etc/udev", "etc/sysctl.d", "usr", "var/lib/dpkg")
+          def overlay_writes():
+              options = next((l.split()[3] for l in (read("/proc/mounts") or b"").decode().splitlines()
+                              if l.split()[1:3] == ["/", "overlay"]), "")
+              upper = next((o.split("=", 1)[1] for o in options.split(",") if o.startswith("upperdir=")), "")
+              if not upper:
+                  return {"upper": "", "error": "no overlay on / (want overlayroot=tmpfs)", "files": []}
+              # dpkg's empty lock files: whatever takes dpkg's lock creates them (apt-daily at boot did, in the VM), and
+              # nothing reads anything from them. dpkg's status and info stay watched.
+              OVERLAY_LOCKS = ("/var/lib/dpkg/lock", "/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/triggers/Lock")
+              found = []
+              for sub in OVERLAY_WATCHED:
+                  for top, dirs, files in os.walk(os.path.join(upper, sub), onerror=lambda e: found.append("ERROR " + str(e))):
+                      # Python's bytecode caches are rewritten from the source at every boot and nothing depends on
+                      # them surviving (seen: the fleet agent's __pycache__ under /usr/local/lib/fpgas-online/fleet).
+                      # A symlink to a directory (a .wants link) is listed in dirs, not files, and os.walk does not
+                      # follow it: it counts as a write too.
+                      found += [os.path.join(top, f)[len(upper):] for f in files
+                                if not (os.path.basename(top) == "__pycache__" and f.endswith(".pyc"))]
+                      found += [os.path.join(top, d)[len(upper):] for d in dirs if os.path.islink(os.path.join(top, d))]
+              # A watched path that does not exist in the upper layer was never written: the walk's onerror sees
+              # ENOENT for it, which is the good case.
+              found = [f for f in found if not (f.startswith("ERROR ") and "No such file or directory" in f)
+                       and f not in OVERLAY_LOCKS]
+              return {"upper": upper, "error": "", "files": sorted(found)}
           print(json.dumps({
+              "timezone": {"localtime": os.readlink("/etc/localtime") if os.path.islink("/etc/localtime") else "",
+                           "timezone": (read("/etc/timezone") or b"").decode().strip(),
+                           "date": run("date", "+%Z")["stdout"]},
+              "overlay_writes": overlay_writes(),
+              "network": network_state(),
               "mounts": run("mount"),
               "addrs": run("ip", "addr", "show"),
+              # Every I2C bus the kernel has, and the /dev/i2c-N nodes i2c-dev made for them.
+              "i2c_buses": sorted(os.listdir("/sys/class/i2c-adapter")) if os.path.isdir("/sys/class/i2c-adapter") else [],
+              "i2c_dev_nodes": sorted(n for n in os.listdir("/dev") if n.startswith("i2c-")),
+              "ip6_default": run("ip", "-6", "route", "show", "default"),
               "ping": run("ping", "-c", "1", "-W", "5", "10.21.0.1"),
               "ssh": run("systemctl", "is-active", "ssh"),
+              # What sshd shows before authentication: ask for no method at
+              # all, so the login is refused (exit 255) once the banner is out.
+              "ssh_banner": run("ssh", "-o", "PreferredAuthentications=none", "-o", "BatchMode=yes",
+                                "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                                "-o", "ConnectTimeout=30", "pi@localhost", "true",
+                                timeout=180),  # an ssh handshake is slow on an emulated Pi
               "python3": run("python3", "--version"),
               "hostname": run("hostname"),
               "overlayroot": run("dpkg", "-l", "overlayroot"),
@@ -135,6 +427,8 @@
                                      "nfsroot-watchdog.timer"),
               "fpgatools": run("dpkg-query", "-W", "-f=${Package} ${Status}\n",
                                "openfpgaloader-fpgasonline-git", "openocd-fpgasonline-git"),
+              "rpi_hwid_pkgs": run("dpkg-query", "-W", "-f=${Package} ${Status}\n",
+                                   "python3-rpi-hwid", "i2c-tools"),
               "cables": run("openFPGALoader", "--list-cables"),
               "rp1jtag_list": exists("/etc/apt/sources.list.d/rp1-jtag.list"),
               "cam": run("systemctl", "is-enabled", "fpgas-cam"),
@@ -142,8 +436,11 @@
               "tt": run("systemctl", "is-enabled", "fpgas-tt"),
               "tt_demos": exists("/usr/share/fpgas-tt/demos/index.json"),
               "fpga_verify_enabled": run("systemctl", "is-enabled", "fpgas-verify.service"),
-              "fpga_verify_report": ({"content": base64.b64encode(fpga_verify_report).decode()}
-                                     if fpga_verify_report is not None else {"msg": "not readable or missing"}),
+              "fpga_verify_publish": ini_value("/etc/fpgas-verify/fleet.ini", "verify", "publish"),
+              # /sbin/modinfo: /usr/sbin is not on the login user's PATH
+              "litepcie": {"packages": run("dpkg-query", "-W", "-f=${Package} ${Status}\n",
+                                           "fpgas-online-acorn-litepcie-common"),
+                           "modinfo": run("/sbin/modinfo", "-F", "filename", "litepcie")},
               "failed": run("systemctl", "--failed", "--no-legend", "--plain"),
               "dt_model": ({"content": base64.b64encode(model).decode()} if model is not None else {}),
               "model": {"rc": 0 if model is not None else 1,
@@ -151,9 +448,10 @@
               "cmdline": {"rc": 0, "stdout": (read("/proc/cmdline") or b"").decode().rstrip("\n")},
               "ttyama0": exists("/dev/ttyAMA0"),
               # The consoles the kernel writes to now (from the cmdline, or the device
-              # tree's stdout-path), and the header UART's tty.
+              # tree's stdout-path), and the header UART: its node and its tty.
               "consoles": {"stdout": (read("/sys/class/tty/console/active") or b"").decode().strip(),
-                           "serial0": dt_serial0_tty()},
+                           "header_node": header_uart_node(),
+                           "header_uart": header_uart_tty()},
               "udc": {"matched": len(udc), "files": [{"path": "/sys/class/udc/" + u} for u in udc]},
               "usb_console": run("systemctl", "is-active", "fpgas-usb-console.service",
                                  "serial-getty@ttyGS1.service") if udc else {"skipped": True},
@@ -168,9 +466,11 @@
     - name: Results of the collected checks
       ansible.builtin.set_fact:
         verify_pi_mounts: "{{ verify_pi_state.mounts }}"
+        verify_pi_timezone: "{{ verify_pi_state.timezone }}"
         verify_pi_addrs: "{{ verify_pi_state.addrs }}"
         verify_pi_ping: "{{ verify_pi_state.ping }}"
         verify_pi_ssh: "{{ verify_pi_state.ssh }}"
+        verify_pi_ssh_banner: "{{ verify_pi_state.ssh_banner }}"
         verify_pi_python3: "{{ verify_pi_state.python3 }}"
         verify_pi_hostname: "{{ verify_pi_state.hostname }}"
         verify_pi_overlayroot: "{{ verify_pi_state.overlayroot }}"
@@ -178,6 +478,7 @@
         verify_pi_lldpd_active: "{{ verify_pi_state.lldpd_active }}"
         verify_pi_watchdog_active: "{{ verify_pi_state.watchdog_active }}"
         verify_pi_fpgatools: "{{ verify_pi_state.fpgatools }}"
+        verify_pi_rpi_hwid_pkgs: "{{ verify_pi_state.rpi_hwid_pkgs }}"
         verify_pi_cables: "{{ verify_pi_state.cables }}"
         verify_pi_rp1jtag_list: "{{ verify_pi_state.rp1jtag_list }}"
         verify_pi_cam: "{{ verify_pi_state.cam }}"
@@ -185,7 +486,8 @@
         verify_pi_tt: "{{ verify_pi_state.tt }}"
         verify_pi_tt_demos: "{{ verify_pi_state.tt_demos }}"
         verify_pi_fpga_verify_enabled: "{{ verify_pi_state.fpga_verify_enabled }}"
-        verify_pi_fpga_verify_report: "{{ verify_pi_state.fpga_verify_report }}"
+        verify_pi_fpga_verify_publish: "{{ verify_pi_state.fpga_verify_publish }}"
+        verify_pi_litepcie: "{{ verify_pi_state.litepcie }}"
         verify_pi_failed: "{{ verify_pi_state.failed }}"
         verify_pi_dt_model: "{{ verify_pi_state.dt_model }}"
         verify_pi_model: "{{ verify_pi_state.model }}"
@@ -196,11 +498,26 @@
         verify_pi_usb_console: "{{ verify_pi_state.usb_console }}"
         verify_pi_fleet_files: "{{ verify_pi_state.fleet_files }}"
         verify_pi_identity: "{{ verify_pi_state.identity }}"
+        verify_pi_i2c_buses: "{{ verify_pi_state.i2c_buses }}"
+        verify_pi_i2c_dev_nodes: "{{ verify_pi_state.i2c_dev_nodes }}"
+        verify_pi_ip6_default: "{{ verify_pi_state.ip6_default }}"
+        verify_pi_network: "{{ verify_pi_state.network }}"
+        verify_pi_overlay_writes: "{{ verify_pi_state.overlay_writes }}"
         ansible_hostname: "{{ verify_pi_state.facts.hostname }}"
         ansible_kernel: "{{ verify_pi_state.facts.kernel }}"
         ansible_architecture: "{{ verify_pi_state.facts.architecture }}"
       vars:
         verify_pi_state: "{{ verify_pi_collected.stdout | from_json }}"
+
+    # The root's time zone is UTC, as the gateway's (#288): Raspberry Pi
+    # OS's Europe/London put the boards an hour ahead of the gateway in summer.
+    - name: Assert the Pi's time zone is UTC
+      ansible.builtin.assert:
+        that:
+          - verify_pi_timezone.localtime == '/usr/share/zoneinfo/Etc/UTC'
+          - verify_pi_timezone.timezone == 'Etc/UTC'
+          - verify_pi_timezone.date == 'UTC'
+        fail_msg: "{{ ansible_hostname }}: time zone {{ verify_pi_timezone }} (want Etc/UTC)"
 
     # Boot infrastructure
     - name: Assert NFS mount present
@@ -232,6 +549,186 @@
           Expected {{ verify_pi_expected_ip }} (from hostname
           {{ ansible_hostname }}) on an interface; not found
 
+    # systemd-networkd manages the network (#230; decided 14 Oct 2026):
+    # fpgas-uplink-network handed it the interface carrying the NFS root, it
+    # holds the port's address and renews its lease, and networkd-dispatcher
+    # runs the state publisher. networkd rewrites the lease file at every
+    # DHCPACK, so a file older than the lease time means the renewals stopped.
+    - name: Assert systemd-networkd manages the uplink and renews its lease
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network.units.stdout_lines == ['active', 'active', 'active']
+          - verify_pi_network.uplink | length > 0
+          - verify_pi_network.networkctl.stdout is search('(?m)^\\s*\\d+\\s+' ~ verify_pi_network.uplink ~ '\\s+\\S+\\s+routable\\s+configured\\s*$')
+          - verify_pi_network.lease.address | default('') == verify_pi_expected_ip
+          - verify_pi_network.lease.server | default('') == verify_pi_gateway
+          - verify_pi_network.lease.age_s | default(-1) | int >= 0
+          - verify_pi_network.lease.age_s | default(-1) | int < verify_pi_network.lease.lifetime_s | default(0) | int
+        fail_msg: >-
+          {{ ansible_hostname }}: systemd-networkd, fpgas-uplink-network, networkd-dispatcher are
+          {{ verify_pi_network.units.stdout_lines }} (want all active); uplink '{{ verify_pi_network.uplink }}';
+          networkctl list: {{ verify_pi_network.networkctl.stdout_lines }}; lease {{ verify_pi_network.lease }}
+          (want {{ verify_pi_expected_ip }} from {{ verify_pi_gateway }}, saved less than its lifetime ago).
+          networkctl status: {{ verify_pi_network.status.stdout_lines | default([]) }}
+      vars:
+        verify_pi_gateway: "{{ hostvars[verify_pi_server].eth_local_address | default('10.21.0.1') }}"
+
+    # The uplink is named eth-uplink on every model (#299; Tim, 16 Oct 2026: "The
+    # ethernet uplink should always be properly named eth-uplink."), and already
+    # in the initramfs: setup-pi's 11-eth-uplink.link renames the onboard NIC
+    # there, so initramfs-tools' configure_networking recorded it as
+    # /run/net-eth-uplink.conf, and fpgas-uplink-network found it by that name
+    # (its carrier record) before networkd started. The switches page shows
+    # this name as the board's LLDP port id.
+    - name: Assert the uplink is named eth-uplink, from the initramfs on
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network.uplink == 'eth-uplink'
+          - verify_pi_network.carrier_before_networkd.interface | default('') == 'eth-uplink'
+          - "'net-eth-uplink.conf' in verify_pi_network.initramfs_records"
+        fail_msg: >-
+          {{ ansible_hostname }}: the uplink is '{{ verify_pi_network.uplink }}' (fpgas-uplink-network saw
+          '{{ verify_pi_network.carrier_before_networkd.interface | default('') }}'), want eth-uplink; the
+          initramfs configured {{ verify_pi_network.initramfs_records }} (want net-eth-uplink.conf among them).
+          setup-pi's 11-eth-uplink.link did not name this board's NIC, or the initramfs does not carry it.
+
+    # Nothing of the network configuration may come from a write on the running
+    # Pi: the overlay's tmpfs upper layer holds no file under the watched paths
+    # (units, .network files, dispatcher hooks, timesyncd drop-ins, packages,
+    # binaries). It all comes from the read-only NFS root, or is regenerated
+    # under /run (the uplink .network, the leases) at every boot. A write
+    # there would be lost at the next boot (#271).
+    - name: Assert the overlay holds no network configuration written on the Pi
+      ansible.builtin.assert:
+        that:
+          - verify_pi_overlay_writes.upper | length > 0
+          - verify_pi_overlay_writes.error == ''
+          - verify_pi_overlay_writes.files | length == 0
+        fail_msg: >-
+          {{ ansible_hostname }}: {{ verify_pi_overlay_writes.error or ('written into the overlay ('
+          ~ verify_pi_overlay_writes.upper ~ ') on this boot, and lost at the next: '
+          ~ (verify_pi_overlay_writes.files | join(', '))) }}
+
+    # networkd must never take the uplink down or drop its address: the NFS
+    # root runs over it (at ps1, networkd taking the kernel-configured link
+    # down killed the NFS mount). fpgas-uplink-network recorded the uplink's
+    # carrier counters before networkd started; a link that went down at any
+    # point since, for networkd or any other reason, has a higher
+    # carrier_down_count now.
+    # Only our .network may configure the uplink: networkd uses the first
+    # file that matches, in lexical order, and the kernel-ip= generator's
+    # default .network (91-default.network in systemd 252; DHCP without
+    # KeepConfiguration) is what killed the
+    # NFS root at ps1. The generator is masked, no other .network exists,
+    # and networkd names our file for the uplink.
+    - name: Assert the uplink is configured by our .network and nothing else
+      ansible.builtin.assert:
+        that:
+          - "'Network File: /run/systemd/network/10-fpgas-uplink.network' in verify_pi_network.status.stdout"
+          - verify_pi_network.generator.stdout == 'masked'
+          - verify_pi_network.other_network_files | length == 0
+        fail_msg: >-
+          {{ ansible_hostname }}: systemd-network-generator is {{ verify_pi_network.generator.stdout }}
+          (want masked); other .network files: {{ verify_pi_network.other_network_files }}; networkctl status:
+          {{ verify_pi_network.status.stdout_lines | default([]) }}
+
+    - name: Assert the uplink never went down since before networkd started
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network.carrier_before_networkd.interface | default('') == verify_pi_network.uplink
+          - verify_pi_network.carrier_before_networkd.carrier_down_count | default('x') == verify_pi_network.carrier_now.carrier_down_count
+          - verify_pi_network.carrier_now.operstate == 'up'
+        fail_msg: >-
+          {{ ansible_hostname }}: the uplink {{ verify_pi_network.uplink }} before networkd started:
+          {{ verify_pi_network.carrier_before_networkd | default({}) }}; now: {{ verify_pi_network.carrier_now }}.
+          A higher carrier_down_count means the link went down after networkd took it over (or the cable or
+          switch port dropped).
+
+    # timesyncd's one source is the DHCP ntp-server option, which networkd
+    # passes on (fixpi/tasks/netboot.yml: no NTP=, the gateway only as
+    # FallbackNTP=).
+    - name: Assert timesyncd takes its server from DHCP
+      ansible.builtin.assert:
+        that:
+          - ('LinkNTPServers=' ~ verify_pi_gateway) in verify_pi_network.timesync.stdout_lines
+          - "'SystemNTPServers=' in verify_pi_network.timesync.stdout_lines"
+          - ('ServerAddress=' ~ verify_pi_gateway) in verify_pi_network.timesync.stdout_lines
+        fail_msg: "timedatectl show-timesync: {{ verify_pi_network.timesync.stdout_lines }} (want the link server {{ verify_pi_gateway }} in use)"
+      vars:
+        verify_pi_gateway: "{{ hostvars[verify_pi_server].eth_local_address | default('10.21.0.1') }}"
+
+    # The gateway's half of the heartbeat: dnsmasq logs (log-dhcp) a DHCPACK
+    # at every renewal. A renewal is an ACK for this board's address and MAC
+    # at least 30 s after networkd last acquired the lease this boot: the
+    # firmware's, the kernel's and networkd's own boot-time exchanges all come
+    # before that. On a board up for less than T1 (half the lease) the first
+    # renewal is still due, so the check waits for it (the retries cover T1 on
+    # the 5 minute lease). Compared on the gateway's clock; the Pi's is synced
+    # to it (the timesyncd check above).
+    - name: Wait for the gateway to acknowledge a renewal by this Pi
+      ansible.builtin.command:
+        argv: [journalctl, -u, dnsmasq, --no-pager, -o, cat,
+               "--since=@{{ verify_pi_network.acquired_epoch | int + 30 }}"]
+      delegate_to: "{{ verify_pi_server }}"
+      become: true
+      changed_when: false
+      register: verify_pi_dhcpacks
+      until: >-
+        verify_pi_dhcpacks.stdout_lines
+        | select('search', 'DHCPACK\\(\\S+\\) ' ~ (verify_pi_expected_ip | regex_escape) ~ ' ' ~ verify_pi_network.mac ~ '( |$)')
+        | list | length > 0
+      retries: 24
+      delay: 10
+      failed_when: false
+
+    - name: Assert the gateway acknowledged a renewal by this Pi
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network.acquired_epoch | int > 0
+          - verify_pi_dhcpacks.rc == 0
+          - >-
+            verify_pi_dhcpacks.stdout_lines
+            | select('search', 'DHCPACK\\(\\S+\\) ' ~ (verify_pi_expected_ip | regex_escape) ~ ' ' ~ verify_pi_network.mac ~ '( |$)')
+            | list | length > 0
+        fail_msg: >-
+          {% if verify_pi_network.acquired_epoch | int == 0 %}networkd's journal on the Pi has no "DHCPv4 address ...
+          acquired from" this boot: networkd never took the lease.{% else %}No DHCPACK for {{ verify_pi_expected_ip }}
+          {{ verify_pi_network.mac }} in {{ verify_pi_server }}'s dnsmasq journal after networkd's acquisition
+          ({{ verify_pi_network.acquired_epoch }} + 30 s), waited 4 min: the Pi is not renewing. Its DHCP lines:
+          {{ verify_pi_dhcpacks.stdout_lines | select('search', verify_pi_network.mac) | list }}{% endif %}
+
+    # IPv6 (decided 2026-10-07, PR #251): systemd-networkd gives the
+    # board's interface (whatever its name) the port's address, <pib_network6_base><switch, two digits>::<port>, and a
+    # default route via the gateway's <...>::ffff, from the .network file
+    # fpgas-uplink-network writes at boot (onpi/tasks/networkd.yml). The
+    # address is computed here from the inventory, independently of the Pi's
+    # copy of the formula. Where the site defines no IPv6 prefix there is
+    # nothing to check; every per-port Pi is checked, whatever its interface is
+    # called (7 of 20 live welland Pis had no eth0 on 2026-10-08, and were
+    # skipped while this was gated on it).
+    - name: Derive the expected per-port IPv6 address from hostname
+      ansible.builtin.set_fact:
+        verify_pi_expected_ip6: >-
+          {{ verify_pi_ip6_base ~ ('%02d' | format(verify_pi_sw_port[0] | int)) ~ '::' ~ (verify_pi_sw_port[1] | int) }}
+      vars:
+        verify_pi_ip6_base: "{{ hostvars[verify_pi_server].pib_network6_base }}"
+        verify_pi_sw_port: "{{ ansible_hostname | regex_search('^pi-sw(\\d+)-p(\\d+)$', '\\1', '\\2') }}"
+      when:
+        - hostvars[verify_pi_server].pib_network6_base is defined
+        - ansible_hostname is match('^pi-sw[0-9]+-p[0-9]+$')
+
+    - name: Assert the per-port IPv6 address and an IPv6 default route
+      ansible.builtin.assert:
+        that:
+          - ('inet6 ' ~ verify_pi_expected_ip6 ~ '/') in verify_pi_addrs.stdout
+          - ('default via ' ~ (verify_pi_expected_ip6 | regex_replace('::[0-9]+$', '::ffff')) ~ ' ') in verify_pi_ip6_default.stdout
+        fail_msg: >-
+          {{ ansible_hostname }}: expected {{ verify_pi_expected_ip6 }} on an interface, and an IPv6 default route via
+          {{ verify_pi_expected_ip6 | regex_replace('::[0-9]+$', '::ffff') }}
+          (got: {{ verify_pi_ip6_default.stdout | default('none', true) }}). networkctl status:
+          {{ verify_pi_network.status.stdout_lines | default([]) }}
+      when: verify_pi_expected_ip6 is defined
+
     - name: Assert the Pi can reach the server
       ansible.builtin.assert:
         that: verify_pi_ping.rc == 0
@@ -241,6 +738,35 @@
       ansible.builtin.assert:
         that: verify_pi_ssh.stdout == "active"
         fail_msg: "SSH service is not active on Pi"
+
+    # The board pages say "password is in login banner" (#215): the board's
+    # own sshd must show the login name and a password before it asks for
+    # one. The probe above asked for no authentication method, so it was
+    # refused (255) after the banner; anything else means it did not reach
+    # the point where a banner is sent.
+    - name: Assert sshd shows a login banner with the user and a password before authentication
+      ansible.builtin.assert:
+        that:
+          - verify_pi_ssh_banner.rc == 255
+          - "'Permission denied' in verify_pi_ssh_banner.stderr"
+          - "'user: pi' in verify_pi_ssh_banner.stderr.splitlines()"
+          - verify_pi_ssh_banner.stderr is search('(?m)^password:[ ].+$')
+        fail_msg: >-
+          sshd on {{ ansible_hostname }} showed no banner with `user: pi` and
+          `password: <password>` lines before authentication. ssh said
+          (rc {{ verify_pi_ssh_banner.rc }}): {{ verify_pi_ssh_banner.stderr }}
+
+    # ... and the password it shows is the site's (pi_pw of this Pi's
+    # server), where the inventory names the server.
+    - name: Assert the banner's password is the site's pi password
+      ansible.builtin.assert:
+        that:
+          - verify_pi_banner_password_line in verify_pi_ssh_banner.stderr.splitlines()
+        fail_msg: >-
+          The password in {{ ansible_hostname }}'s ssh banner is not
+          {{ verify_pi_server }}'s pi_pw
+      vars:
+        verify_pi_banner_password_line: "password: {{ hostvars[verify_pi_server].pi_pw }}"
 
     # The board pages' web terminal (webssh on the server) logs in as the pi
     # user with the shared password; it has no key. useradd creates the
@@ -414,6 +940,21 @@
           the superseded openfpgaloader-rp1pio / openocd-rp1pio, or Debian's
           openocd / openfpgaloader were reinstalled over them
 
+    # The hardware identity probe fpgas-verify runs (`rpi-hwid tinytapeout`)
+    # and the i2c-tools its I2C probing shells out to. dpkg-query exits
+    # non-zero if either is unknown, and the status field catches a removed
+    # one.
+    - name: Assert python3-rpi-hwid and i2c-tools are installed
+      ansible.builtin.assert:
+        that:
+          - verify_pi_rpi_hwid_pkgs.rc == 0
+          - "'python3-rpi-hwid install ok installed' in verify_pi_rpi_hwid_pkgs.stdout_lines"
+          - "'i2c-tools install ok installed' in verify_pi_rpi_hwid_pkgs.stdout_lines"
+        fail_msg: >-
+          python3-rpi-hwid / i2c-tools not installed on the Pi
+          (got: {{ verify_pi_rpi_hwid_pkgs.stdout_lines }}) -- the NFS root
+          predates the rpi-hwid apt source (roles/fpgas_apt/tasks/rpi-hwid.yml)
+
     - name: Assert openFPGALoader was built with the rp1pio cable
       ansible.builtin.assert:
         that:
@@ -538,6 +1079,42 @@
         that: verify_pi_tt_demos.stat.exists
         fail_msg: "/usr/share/fpgas-tt/demos/index.json missing (fpgas-online-tt-demos not installed)"
 
+    # The VGA library size cap: fixpi/tasks/tt-site.yml bakes the drop-in into the NFS root (the Pi reads
+    # its own root), the same file onpi/tasks/tt.yml writes in a build that has tt_boards.
+    - name: Read the fpgas-tt library drop-in
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/fpgas-tt.service.d/library.conf
+      register: verify_pi_tt_library
+
+    - name: Assert the fpgas-tt library drop-in sets the size cap
+      ansible.builtin.assert:
+        that: "'FPGAS_TT_LIBRARY_MAX_BYTES=' in (verify_pi_tt_library.content | b64decode)"
+        fail_msg: "/etc/systemd/system/fpgas-tt.service.d/library.conf has no FPGAS_TT_LIBRARY_MAX_BYTES="
+
+    # The Acorn's LitePCIe driver (roles/onpi/tasks/litepcie.yml): a root that carries it has litepcie.ko
+    # for every kernel a Pi 5 boots, so on such a kernel `modinfo litepcie` finds it. The check takes what
+    # to expect from the root itself: a root built without the driver (onpi_litepcie_modules off) has no
+    # fpgas-online-acorn-litepcie-common, and a 32-bit kernel (Pi 3, Pi 4) has no module to find.
+    - name: Assert litepcie.ko is there for this kernel, where the root carries the driver
+      ansible.builtin.assert:
+        that: verify_pi_litepcie.modinfo.rc == 0
+        fail_msg: >-
+          The root has fpgas-online-acorn-litepcie-common but no litepcie.ko for the running kernel
+          {{ ansible_kernel }} (modinfo: {{ verify_pi_litepcie.modinfo.stderr }}) -- the root
+          has no fpgas-online-acorn-litepcie-modules-{{ ansible_kernel }}, or this board
+          booted a kernel the root no longer carries
+        quiet: true
+      when:
+        - "'fpgas-online-acorn-litepcie-common install ok installed' in verify_pi_litepcie.packages.stdout_lines"
+        - ansible_kernel is search('-rpi-(v8|2712)$')
+
+    # --- The FPGA board: fpgas-verify checks it; Ansible checks fpgas-verify works ---
+    # Everything above is checked by Ansible itself (the NFS root and the Pi's system). The FPGA hardware
+    # is checked by fpgas-verify, a oneshot that runs once per boot; Ansible's part is to check that
+    # fpgas-verify itself works: it is enabled, this boot's run has finished, it exited as fpgas-verify
+    # does (0 for pass, 1 for any other result), and it wrote this boot's report with a result it
+    # defines. Only then is its verdict on the board judged, from that report.
+    #
     # The FPGA boot check, fpgas-verify (roles/onpi/tasks/fpga_verify.yml). Installed and enabled on every
     # Pi: that part is software and carries fpgas-apt like its install. It looks for the boards itself
     # (USB and PCI IDs, then a JTAG probe) and writes what it found to /run/fpgas-online/verify.json
@@ -548,7 +1125,7 @@
     #   here before (nothing attached):               pass, and says so
     #   anything else -- "fail", "degraded", "driver-bound", "changed", "error", or "missing" when a board
     #   was configured (fpga-board = <board>) or recorded here before:  fail, and says why
-    # The site still keeps a Pi without a verified board off the board list (site_require_fpga_verified).
+    # The site still keeps a Pi without a verified board off the board list (fpgas.online-site pibfpgas.pis).
     - name: Assert the FPGA boot check is enabled
       ansible.builtin.assert:
         that: verify_pi_fpga_verify_enabled.stdout == "enabled"
@@ -557,6 +1134,125 @@
           ({{ verify_pi_fpga_verify_enabled.stderr }}) -- no fpgas-verify mode package
           (fpgas-online-all-boards, or one board's) in the NFS root, or
           roles/onpi/tasks/fpga_verify.yml has not run against it
+
+    # The root tells the boot check to publish its result (roles/onpi/tasks/fpga_verify.yml writes the
+    # file). An fpgas-verify that publishes only where configured reports nothing without it, silently,
+    # and the site then lists no board: so the built root is checked for it, not only the role's source.
+    - name: Assert the root tells the FPGA boot check to publish its result
+      ansible.builtin.assert:
+        that: verify_pi_fpga_verify_publish.value == "on"
+        fail_msg: >-
+          /etc/fpgas-verify/fleet.ini does not say `publish = on` under [verify]
+          (read: {{ verify_pi_fpga_verify_publish.value | to_json }}
+          {{ verify_pi_fpga_verify_publish.error }}) -- the NFS root predates
+          roles/onpi/tasks/fpga_verify.yml writing it; boards on such a root stop
+          reporting their boot check once fpgas-verify publishes only where configured
+
+    # verify-pi starts as soon as the Pi answers ssh, and after a boot (a PoE cycle, the VM test) that
+    # is often before fpgas-verify has finished: it takes ~33 s on the VM test's emulated Pi and minutes
+    # on a real board. Poll until this boot's run is over -- the unit no longer activating and no job
+    # queued for it -- up to the unit's own limit, TimeoutStartSec=1800 (180 polls, 10 s apart). A run
+    # already over is seen on the first poll, so this waits only when there is something to wait for.
+    # A finished run is "active (exited)" for a pass (RemainAfterExit=yes) and "failed" for any other
+    # result (exit 1): both are over. The report is read in the same poll, after the unit's state.
+    - name: Wait for this boot's FPGA check (fpgas-verify) to finish
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "{{ verify_pi_fpga_verify_probe }}\nprint(json.dumps(fpga_verify()))"
+      changed_when: false
+      register: verify_pi_fpga_verify_wait
+      # A probe that fails (a traceback, no output) stops the wait at once, and the assert below says so.
+      until: >-
+        verify_pi_fpga_verify_wait.rc | default(1) != 0
+        or not (verify_pi_fpga_verify_wait.stdout | default('')).startswith('{"unit"')
+        or not (verify_pi_fpga_verify_wait.stdout | default('')).endswith('}')
+        or ((verify_pi_fpga_verify_wait.stdout | from_json).unit.ActiveState | default('')
+            not in ['activating', 'deactivating', 'reloading']
+            and (verify_pi_fpga_verify_wait.stdout | from_json).jobs | default([]) | length == 0)
+      retries: 180
+      delay: 10
+      failed_when: false
+
+    - name: What this boot's fpgas-verify run left
+      vars:
+        fpga_verify_out: "{{ verify_pi_fpga_verify_wait.stdout | default('') }}"
+        fpga_verify_probe_ok: >-
+          {{ verify_pi_fpga_verify_wait.rc | default(1) == 0
+             and fpga_verify_out.startswith('{"unit"') and fpga_verify_out.endswith('}') }}
+        fpga_verify_run: "{{ fpga_verify_out | from_json if fpga_verify_probe_ok else {} }}"
+      ansible.builtin.set_fact:
+        verify_pi_fpga_verify_run: "{{ fpga_verify_run }}"
+        verify_pi_fpga_verify_report: "{{ fpga_verify_run.report | default({'msg': 'not read'}) }}"
+        verify_pi_fpga_verify_probe_error: >-
+          {{ '' if fpga_verify_probe_ok else 'rc ' ~ verify_pi_fpga_verify_wait.rc | default('-') ~ ', stdout '
+             ~ (fpga_verify_out | to_json) ~ ', stderr ' ~ ((verify_pi_fpga_verify_wait.stderr | default('', true))
+             or (verify_pi_fpga_verify_wait.msg | default(''))) | to_json }}
+
+    # Each way fpgas-verify itself can be seen not working, as a sentence; none means it works.
+    - name: Whether fpgas-verify ran and wrote this boot's report
+      vars:
+        unit: "{{ verify_pi_fpga_verify_run.unit | default({}) }}"
+        jobs: "{{ verify_pi_fpga_verify_run.jobs | default([]) }}"
+        parsed: "{{ verify_pi_fpga_verify_run.parsed | default({}) }}"
+        busy: "{{ unit.ActiveState | default('') in ['activating', 'deactivating', 'reloading'] or jobs | length > 0 }}"
+        ran: "{{ unit.ExecMainExitTimestampMonotonic | default('0') | int > 0 }}"
+        exit_ok: "{{ unit.Result | default('') in ['success', 'exit-code'] and unit.ExecMainStatus | default('') in ['0', '1'] }}"
+        known: "{{ parsed.result | default(none) in verify_pi_fpga_verify_results }}"
+        started: "{{ unit.ExecMainStartEpoch | default(none) }}"
+        exited: "{{ unit.ExecMainExitEpoch | default(none) }}"
+        checked: "{{ parsed.checked_at_epoch | default(none) }}"
+        # A report checked_at after the boot run exited is a later manual run's (`sudo fpgas-verify
+        # --update`, docs/verify.md), which rewrites verify.json: its result says nothing about the boot
+        # run's exit code. Both are whole seconds and the boot run's checked_at is when it started, so a
+        # report from the same second as the exit is the boot run's.
+        later_run: "{{ checked is number and exited is number and checked > exited }}"
+        state: >-
+          {{ unit.ActiveState | default('?') }} ({{ unit.SubState | default('?') }}), Result={{ unit.Result | default('?')
+          }}, ExecMainStatus={{ unit.ExecMainStatus | default('?') }}, started {{ unit.ExecMainStartTimestamp | default('-', true)
+          }}, exited {{ unit.ExecMainExitTimestamp | default('-', true) }}{{ ', jobs: ' ~ (jobs | join('; ')) if jobs else '' }}
+      ansible.builtin.set_fact:
+        verify_pi_fpga_verify_problems: >-
+          {{ ['the probe that reads fpgas-verify.service and verify.json failed, so nothing is known about'
+              ~ " this boot's run: " ~ verify_pi_fpga_verify_probe_error] if verify_pi_fpga_verify_probe_error
+             else ['fpgas-verify.service has not finished this boot after ' ~ verify_pi_fpga_verify_wait.attempts | default(1)
+              ~ ' polls 10 s apart, past its own TimeoutStartSec=1800: ' ~ state] if busy else [
+              '' if ran else 'fpgas-verify.service has not run this boot (no exit since boot): ' ~ state,
+              '' if not ran or exit_ok else 'fpgas-verify.service ended as fpgas-verify never does (it exits 0 for'
+              ~ ' pass, 1 for any other result; anything else means it crashed, timed out or was killed): ' ~ state,
+              '' if verify_pi_fpga_verify_report.content is defined else 'no /run/fpgas-online/verify.json ('
+              ~ verify_pi_fpga_verify_report.msg | default('') ~ ')',
+              'verify.json does not parse: ' ~ parsed.error if parsed.error is defined else '',
+              '' if parsed.error is defined or verify_pi_fpga_verify_report.content is not defined or known
+              else 'verify.json result ' ~ (parsed.result | default(none) | to_json) ~ ' is not one fpgas-verify defines ('
+              ~ verify_pi_fpga_verify_results | join(', ') ~ ')',
+              '' if parsed.error is defined or verify_pi_fpga_verify_report.content is not defined or not ran
+              or (checked is number and started is number and checked >= started)
+              else "verify.json is not from this boot's run: checked_at " ~ (parsed.checked_at | default(none) | to_json)
+              ~ ', the run started ' ~ unit.ExecMainStartTimestamp | default('?') ~ ' (a report left from before it)',
+              '' if not ran or not exit_ok or not known or later_run
+                 or (unit.ExecMainStatus == '0') == (parsed.result == 'pass')
+              else 'fpgas-verify exited ' ~ unit.ExecMainStatus ~ ' but its report says ' ~ parsed.result,
+            ] | select | list }}
+
+    # Only when the assert below is about to fail: fpgas-verify's own account (root: the system journal).
+    - name: Read fpgas-verify's status and journal
+      ansible.builtin.shell: >-
+        systemctl status --no-pager --lines=0 fpgas-verify.service;
+        journalctl --no-pager -b -n 60 -u fpgas-verify.service
+      become: true
+      changed_when: false
+      register: verify_pi_fpga_verify_journal
+      failed_when: false
+      when: verify_pi_fpga_verify_problems | length > 0
+
+    - name: Assert fpgas-verify ran and wrote this boot's report
+      ansible.builtin.assert:
+        that: verify_pi_fpga_verify_problems | length == 0
+        fail_msg: >-
+          fpgas-verify is not working: {{ verify_pi_fpga_verify_problems | join('; ') }}.
+          fpgas-verify: {{ verify_pi_fpga_verify_journal.stdout_lines | default([]) }}
 
     - name: What the FPGA boot check found
       ansible.builtin.set_fact:
@@ -579,6 +1275,21 @@
           none ({{ verify_pi_fpga.reason | default('-') }}).
       when: verify_pi_fpga_verify_report.content is defined and not verify_pi_fpga_found
 
+    # Only when the verdict below is about to fail -- fpgas-verify works, but a board it found did not
+    # pass: fpgas-verify's own account of the board (root: the system journal).
+    - name: Read fpgas-verify's status and journal for the board that did not pass
+      ansible.builtin.shell: >-
+        systemctl status --no-pager --lines=0 fpgas-verify.service;
+        journalctl --no-pager -b -n 60 -u fpgas-verify.service
+      become: true
+      changed_when: false
+      register: verify_pi_fpga_board_journal
+      failed_when: false
+      when:
+        - verify_pi_fpga_verify_report.content is defined
+        - verify_pi_fpga_found
+        - verify_pi_fpga.result | default('') != 'pass'
+
     - name: Assert the FPGA boot check passed on the board it found
       ansible.builtin.assert:
         that:
@@ -594,15 +1305,16 @@
           }}{% if b.get('reason') %} -- {{ b.reason }}{% endif %}; {% endfor %}{% for c in (verify_pi_fpga.state
           | default({})).changes | default([]) %}changed: {{ c }}; {% endfor %}`journalctl -b -u
           fpgas-verify` on the Pi has the rest.{% endif %}
+          fpgas-verify: {{ verify_pi_fpga_board_journal.stdout_lines | default([]) }}
 
-    # ifupdown is masked in the NFS root (fixpi/tweeks.yml): its units must
-    # neither fail nor stall the boot.
-    - name: Assert ifupdown is masked and not failed
+    # NetworkManager, ifupdown and dhclient are purged from the root
+    # (onpi/tasks/networkd.yml): systemd-networkd is the one network manager.
+    # dpkg-query names a package it knows ("ii" installed, "rc" removed with
+    # its config left); a purged one it does not list at all.
+    - name: Assert no other network manager is installed
       ansible.builtin.assert:
-        that:
-          - "'networking.service' not in verify_pi_failed.stdout"
-          - "'ifupdown-pre.service' not in verify_pi_failed.stdout"
-        fail_msg: "ifupdown units still failing on the Pi: {{ verify_pi_failed.stdout }}"
+        that: verify_pi_network.packages.stdout_lines | select('search', ' i') | list | length == 0
+        fail_msg: "still installed on the Pi: {{ verify_pi_network.packages.stdout_lines }}"
 
     # --- Orange Pi H3 boards + their FEL-boot host (hardware only) ---
     - name: Assert a sunxi board runs the armmp kernel from the shared root
@@ -615,7 +1327,7 @@
 
     - name: Sunxi boards declared for this site
       ansible.builtin.set_fact:
-        verify_pi_sunxi: "{{ hostvars[groups['nbp'][0]].sunxi_boards | default([]) if groups['nbp'] is defined else [] }}"
+        verify_pi_sunxi: "{{ hostvars[verify_pi_server].sunxi_boards | default([]) }}"
 
     # fpgas-felboot.sh leaves /run/fpgas-felboot/<usb-device> on success; the
     # journal is volatile and rotates within minutes under systemd debug
@@ -653,6 +1365,19 @@
           /etc/modprobe.d/fpgas-sunxi-no-audio.conf missing from the root, or
           the board booted before it was added
       when: verify_pi_lsmod is not skipped
+
+    # i2c-dev (onpi/tasks/i2c.yml, issue #200): every bus the kernel has
+    # gets its character device, which every userspace I2C read needs (the
+    # Orange Pis' HAT ID EEPROM read below among them). A Pi with no I2C bus
+    # has nothing to check.
+    - name: Assert every I2C bus has its /dev/i2c-N node
+      ansible.builtin.assert:
+        that: verify_pi_i2c_buses | difference(verify_pi_i2c_dev_nodes) | length == 0
+        fail_msg: >-
+          {{ ansible_hostname }}: I2C buses {{ verify_pi_i2c_buses | difference(verify_pi_i2c_dev_nodes) | join(', ') }}
+          have no /dev node (buses {{ verify_pi_i2c_buses | join(', ') }}; /dev has
+          {{ verify_pi_i2c_dev_nodes | join(', ') if verify_pi_i2c_dev_nodes else 'none' }}):
+          i2c-dev is not loaded (/etc/modules-load.d/fpgas-i2c-dev.conf)
 
     # The published DTBs get TWI0/TWI1 forced to status=okay (fixpi/sunxi.yml)
     # so the kernel can see the Digilent Pmod HATs. TWI1 carries the HAT ID
@@ -757,22 +1482,37 @@
     # falls back to the device tree's stdout-path, serial0, which is how every
     # Pi 3/4 had it (#155). Pi 3/4: console=tty1 in cmdline.txt; Pi 5:
     # console=ttyAMA10, its debug UART, via `[pi5] cmdline=cmdline-pi5.txt`.
-    # The header UART is the tty behind the DT serial0 alias (the collector's
-    # consoles.serial0), plus ttyAMA0 by name for a root without the alias.
+    # The header UART is the tty of the collector's per-SoC header node
+    # (consoles.header_uart: serial0 on a Raspberry Pi, UART3 on an Orange Pi),
+    # plus ttyAMA0 by name for a Pi root without the alias. On an Orange Pi the
+    # console is ttyS0, UART0 on the separate debug header, which is right (#261).
     # verify_pi_header_uart_console is set only for the VM test's Pi, whose
     # U-Boot appends console=ttyAMA0: that is the serial port QEMU captures.
     - name: Assert no kernel console is on the header UART
       vars:
-        header_uarts: "{{ ['ttyAMA0', verify_pi_consoles.serial0] | select | unique | list }}"
+        header_uarts: "{{ ['ttyAMA0', verify_pi_consoles.header_uart] | select | unique | list }}"
         on_header: "{{ verify_pi_consoles.stdout.split() | intersect(header_uarts) }}"
       ansible.builtin.assert:
         that: on_header | length == 0
         fail_msg: >-
           The kernel console includes {{ on_header }} (active consoles:
           '{{ verify_pi_consoles.stdout }}'), the header UART that carries the
-          FPGA's serial link. Expected console=tty1 in cmdline.txt (Pi 3/4) or
-          console=ttyAMA10 via cmdline-pi5.txt (Pi 5); cmdline: {{ verify_pi_cmdline.stdout }}
+          FPGA's serial link. Expected console=tty1 in cmdline.txt (Pi 3/4),
+          console=ttyAMA10 via cmdline-pi5.txt (Pi 5) or console=ttyS0, the debug
+          header (Orange Pi); cmdline: {{ verify_pi_cmdline.stdout }}
       when: not (verify_pi_header_uart_console | default(false))
+
+    # The Orange Pi's header UART (UART3, pins 8/10) exists only because fixpi
+    # enables it in the published DTB (fixpi_sunxi_uart_nodes, #261).
+    - name: Assert the header UART is enabled on an Orange Pi
+      ansible.builtin.assert:
+        that: verify_pi_consoles.header_uart | length > 0
+        fail_msg: >-
+          {{ ansible_hostname }}: no tty for the header UART
+          {{ verify_pi_consoles.header_node }} (UART3, pins 8/10) -- the published
+          DTB does not enable it (fixpi_sunxi_uart_nodes), or the board has not
+          rebooted since
+      when: verify_pi_consoles.header_node == '/soc/serial@1c28c00'
 
     # --- USB gadget console (boards with a UDC only) ---
     # fpgas-online-setup-pi's udev rule loads g_serial when a USB device
@@ -794,9 +1534,7 @@
     # file, an inactive agent or a board the server never heard of all fail.
     - name: Fleet settings of this Pi's server
       ansible.builtin.set_fact:
-        verify_pi_server: "{{ groups['nbp'][0] }}"
-        verify_pi_fleet: "{{ hostvars[groups['nbp'][0]].fleet_broker | default(false) }}"
-      when: groups['nbp'] is defined and groups['nbp'] | length > 0
+        verify_pi_fleet: "{{ hostvars[verify_pi_server].fleet_broker | default(false) }}"
 
     - name: Assert the fleet agent unit and config are present
       ansible.builtin.assert:
@@ -841,6 +1579,63 @@
       delay: 5
       when: verify_pi_fleet | default(false)
 
+    # Every networkd state change of the uplink reaches the site
+    # (fpgas-network-state, run by networkd-dispatcher, on the fleet event
+    # topic): the site must hold a network-state record of the boot running
+    # now, for the uplink. Chosen by boot id and arrival order, not by the
+    # record's time, which is the Pi's clock (restored and older until NTP
+    # syncs). Read from the site's own database through manage.py, as the
+    # service user (roles/site/tasks/django.yml).
+    - name: Read the newest network-state record the site holds for this Pi
+      ansible.builtin.command:
+        argv:
+          - "{{ hostvars[verify_pi_server].django_dir }}/venv/bin/python"
+          - manage.py
+          - shell
+          # Django 5.2's shell prints an auto-import count first ("N objects imported automatically") unless quiet
+          - --verbosity=0
+          - -c
+          - |
+            import json
+            from fleet.models import BootEvent
+            e = BootEvent.objects.filter(machine__serial="{{ verify_pi_identity.stdout_lines[0] }}",
+                                         stage="network-state",
+                                         boot_id="{{ verify_pi_identity.stdout_lines[1] }}").order_by("-id").first()
+            print(json.dumps(None if e is None else {"boot_id": e.boot_id, "ts": e.ts.isoformat(),
+                                                     "state": e.detail.get("operational_state"),
+                                                     "interface": e.detail.get("interface")}))
+        chdir: "{{ hostvars[verify_pi_server].django_dir }}"
+      delegate_to: "{{ verify_pi_server }}"
+      become: true
+      become_user: "{{ hostvars[verify_pi_server].user_name }}"
+      changed_when: false
+      register: verify_pi_network_record
+      vars:
+        verify_pi_record_now: "{{ verify_pi_network_record.stdout_lines[-1] | default('null') | from_json | default({}, true) }}"
+      until: >-
+        verify_pi_network_record.rc == 0
+        and verify_pi_record_now.boot_id | default('') == verify_pi_identity.stdout_lines[1]
+      retries: 24
+      delay: 5
+      failed_when: false
+      when: verify_pi_fleet | default(false)
+
+    - name: Assert the site holds a network-state record from this boot
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network_record.rc == 0
+          - verify_pi_record.boot_id | default('') == verify_pi_identity.stdout_lines[1]
+          - verify_pi_record.interface | default('') == verify_pi_network.uplink
+          - verify_pi_record.state | default('') == 'routable'
+        fail_msg: >-
+          The site's newest network-state record of this boot for {{ verify_pi_identity.stdout_lines[0] }} is
+          {{ verify_pi_network_record.stdout | default('-', true) }} {{ verify_pi_network_record.stderr | default('') }};
+          want a routable one from boot {{ verify_pi_identity.stdout_lines[1] }} for {{ verify_pi_network.uplink }}.
+          `journalctl -b -u networkd-dispatcher` on the Pi shows the publisher's runs.
+      vars:
+        verify_pi_record: "{{ verify_pi_network_record.stdout_lines[-1] | default('null') | from_json | default({}, true) }}"
+      when: verify_pi_fleet | default(false)
+
     # The gateway's jump account (roles/jump) can hop on to this board with
     # its own key, as someone logged in to it does: `ssh pi@<board>` from
     # its restricted login shell. fixpi authorizes that key in the NFS
@@ -857,21 +1652,20 @@
           - >-
             ssh -o BatchMode=yes -o ConnectTimeout=60
             {{ user | default('pi') }}@{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }} id -un
-      delegate_to: "{{ groups['nbp'][0] }}"
+      delegate_to: "{{ verify_pi_server }}"
       become: true
       changed_when: false
       register: verify_pi_jump_hop
       until: verify_pi_jump_hop.rc == 0
       retries: 3
       delay: 10
-      when: groups['nbp'] is defined and groups['nbp'] | length > 0
 
     - name: Assert the jump hop logged in as the Pi user
       ansible.builtin.assert:
         that:
           - verify_pi_jump_hop.stdout == (user | default('pi'))
         fail_msg: >-
-          ssh from {{ groups['nbp'][0] }}'s jump account to
+          ssh from {{ verify_pi_server }}'s jump account to
           {{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }} said
           {{ verify_pi_jump_hop.stdout }} / {{ verify_pi_jump_hop.stderr }}
       when: verify_pi_jump_hop is not skipped
