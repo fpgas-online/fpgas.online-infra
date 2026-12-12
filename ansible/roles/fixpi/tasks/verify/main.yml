@@ -65,6 +65,31 @@
     that: "'nfsroot=' in fixpi_cmdline.stdout"
     fail_msg: "{{ nfs_root }}/boot/cmdline.txt does not contain 'nfsroot='"
 
+# Only the initramfs may mount the root; a kernel without one must panic and
+# restart (tasks/netboot.yml says why, fpgas.online-infra#316).
+- name: Read both command lines from nfs_root/boot
+  ansible.builtin.slurp:
+    src: "{{ nfs_root }}/boot/{{ item }}"
+  loop: [cmdline.txt, cmdline-pi5.txt]
+  register: fixpi_verify_cmdlines
+
+- name: Assert a kernel without its initramfs finds no root and restarts
+  vars:
+    words: "{{ (item.content | b64decode).split() }}"
+  ansible.builtin.assert:
+    that:
+      - words | select('match', '^root=') | list == ['root=/dev/needs-the-initramfs']
+      - "'boot=nfs' in words"
+      - "'panic=30' in words"
+      - "'rootwait' not in words"
+    fail_msg: >-
+      {{ item.source }} must have root=/dev/needs-the-initramfs, boot=nfs and
+      panic=30, and no rootwait: otherwise a Pi whose initramfs did not download
+      runs half-working on the shared root, or waits for ever
+  loop: "{{ fixpi_verify_cmdlines.results }}"
+  loop_control:
+    label: "{{ item.source }}"
+
 # The Pi 3/4 header UART (ttyAMA0 / serial0) is the FPGA board's serial link.
 # The command line must name a console, and not that one: with no console= the
 # kernel falls back to the firmware's stdout-path, serial0 (#155).

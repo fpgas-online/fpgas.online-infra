@@ -46,7 +46,8 @@ page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 pro
    `roles/pxe/templates/dnsmasq-base.conf.j2`). welland's gateway had 88 per-port interfaces on 6 October 2026.
 3. The Pi fetches its firmware, `config.txt`, `cmdline.txt`, the kernel, the device tree and the initramfs over
    TFTP.
-4. The kernel mounts the NFS root read-only and puts a tmpfs over it (`overlayroot=tmpfs`).
+4. The initramfs mounts the NFS root read-only and puts a tmpfs over it (`overlayroot=tmpfs`). Without it the
+   kernel has no root, and restarts the Pi ([the kernel command line](#the-kernel-command-line)).
 5. Everything the Pi runs is already in that root; nothing is installed at boot.
 
 dnsmasq also names the gateway as the NTP server: the Pis have no route to the internet, and without it their
@@ -77,15 +78,27 @@ Each entry in `switch.nos` is `{port, mac, sn, model, loc, cable_color}` (the sh
 (`nfs_root` is `/srv/nfs/rpi/bookworm`). It is one line; here it is split at each setting:
 
 ```text
-root=/dev/nfs
+root=/dev/needs-the-initramfs boot=nfs
 nfsroot=10.21.0.1:/srv/nfs/rpi/bookworm/root,nfsvers=3,tcp ro
-ip=dhcp rootwait consoleblank=0
+ip=dhcp panic=30 consoleblank=0
 netconsole=@/eth-uplink,@10.21.0.1/
 overlayroot=tmpfs
 console=tty1
 systemd.log_level=debug systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
 ```
 
+- **`root=/dev/needs-the-initramfs`** and **`boot=nfs`**: only the initramfs may mount the root, because only the
+  initramfs sets up the writable layer. `boot=nfs` tells it to mount `nfsroot`; it does not use `root=`. If a Pi's
+  firmware cannot fetch the initramfs, it starts the kernel without one. With `root=/dev/nfs` that kernel mounted the
+  shared root itself, read-only, and the Pi ran half-working for 15 days
+  ([fpgas.online-infra issue 316: a Pi whose initramfs fails to download stays half-working](https://github.com/fpgas-online/fpgas.online-infra/issues/316)).
+  Now it looks for a device that does not exist and panics, naming that device (on the Pi's own screen or debug UART
+  only: [not booting](netboot/not-booting.md#6-it-gets-an-address-and-its-files-and-still-does-not-come-up)). Do not leave `root=` out
+  (`nfsroot=` alone makes the kernel mount the share itself) and do not add `rootwait` (the kernel would wait for the
+  device for ever).
+- **`panic=30`**: 30 seconds after a kernel panic the Pi restarts and fetches its files again. The initramfs obeys it
+  too: if it cannot mount the root after three minutes or more of trying, it restarts the Pi instead of opening a shell
+  nobody can reach.
 - **`nfsvers=3,tcp`**: the welland gateway's rebuild record (`docs/rebuilds/2026-08-25-tweed-rebuild.md` in fpgas.online-infra,
   entry C1-3c) found its NFS server (Debian 13) serving version 3 over TCP only, while the initramfs's mount
   tool defaults to UDP, so the command line asks for TCP. The root mount still failed after that; the cause
