@@ -81,6 +81,14 @@
   ansible.builtin.command: nginx -t
   changed_when: false
 
+- name: Verify nginx serves the certificate on disk
+  ansible.builtin.include_role:
+    name: certbot_reload
+    tasks_from: verify/main.yml
+  vars:
+    certbot_reload_name: "{{ ttsite_domain }}"
+  when: ttsite_certbot | bool
+
 - name: Landing page answers on the TT host
   ansible.builtin.uri:
     url: "http://127.0.0.1/"
