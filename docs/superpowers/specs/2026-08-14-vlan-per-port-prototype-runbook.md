@@ -203,7 +203,8 @@ VLAN create/delete SNMP write, even though the write actually applied.
 `fpgas-switch-setup`'s diff-based convergence absorbs this — just re-run
 the same command and it completes (a re-run only issues actions for what's
 still not converged). Each SNMP op is ~2s, so a full 48-port converge
-takes several minutes; this is expected, not a hang.
+takes several minutes; this is expected, not a hang. (Since December 2026
+the tool itself goes on after such an answer when the write took effect.)
 
 > **Out of date since December 2026:** the tool also takes access ports out of every VLAN outside its range,
 > VLAN 5 included, and the rollback below does not put those memberships back. Current behaviour:

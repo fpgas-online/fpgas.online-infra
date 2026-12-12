@@ -80,8 +80,8 @@ back without it ([fpgas.online-poe issue 27](https://github.com/fpgas-online/fpg
 |---|---|---|
 | `0` | In step, or applied | Nothing |
 | `2` | Check mode found differences; nothing was written | Read them, then `--apply` |
-| `1` | An error; the actions printed before it are done | Fix what it names, run again |
-| `3` | The switch was written to and is not as planned | Read the message before running again, see below |
+| `1` | An error; the actions printed before it are done | Fix what it names, run again. If it says the config has no `management_vlan`, nothing was written: `/etc/fpgas/switches.yml` comes from a fpgas.online-infra checkout older than that key, so deploy from a current one |
+| `3` | The switch is not as planned | Read the message before running again, see below |
 
 The message of exit code 3 is on stderr; in a deploy it is in the output of the failed task "Converge switch VLAN config".
 Its first line says which of four things happened:
@@ -89,9 +89,9 @@ Its first line says which of four things happened:
 | The message starts with | It also lists | What to do |
 |---|---|---|
 | `trunk or uplink ports changed during:` | each changed port, what it was and what it became, then `put back` or `NOT put back` | `put back`: find out why before running again. `NOT put back`: set the listed ports back to what they were, first. A second run does not do that for a VLAN outside 2101 to 2348 |
-| `the switch cannot be read after:` | the trunk and uplink ports of that VLAN as they were before | Check that the switch answers, then that those ports are still as listed, and only then run again |
+| `the switch cannot be read after:` | after a membership write, the trunk and uplink ports of that VLAN as they were before | Check that the switch answers, then that those ports are still as listed, and only then run again |
 | `every action is done, but the switch cannot be read` | why the read failed | Check that the switch answers, then run check mode. No output and exit code 0 means it is as planned |
-| `switch not converged after apply` | the actions still pending and the board ports still in another VLAN | Run it again; if the same actions stay pending, the switch does not take them |
+| `switch not converged` | `pending:` lines, the actions still to do; `board port` lines, the ports still in another VLAN | With `pending:` lines, run it again; if the same ones come back, the switch does not take them: stop and look at the switch. With only `board port` lines, the switch is configured right but still forwards the old VLAN: run it again after a few minutes, and if it stays, the board on that port is not isolated |
 
 If switch 2 stops answering on 10.1.5.11 during a converge, suspect first that VLAN 5 no longer reaches it over the
 trunk. The boards are in other VLANs on the same trunk, so they can keep working. Setting it right then needs a way into

@@ -118,7 +118,8 @@ What a fault looks like (from the design spec):
 
 - **Trunk misconfiguration**: no DHCP at all for that switch.
 
-- **Converge stopped half-way**: running it again finishes the job. After exit code 3, read what it printed before that ([Converging the switches](network/switches.md#exit-codes)).
+- **Converge stopped half-way**: running it again finishes the job. After exit code 3, read its error message before
+  you run it again ([Converging the switches](network/switches.md#exit-codes)).
 
 - **Pi moved between ports**: it becomes the new port's host; its old lease expires.
 

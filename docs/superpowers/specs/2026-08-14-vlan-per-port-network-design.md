@@ -77,7 +77,9 @@ tweed eth-local ═══ trunk ═══ [switch 1] ═══ trunk ═══ [
 - House-facing management port on each switch: **never touched** by
   the provisioning tool. Management traffic (VLAN 5) never mixes with
   the per-port VLANs, and per-port VLANs are never tagged onto the
-  house-facing port.
+  house-facing port. (Since December 2026 the tool does rewrite VLAN
+  5's port list, house-facing port included, when it takes an access port
+  out of it, and checks afterwards that the other ports did not change.)
 
 ## Switch management
 
