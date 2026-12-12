@@ -30,7 +30,7 @@ STAGE = "ci-nfsroot-upgrade.yml"
 FINISHED = "ci-nfsroot.yml"
 NO_NAME = "no .link file matches its onboard NIC"
 
-# What fpgas-online-setup-pi installs, and what RasPiOS itself ships (an empty mask).
+# The .link file fpgas-online-setup-pi installs.
 SETUP_PI_LINK = ("[Match]\nType=ether\n"
                  "Path=platform-3f980000.usb-usb-0:1.1.1:1.0 platform-fd580000.ethernet "
                  "platform-1f00100000.ethernet platform-1c30000.ethernet\n\n[Link]\nName=eth-uplink\n")
