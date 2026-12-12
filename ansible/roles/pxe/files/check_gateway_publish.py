@@ -38,16 +38,20 @@ def check(site, broker):
     token = str(uuid.uuid4())
     message = json.dumps({"kind": "check", "record": {"token": token}}).encode()
     topic = f"fpgas/{site}/gw/check"
+    got, full = b"", ""
     with subprocess.Popen([MOSQUITTO_SUB, "-h", broker, "-t", topic], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as sub:
         try:
             os.set_blocking(sub.stdout.fileno(), False)
-            got, end = b"", time.monotonic() + WAIT
+            end = time.monotonic() + WAIT
             while time.monotonic() < end:
                 if sub.poll() is not None:
                     return f"mosquitto_sub ended with {sub.returncode}: {sub.stderr.read().decode().strip()[:200]}"
                 try:
                     leave(message)
+                    full = ""
+                except BlockingIOError:
+                    full = " (the socket's queue was full at the last try)"  # a burst of real records: try again
                 except OSError as exc:
                     return f"the record was not taken at {SOCKET}: {exc}"
                 time.sleep(1)
@@ -56,7 +60,7 @@ def check(site, broker):
                     return None
         finally:
             sub.kill()
-    return f"no record came back on {topic} in {WAIT} s: see `journalctl -u fpgas-gateway-publish`"
+    return f"no record came back on {topic} in {WAIT} s{full}: see `journalctl -u fpgas-gateway-publish`"
 
 
 if __name__ == "__main__":

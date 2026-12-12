@@ -485,6 +485,22 @@ def test_verify_fails_when_the_records_do_not_reach_the_broker(gateway_socket, f
     assert "no record came back on fpgas/welland/gw/check in 4 s" in checker.check("welland", "10.21.0.1")
 
 
+def test_verify_waits_while_a_burst_of_records_fills_the_socket(gateway_socket, fake_broker):
+    with pytest.raises(BlockingIOError):
+        for _ in range(10000):
+            event.hand_over("lease", {})
+    threading.Timer(1.5, serve, (gateway_socket,)).start()
+    assert checker.check("welland", "10.21.0.1") is None
+    assert {kind for _, _, kind in fake_broker} == {"lease", "check"}
+
+
+def test_verify_fails_when_nothing_takes_the_records_off_the_socket(gateway_socket, fake_broker):
+    with pytest.raises(BlockingIOError):
+        for _ in range(10000):
+            event.hand_over("lease", {})
+    assert "in 4 s (the socket's queue was full at the last try)" in checker.check("welland", "10.21.0.1")
+
+
 def test_verify_fails_without_the_socket_or_the_broker(fake_broker, monkeypatch):
     monkeypatch.setattr(checker, "SOCKET", "gone.sock")
     assert "the record was not taken at gone.sock" in checker.check("welland", "10.21.0.1")
