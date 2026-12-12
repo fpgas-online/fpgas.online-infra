@@ -82,6 +82,12 @@ conference_name: test
 # setting at all, so only another zone shows the setting reached the page.
 site_timezone: Australia/Adelaide
 
+# The same variables as the sites' (roles/site/defaults/main.yml).
+site_place: Test Bench, Nowhere
+site_place_short: Test Bench
+site_contact_emails:
+  - nobody@example.org
+
 streaming_frontend_aliases: []
 streaming_frontend_hostname: test.fpgas.online
 domain_name: "{{ streaming_frontend_hostname }}"

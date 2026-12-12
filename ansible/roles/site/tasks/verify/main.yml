@@ -98,6 +98,20 @@
       {{ 'present' if 'Under construction!' in site_v_banner.content else 'absent' }}
       on GET /fpgas/. Check UNDER_CONSTRUCTION in {{ django_dir }}/pib/local_settings.py.
 
+# --- whom to write to --------------------------------------------------------
+# SITE_CONTACT_EMAILS is a line in local_settings.py too, and a page without it
+# only lacks its "Help out!" button: the same fetched page must have the button
+# with this site's addresses, or no button when the site gives none.
+- name: Assert /fpgas/ gives the addresses in site_contact_emails
+  ansible.builtin.assert:
+    that: >-
+      ('mailto:' ~ site_contact_emails | join(',') ~ '?subject=' in site_v_banner.content)
+      if site_contact_emails else ('Help out!' not in site_v_banner.content)
+    fail_msg: >-
+      GET /fpgas/ does not have the "Help out!" button that site_contact_emails
+      ({{ site_contact_emails | join(', ') or 'empty' }}) asks for. Check
+      SITE_CONTACT_EMAILS in {{ django_dir }}/pib/local_settings.py.
+
 # --- the site's time zone ----------------------------------------------------
 # MANAGEMENT_TIME_ZONE is a line in local_settings.py; the Pi dashboard names
 # the zone it used in its key. A page that says anything else (the gateway's own
