@@ -45,3 +45,12 @@ def test_a_changed_community_reaches_every_service_that_read_the_old_one():
     tasks = yaml.safe_load((TEMPLATES.parent / "tasks/gunicorn.yml").read_text())
     (task,) = [t for t in tasks if t.get("ansible.builtin.template", {}).get("dest") == "/etc/fpgas/poe.env"]
     assert set(task["notify"]) == {"Restart django services", "Restart switch-poller", "Restart fleet-consumer"}
+
+
+@pytest.mark.parametrize("tasks, name", [
+    ("fpgas-online-site.yml", "Install a PoE package branch on top (testing only, see defaults)"),
+    ("django.yml", "Switch poller and lease release settings (per-port hosts)"),
+])
+def test_what_changes_the_poe_package_or_its_settings_restarts_every_service_that_uses_it(tasks, name):
+    (task,) = [t for t in yaml.safe_load((TEMPLATES.parent / "tasks" / tasks).read_text()) if t["name"] == name]
+    assert set(task["notify"]) == {"Restart django services", "Restart switch-poller", "Restart fleet-consumer"}

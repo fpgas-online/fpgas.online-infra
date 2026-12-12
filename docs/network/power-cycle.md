@@ -37,8 +37,9 @@ fpgas.online-infra PR #84, merged 2026-09-14. The NeTV2 hosts have no board page
 
 **By the site itself.** When an Acorn's boot check says that its FPGA did not restart with its Pi, the site
 power-cycles that Pi's port once (`fleet-consumer.service`, `fleet/recovery.py` in fpgas.online-site). The host's
-page says when and why. If the next check fails for the same reason, the site does nothing more and the board stays
-failed: look for a second supply feeding the card.
+page says when and why. It does not do it again until that test has passed: if the next check fails for the same
+reason, the board stays failed, so look for a second supply feeding the card. A gateway without per-port VLANs (ps1)
+does not do this.
 
 **From the gateway**, as root, with the switch's SNMP write community. Both welland switches answer the
 standard PoE MIB (`pethPsePortAdminEnable`, `1.3.6.1.2.1.105.1.1.1.3.1.<port>`) over SNMP v2c: the
