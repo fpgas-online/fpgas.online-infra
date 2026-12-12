@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-VERIFY = Path(__file__).resolve().parents[1] / "ansible/roles/site/tasks/verify"
+REPO = Path(__file__).resolve().parents[1]
+VERIFY = REPO / "ansible/roles/site/tasks/verify"
 NOW = {"FPGAS_SWITCHES_CONFIG": "/etc/fpgas/switches.yml", "FPGAS_SWITCH_COMMUNITY_1": 'now"one\\ a',
        "FPGAS_SWITCH_COMMUNITY_2": "now-two"}
 SWITCHES = [{"index": 1, "snmp_rw_community": NOW["FPGAS_SWITCH_COMMUNITY_1"]},
@@ -32,7 +33,10 @@ def verify(tmp_path):
         service.stdout.readline()  # it runs, so /proc has its environment and not this process's
         systemctl = tmp_path / "bin/systemctl"
         systemctl.parent.mkdir(exist_ok=True)
-        systemctl.write_text(f"#!/bin/sh\necho {service.pid}\n")
+        asks = "show -p MainPID --value"
+        systemctl.write_text(f"""#!/bin/sh
+case "$*" in "{asks} fleet-consumer"|"{asks} gunicorn") echo {service.pid};; *) echo "asked: $*" >&2; exit 1;; esac
+""")
         systemctl.chmod(0o755)
         if isinstance(tasks, str):
             tasks = [{"name": "The tasks under test", "ansible.builtin.include_tasks": str(VERIFY / tasks)}]
@@ -42,7 +46,8 @@ def verify(tmp_path):
             "vars": {"switches": SWITCHES, "site_v_switch_services": ["fleet-consumer"], **variables}}]))
         env = {**os.environ, "ANSIBLE_NOCOLOR": "1", "PATH": f"{systemctl.parent}:{os.environ['PATH']}",
                # ansible.cfg's become = True is for production: a test never escalates
-               "ANSIBLE_BECOME": "False"}
+               "ANSIBLE_BECOME": "False",
+               "ANSIBLE_CONFIG": str(REPO / "ansible.cfg")}  # and not the one of whoever runs this
         r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-vvv", "-e",
                             json.dumps({"ansible_python_interpreter": sys.executable}), str(play)],
                            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -78,7 +83,7 @@ def test_one_missing_setting_fails(verify, name):
 
 def test_a_service_that_still_has_an_old_community_fails(verify):
     rc, out = verify({**NOW, "FPGAS_SWITCH_COMMUNITY_2": "old-two"})
-    assert rc != 0 and "not restarted since a change" in out
+    assert rc != 0 and "not restarted since a change: fleet-consumer (FPGAS_SWITCH_COMMUNITY_2)" in out
 
 
 def test_a_service_that_does_not_run_fails(verify, tmp_path):
@@ -95,7 +100,7 @@ def test_reading_the_netconsole_setting_prints_no_community(verify):
     tasks = [t for t in main if "site_v_gunicorn_environ" in json.dumps(t)]
     assert len(tasks) == 2
     rc, out = verify({**NOW, "FPGAS_NETCONSOLE_DIR": "/var/log/nc"}, tasks, netconsole_dir="/var/log/nc")
-    assert rc == 0 and "FPGAS_NETCONSOLE_DIR=/var/log/nc" in out
+    assert rc == 0, out
     rc, _ = verify(NOW, tasks, netconsole_dir="/var/log/nc")
     assert rc != 0
 

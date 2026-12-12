@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""dnsmasq's dhcp-script on the gateway: publish each per-port lease event to the site.
+"""dnsmasq's dhcp-script on the gateway: publish each per-port lease event and netboot file sent to the site.
 
 dnsmasq runs it (as nobody: dhcp-scriptuser in /etc/dnsmasq.d/lease-events.conf) as
 ``<action> <mac, or the client DUID for IPv6> <address> [<hostname>]`` with DNSMASQ_* variables in the environment
@@ -7,13 +7,20 @@ dnsmasq runs it (as nobody: dhcp-scriptuser in /etc/dnsmasq.d/lease-events.conf)
 per-port interface becomes one record with acked_at set: the gateway's heartbeat of that board (see record() for
 how a renewal is told from dnsmasq re-reading its leases at start).
 
-The record goes to the site's MQTT broker on topic fpgas/<site>/gw/lease (site and broker address from
-/etc/fpgas/lease-events.conf), with the field names the Pi's own network-state record uses. Events on the quarantine
-pool and the other actions (init, tftp, arp-add, arp-del, relay-snoop, and any new one) publish nothing. A lease's
-port comes from its address through ports.conf, never from DNSMASQ_INTERFACE (see port_table()).
+The record goes to the site's MQTT broker on topic fpgas/<site>/gw/lease, with the field names the Pi's own
+network-state record uses. A lease's port comes from its address through ports.conf, never from DNSMASQ_INTERFACE (see
+port_table()).
 
-dnsmasq waits for its script, so this is short: one mosquitto_pub with a timeout, no retry. A record that cannot be
-published is written to stderr (dnsmasq's journal) and the event is otherwise lost; the next renewal sends another.
+dnsmasq also runs it as ``tftp <size> <address> <path>`` when a TFTP transfer has finished. The files that say how far
+a boot has got (NETBOOT_FILES), sent to a per-port address, go out on fpgas/<site>/gw/netboot: all there is to see of a
+device that never registers (fpgas.online-site #196).
+
+Events on the quarantine pool and the other actions (init, arp-add, arp-del, relay-snoop, and any new one) publish
+nothing.
+
+dnsmasq runs its script for one event at a time, so this never waits: it leaves the record on a local socket for
+fpgas-gateway-publish, which publishes it. A record that cannot be left there (its queue is full, or there is no
+socket) is written to stderr (dnsmasq's journal) and is otherwise lost; the next renewal sends another.
 
 It replaces send_stat.py, which this configuration named for years but which was never installed on the gateway
 (fpgas.online-infra #194): every lease event logged "failed to execute".
@@ -23,17 +30,18 @@ import ipaddress
 import json
 import os
 import re
-import subprocess
+import socket
 import sys
 from datetime import datetime, timezone
 
-EVENTS_CONF = "/etc/fpgas/lease-events.conf"
 PORTS_CONF = "/etc/dnsmasq.d/ports.conf"
 # a lease whose time left is within this of the full lease time was just granted or renewed
 ACK_SLACK = 15
-MOSQUITTO_PUB = "/usr/bin/mosquitto_pub"
-CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
-TIMEOUT = 3
+SOCKET = "/run/fpgas-gateway-publish.sock"
+# the files that say how far a boot has got: the firmware, its configuration, the kernel and its first root (a Pi's,
+# then an Orange Pi's); not the device trees, the overlays and the fixups
+NETBOOT_FILES = re.compile(r"bootcode\.bin|start[0-9a-z]*\.elf|config\.txt|cmdline\.txt|kernel.*\.img|initramfs.*"
+                           r"|default-arm-sunxi|vmlinuz|initrd\.img")
 ACTIONS = ("add", "old", "del")
 _RANGE = re.compile(r"dhcp-range=tag:(v([0-9]{4})),([^,]+),([^,]+),.*,([0-9]+)([smhd]?)")
 _MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
@@ -107,22 +115,36 @@ def record(args, env, now, ports):
     }
 
 
-def read_config(path):
-    """(site, broker address) from `site=<name>` and `broker=<address>` lines of the lease-events config."""
-    found = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            key, _, value = line.strip().partition("=")
-            if key in ("site", "broker"):
-                found[key] = value
-    site, broker = found.get("site", ""), found.get("broker", "")
-    if not re.fullmatch(r"[a-z0-9-]+", site):
-        raise ValueError(f"{path} names no site")
-    ipaddress.ip_address(broker)  # ValueError when it is not an address
-    return site, broker
+def netboot_record(args, now, ports):
+    """The netboot record for dnsmasq's `tftp` call (a transfer that finished), or None for any other call and for an
+    address that is no port's own. The file goes by its name alone: where the gateway keeps it is nobody's business."""
+    if len(args) != 4 or args[0] != "tftp" or not _DIGITS.fullmatch(args[1]):
+        return None
+    try:
+        ip = ipaddress.ip_address(args[2])
+    except ValueError:
+        return None
+    name = os.path.basename(args[3])
+    if ip not in ports or not name:
+        return None
+    iface = ports[ip][0]
+    switch, port = divmod(int(iface[1:]) - 2000, 100)
+    if switch < 1 or port < 1:
+        return None
+    return {"schema": 1, "switch": switch, "port": port, "hostname": f"pi-sw{switch}-p{port}", "at": iso(now),
+            "file": name, "bytes": int(args[1]), "address": args[2], "interface": iface}
+
+
+def hand_over(kind, doc):
+    """Leave a record for fpgas-gateway-publish. Never waits: with the socket's queue full, or no socket, it is an
+    OSError at once."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK) as s:
+        s.sendto(json.dumps({"kind": kind, "record": doc}).encode(), SOCKET)
 
 
 def main(args, env, now):
+    if args[:1] == ["tftp"] and not NETBOOT_FILES.fullmatch(os.path.basename(args[-1])):
+        return 0
     try:
         with open(PORTS_CONF, encoding="utf-8") as f:
             ports = port_table(f.read())
@@ -130,20 +152,17 @@ def main(args, env, now):
         # no ports.conf, no way to tell which port a lease is on: nothing is published
         print(f"fpgas-lease-event: {PORTS_CONF}: {exc}", file=sys.stderr)
         return 0
-    doc = record(args, env, now, ports)
+    if args[:1] == ["tftp"]:
+        kind, doc = "netboot", netboot_record(args, now, ports)
+    else:
+        kind, doc = "lease", record(args, env, now, ports)
     if doc is None:
         return 0
     try:
-        site, broker = read_config(EVENTS_CONF)
-        done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/lease",
-                               "-m", json.dumps(doc)], env=CHILD_ENV, capture_output=True, text=True,
-                              timeout=TIMEOUT, check=False)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        print(f"fpgas-lease-event: {doc['event']} {doc['address']} not published: {exc}", file=sys.stderr)
-        return 0
-    if done.returncode != 0:
-        print(f"fpgas-lease-event: {doc['event']} {doc['address']} not published: mosquitto_pub exited "
-              f"{done.returncode}: {done.stderr.strip()[:200]}", file=sys.stderr)
+        hand_over(kind, doc)
+    except OSError as exc:
+        print(f"fpgas-lease-event: {doc.get('event') or doc['file']} {doc['address']} not published: {exc}",
+              file=sys.stderr)
     return 0
 
 

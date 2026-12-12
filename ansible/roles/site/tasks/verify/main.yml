@@ -72,7 +72,7 @@
 # The banner is a line in local_settings.py, which nothing else validates: a
 # host that silently lost it would keep serving pages that look fine. Assert
 # the rendered page agrees with site_under_construction in BOTH directions, so
-# this also proves ps1 is not showing a banner pointing at itself.
+# this also proves that a site without the setting shows no banner.
 # Sec-Fetch-Dest: document because the middleware only banners top-level
 # navigations -- curl sends no such header, and absent is treated as top level,
 # but sending it keeps the probe honest about what it is asking for.
@@ -284,16 +284,16 @@
   when: switches is defined and (fleet_broker | default(false))
 
 # The netconsole directory reaches the running site (roles/site/tasks/django.yml): read from
-# the live gunicorn process, not the file it was written to. That one line only: the rest of the
-# environment holds the switches' communities, which a run with -v would print.
-- name: Read the running gunicorn's netconsole setting
+# the live gunicorn process, not the file it was written to. The environment also holds the switch
+# communities, so it is never printed, not even with -v.
+- name: Read the running gunicorn's environment
   ansible.builtin.shell:
     cmd: |
       set -o pipefail
-      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ \
-        | sed -n '/^FPGAS_NETCONSOLE_DIR=/p'
+      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ
     executable: /bin/bash
   changed_when: false
+  no_log: true
   register: site_v_gunicorn_environ
 
 - name: Assert the site is told where the netconsole logs are

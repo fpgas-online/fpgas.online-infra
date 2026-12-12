@@ -13,9 +13,14 @@
   dnsmasq will not start, look in the directory for a file the role did not write
   (`roles/pxe/tasks/main.yml`, read 2026-10-07).
   On a per-port gateway it also writes `lease-events.conf`: dnsmasq runs `/usr/local/sbin/fpgas-lease-event` (as
-  `nobody`) on every lease event and renewal, and that script publishes each one to the site as a lease record
+  `nobody`) on every lease event and renewal, and each one goes to the site as a lease record
   (MQTT topic `fpgas/<fleet_site>/gw/lease` on the fleet broker; site and broker in `/etc/fpgas/lease-events.conf`).
-  It replaces `send_stat.conf`, whose `send_stat.py` was never installed on the gateway (issue #194). The same
+  dnsmasq also runs it for each netboot file it has sent to a port, and the main ones (firmware, `config.txt`,
+  `cmdline.txt`, kernel, initramfs) go out on `fpgas/<fleet_site>/gw/netboot`: the site's switches page says from them how far booting got on
+  a port whose device never registers. The script never waits for the broker: it leaves the record on
+  `/run/fpgas-gateway-publish.sock`, and the service `fpgas-gateway-publish` publishes it. With the broker down the
+  service drops the oldest records rather than queue them without end, and says so in its journal.
+  The script replaces `send_stat.conf`, whose `send_stat.py` was never installed on the gateway (issue #194). The same
   role installs `dnsmasq-utils`, `mosquitto-clients` and `/usr/local/sbin/fpgas-release-port-lease`, which
   releases one port's leases (`dhcp_release`, `dhcp_release6`) and checks the lease file; the site's account may run
   it, and only it through that rule, by `/etc/sudoers.d/fpgas-lease-release`. While that account also has

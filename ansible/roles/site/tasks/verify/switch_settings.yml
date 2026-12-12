@@ -2,7 +2,7 @@
 # Every service that speaks to the switches runs with their settings (/etc/fpgas/poe.env, written in gunicorn.yml).
 # Without them a service stays active and only logs an error when it is asked to switch a port. Read from the running
 # processes, not from the file or the unit: a service nobody restarted goes on with what it started with.
-# The communities are secrets: what is printed is names, and the values are compared under no_log.
+# The communities are secrets: what is printed is names, and the task that reads the values is no_log.
 - name: Read which switch settings the running services have
   ansible.builtin.shell:
     cmd: |
@@ -38,9 +38,16 @@
   loop: "{{ site_v_switch_services }}"
   no_log: true
 
-# Its failure is censored, so the name has to say what is wrong.
-- name: Assert the running services have the present communities (a failure is a service not restarted since a change)
+# Not a loop and not no_log: assert prints its expression and message, never the values it compared.
+- name: Assert the running services have the current communities
   ansible.builtin.assert:
-    that: "('FPGAS_SWITCH_COMMUNITY_' ~ item.1.index ~ '=' ~ item.1.snmp_rw_community) in item.0.stdout_lines"
-  loop: "{{ site_v_switch_values.results | product(switches | selectattr('snmp_rw_community', 'defined')) | list }}"
-  no_log: true
+    that: site_v_stale | trim == ''
+    fail_msg: "an old value, not restarted since a change: {{ site_v_stale | trim }}"
+  vars:
+    site_v_stale: >-
+      {% for service in site_v_switch_values.results %}
+      {% for switch in switches if switch.snmp_rw_community is defined
+         and ('FPGAS_SWITCH_COMMUNITY_' ~ switch.index ~ '=' ~ switch.snmp_rw_community) not in service.stdout_lines %}
+      {{ service.item }} (FPGAS_SWITCH_COMMUNITY_{{ switch.index }})
+      {% endfor %}
+      {% endfor %}

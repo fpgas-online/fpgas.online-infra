@@ -1,0 +1,18 @@
+# Managed by ansible (fpgas.online-infra, pxe role).
+[Unit]
+Description=publish the gateway's lease and netboot records to the site (MQTT)
+Requires=fpgas-gateway-publish.socket
+After=fpgas-gateway-publish.socket network.target mosquitto.service
+# never give up: a service that did would take its socket down with it
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/sbin/fpgas-gateway-publish
+Restart=always
+RestartSec=5
+DynamicUser=yes
+ProtectHome=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
