@@ -34,8 +34,9 @@
     __gateway_api_v_addresses: "{{ __gateway_api_v_sockets.stdout_lines | map('split') | map(attribute=3) | list }}"
 
 # To this machine itself, under the service's name. 403: this machine is not one
-# of gateway_api_allow_from.
-- name: Ask for the ports through nginx, without a token
+# of gateway_api_allow_from. (noqa: the uri module cannot ask one address for
+# another name.)
+- name: Ask for the ports through nginx, without a token  # noqa: command-instead-of-module
   ansible.builtin.command: >-
     curl --silent --show-error --output /dev/null --write-out %{http_code}
     --resolve {{ gateway_api_host }}:443:127.0.0.1 {{ '' if gateway_api_certbot | bool else '--insecure' }}
