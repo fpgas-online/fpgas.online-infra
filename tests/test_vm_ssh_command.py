@@ -1,44 +1,84 @@
-"""A command on a Pi that has gone silent must end (#355): the VM test's negative control cuts the Pi off on purpose."""
+"""A command on a machine that has gone silent must end (#355): the VM test's negative control cuts the Pi off on
+purpose. Against a real ssh server in this process, which goes silent at each step in turn."""
 
+import socket
 import threading
 
+import paramiko
 import pytest
 
-from tests.vm import run_tests
+from tests.vm import pi_network, run_tests
+from tests.vm.ssh_command import run_command
+
+HOST_KEY = paramiko.RSAKey.generate(2048)
+STEPS = ["accepting the command", "its output", "its exit status"]
+BIG = 5 * 1024 * 1024  # more than the window of a channel, 2 MiB
 
 
-class Channel:
-    """paramiko's, as far as the harness asks it: the status is there once `status_event` is set."""
+class _Server(paramiko.ServerInterface):
+    def __init__(self, silent_at, released):
+        self.silent_at, self.released = silent_at, released
 
-    def __init__(self, status=None):
-        self.status_event = threading.Event()
-        self.status = status
-        if status is not None:
-            self.status_event.set()
+    def get_allowed_auths(self, username):
+        return "none"
 
-    def recv_exit_status(self):
-        self.status_event.wait()
-        return self.status
+    def check_auth_none(self, username):
+        return paramiko.AUTH_SUCCESSFUL
+
+    def check_channel_request(self, kind, chanid):
+        return paramiko.OPEN_SUCCEEDED
+
+    def check_channel_exec_request(self, channel, command):
+        if self.silent_at == STEPS[0]:
+            self.released.wait()
+            return False
+        # after this returns, and the client has been told that its command was accepted
+        answer = threading.Timer(0.1, self.answer, args=(channel, command.decode()))
+        answer.daemon = True
+        answer.start()
+        return True
+
+    def answer(self, channel, command):
+        channel.sendall(b"some ")
+        if self.silent_at == STEPS[1]:
+            return
+        channel.sendall(b"x" * BIG if command == "big" else b"output\n")
+        channel.sendall_stderr(b"a warning\n")
+        channel.shutdown_write()
+        if self.silent_at != STEPS[2]:
+            channel.send_exit_status(3)
+            channel.close()
 
 
-class Stream:
-    def __init__(self, channel, data=b""):
-        self.channel, self.data = channel, data
+@pytest.fixture
+def connect():
+    """connect(silent_at) -> a client of a new server that goes silent at that step (None: it never does)."""
+    released, transports, clients = threading.Event(), [], []
 
-    def read(self):
-        return self.data
+    def start(silent_at=None):
+        ours, theirs = socket.socketpair()
+        transport = paramiko.Transport(theirs)
+        transport.add_server_key(HOST_KEY)
+        transport.start_server(event=threading.Event(), server=_Server(silent_at, released))
+        transports.append(transport)
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.connect("in-process", username="pi", sock=ours, auth_strategy=_NoAuth())
+        clients.append(client)
+        return client
+
+    yield start
+    released.set()
+    for c in [*clients, *transports]:
+        c.close()
 
 
-class Ssh:
-    def __init__(self, status):
-        self.status, self.closed = status, False
+class _NoAuth(paramiko.auth_strategy.AuthStrategy):
+    def __init__(self):
+        super().__init__(ssh_config=paramiko.SSHConfig())
 
-    def exec_command(self, cmd, timeout):
-        channel = Channel(self.status)
-        return None, Stream(channel, b"out\n"), Stream(channel)
-
-    def close(self):
-        self.closed = True
+    def get_sources(self):
+        yield paramiko.auth_strategy.NoneAuth(username="pi")
 
 
 class Machine:
@@ -54,7 +94,7 @@ class Machine:
 
 
 def ended(run):
-    """The exception (or result) of run(), which must come within seconds."""
+    """The exception or result of run(), which must come within seconds."""
     got = []
 
     def call():
@@ -70,26 +110,62 @@ def ended(run):
     return got[0]
 
 
-def test_a_command_on_a_pi_that_stays_lost_ends(tmp_path):
-    silent = Ssh(None)
-    run = run_tests.pi_shell(Machine(silent), "10.21.1.1", tmp_path / "key", "proxy")
-    assert isinstance(ended(lambda: run("true", timeout=0.1)), TimeoutError)
-    assert silent.closed
+def test_a_command_that_ends_gives_its_status_and_output(connect):
+    assert run_command(connect(), "true", 10) == (3, "some output\n", "a warning\n")
 
 
-def test_a_pi_that_comes_back_is_asked_once_more(tmp_path):
-    run = run_tests.pi_shell(Machine(Ssh(None), Ssh(0)), "10.21.1.1", tmp_path / "key", "proxy")
-    assert ended(lambda: run("true", timeout=0.1)) == "rc=0\nout\n"
+def test_a_command_with_more_output_than_the_window_ends(connect):
+    rc, out, _ = ended(lambda: run_command(connect(), "big", 30))
+    assert (rc, len(out)) == (3, BIG + len("some "))
 
 
-def test_a_command_on_a_silent_server_ends(tmp_path):
-    silent = Ssh(None)
-    result = ended(lambda: run_tests.server_run(Machine(silent), tmp_path / "key", "true", timeout=0.1))
+@pytest.mark.parametrize("step", STEPS)
+def test_silence_at_any_step_ends_the_wait(connect, step):
+    ssh = connect(step)
+    result = ended(lambda: run_command(ssh, "true", 0.5))
+    assert isinstance(result, TimeoutError) and "`true` had not ended after 0.5 s" in str(result)
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_a_pi_that_stays_lost_ends_the_command(connect, tmp_path, step):
+    run = run_tests.pi_shell(Machine(connect(step)), "10.21.1.1", tmp_path / "key", "proxy")
+    assert isinstance(ended(lambda: run("true", timeout=0.5)), TimeoutError)
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_a_pi_that_comes_back_is_asked_once_more(connect, tmp_path, step):
+    run = run_tests.pi_shell(Machine(connect(step), connect()), "10.21.1.1", tmp_path / "key", "proxy")
+    assert ended(lambda: run("true", timeout=0.5)) == "rc=3\nsome output\na warning\n"
+
+
+def test_a_command_that_must_not_run_twice_does_not(connect, tmp_path):
+    pi = Machine(connect(STEPS[2]), connect())
+    run = run_tests.pi_shell(pi, "10.21.1.1", tmp_path / "key", "proxy")
+    assert isinstance(ended(lambda: run("true", timeout=0.5, again=False)), TimeoutError)
+    assert len(pi.connections) == 1
+    assert run("true") == "rc=3\nsome output\na warning\n"  # the next command has a new connection
+
+
+def test_a_pi_that_stops_answering_is_a_failure_of_the_network_test_not_a_traceback(capsys):
+    """phase_pi prints the server's view of the Pi and the Pi's console only when run() returns."""
+    def lost(cmd, timeout, again):
+        raise TimeoutError("no answer")
+
+    assert pi_network.run(lost, lost, lambda up: None, "10.21.1.1", lambda: "") is None
+    assert "ERROR: TimeoutError: no answer" in capsys.readouterr().out
+
+
+def test_a_server_that_goes_silent_ends_the_command(connect, tmp_path):
+    result = ended(lambda: run_tests.server_run(Machine(connect(STEPS[0])), tmp_path / "key", "true", timeout=0.5))
     assert isinstance(result, TimeoutError)
-    assert silent.closed
 
 
-@pytest.mark.parametrize("status", [0, 3])
-def test_the_status_of_a_command_that_ends_is_its_own(tmp_path, status):
-    out = run_tests.server_run(Machine(Ssh(status)), tmp_path / "key", "true")
-    assert out == f"rc={status}\nout\n"
+def test_the_second_boot_tries_again_when_the_pi_goes_silent(connect, tmp_path, monkeypatch):
+    class Pi(Machine):
+        class monitor:
+            command = staticmethod(lambda _: None)
+
+    monkeypatch.setattr(run_tests, "run_command", lambda ssh, cmd, _: run_command(ssh, cmd, 0.5))
+    monkeypatch.setattr(run_tests.time, "sleep", lambda _: None)
+    pi = Pi(connect(STEPS[0]), connect())
+    assert ended(lambda: run_tests.second_boot(pi, "first", "10.21.1.1", tmp_path / "key", "proxy")) is True

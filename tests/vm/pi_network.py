@@ -141,8 +141,8 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
     """pi_sh/server_sh run a shell command and return "rc=N\\n<output>"; set_link(up) pulls the cable. Returns the
     boot id the steps ran in (the Pi is unreachable after the negative control), or None on a failure. read_serial()
     returns the Pi's console log so far."""
-    def pi(cmd: str, timeout: int = 180) -> str:
-        out = pi_sh(cmd, timeout)
+    def pi(cmd: str, timeout: int = 180, again: bool = True) -> str:
+        out = pi_sh(cmd, timeout, again)
         if not out.startswith("rc=0\n"):
             raise Step(f"on the Pi, `{cmd}`: {out}")
         return out.split("\n", 1)[1]
@@ -279,12 +279,18 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
         # gap is reported, not judged. The Pi is reset afterwards (the second boot).
         serial_from = len(read_serial())
         started = _ping_start(srv, address, CONTROL_WINDOW_S)
-        pi("sudo systemd-run --unit=fpgas-negative-control --on-active=2 /bin/sh -c "
+        swap = ("sudo systemd-run --unit=fpgas-negative-control --on-active=2 /bin/sh -c "
            + shlex.quote("rm -f /run/systemd/network/10-fpgas-uplink.network && printf '[Match]\\nName="
                          + uplink + "\\n\\n[Network]\\nDHCP=ipv4\\n' > /run/systemd/network/91-default.network"
                          " && systemctl stop systemd-networkd.socket systemd-networkd"
                          " && rm -f /run/systemd/netif/links/* /run/systemd/netif/leases/*"
                          " && systemctl start systemd-networkd"))
+        # The network this is answered over goes away 2 s later: the answer may be lost with it (#355). Asked once
+        # only, as the unit cannot be made twice; whether the swap happened is read from the address below.
+        try:
+            pi(swap, timeout=20, again=False)
+        except (OSError, EOFError, paramiko.SSHException) as e:
+            print(f"[net] negative control: the Pi's answer to the swap was lost: {type(e).__name__}: {e}")
         proof, lifetimes = "", []
         swapped = time.monotonic()
         while not proof and time.monotonic() < swapped + CONTROL_WINDOW_S:
@@ -318,7 +324,7 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
                            f"longest silence {gap:.1f} s; the gateway's neighbour entry: '{neigh}'. The Pi's state:\n{state}")
         print(f"[net] negative control (the generator's DHCP-only .network, as at ps1): {proof}. The gateway's "
               f"longest wait for an answer: {gap:.2f} s ({answers} answers in {CONTROL_WINDOW_S} s)")
-    except Step as e:
-        print(f"ERROR: {e}")
+    except (Step, OSError, EOFError, paramiko.SSHException) as e:  # a machine that stopped answering is a failure too
+        print(f"ERROR: {type(e).__name__}: {e}")
         return None
     return boot_id
