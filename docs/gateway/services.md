@@ -39,7 +39,9 @@
 ## Web tier
 
 - **nginx** (`site`, from `nginx-extras`, `nginx.service`) is installed first in the play, because the later web roles write into `/etc/nginx`. The role owns the port-80 catch-all vhost that serves ACME challenges and redirects everything else to HTTPS, plus the location includes that route each Django app.
-- **gunicorn** with the uvicorn worker class behind `/run/gunicorn.sock` (`gunicorn.socket`, `gunicorn.service`), **daphne** for the status WebSocket (`daphne.socket`, `daphne.service`), and **uvicorn** (`uvicorn.service`), all pip-installed into the Django venv and run as systemd units (`site`).
+- **gunicorn** (`site`, `gunicorn.socket`, `gunicorn.service`) runs the Django site with the uvicorn worker class. nginx sends it every page request through `/run/gunicorn.sock`.
+- **daphne** (`site`, `daphne.service`) serves the WebSockets: nginx sends them to its port 8085.
+- **uvicorn** (`site`, `uvicorn.service`, port 8084) and `daphne.socket` (`/run/daphne.sock`) also start, but nginx sends nothing to either ([issue #325](https://github.com/fpgas-online/fpgas.online-infra/issues/325)).
 - **switch-poller** (`site`, `switch-poller.service`, per-port gateways with a fleet broker) runs fpgas.online-poe's
   `manage.py switch_poller` as the site's account: every 2 s it reads each board port's link from the switches,
   publishes changes to the site (MQTT `fpgas/<fleet_site>/gw/port`), and releases the leases of a port whose link
@@ -49,9 +51,9 @@
 - **redis** (`site`, `redis-server.service`; the role installs the Debian `redis` package without naming a unit, and its own verify tasks assert `redis-server.service`) backs the `channels_redis` layer the live Pi status page uses.
 - **certbot** (`site`; the role writes no unit of its own, renewal is whatever the installed certbot ships, and on tweed that is the snap build) obtains the TLS certificate: [Certificates and the web at welland](certificates.md).
 - **webssh** (`wssh`, `wssh.socket`, `wssh.service`) runs in its own venv behind a systemd socket, with an nginx include that publishes the browser terminal.
-- **nginx-rtmp and fancyindex** (`stream_server`, modules inside `nginx.service`) take the RTMP feeds the Pis push and republish them as HLS from a tmpfs, with the front-end nginx include beside it.
+- **nginx-rtmp and fancyindex** (`stream_server`, modules inside `nginx.service`) take the RTMP feeds the Pis push and republish them as HLS. The HLS files are on disk, in `/srv/streams/hls/source`, because the rewind window is too large for a tmpfs (`roles/stream_server/tasks/back.yml`).
 - **mediamtx** (`webrtc`, only where `webrtc_additional_hosts` is defined) serves the low-latency WebRTC picture. It pulls a camera's stream from nginx-rtmp while someone watches. Viewers must reach its media port, 8189 (UDP and TCP), from outside.
-- **The Tiny Tapeout site** (`ttsite`, only where `tt_boards` is defined) loads the board catalogue into Django, pins the Commander embed bundle by version and SHA-256, and renders the `tinytapeout.fpgas.online` vhost with one WebSocket proxy per live board.
+- **The Tiny Tapeout site** (`ttsite`, only where `tt_boards` is defined) loads the board catalogue into Django, pins the Commander embed bundle by version and SHA-256, and renders the `tinytapeout.fpgas.online` vhost. One WebSocket location in that vhost serves every board: Django looks up which Pi reported the board and tells nginx its address (`roles/ttsite/templates/ws-board.conf.j2`).
 
 The Django application itself is [The web application](https://docs.fpgas.online/en/latest/setup/webapp.html); the Tiny Tapeout catalogue and daemon are [The Tiny Tapeout stack](https://docs.fpgas.online/en/latest/setup/tinytapeout.html).
 
