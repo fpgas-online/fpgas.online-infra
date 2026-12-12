@@ -229,13 +229,19 @@ pi_pw: !vault |
 # board is, and the site follows that report (fpgas.online-tt issue #14). A
 # board that is in no row is shown all the same; a row only gives a board a
 # page address (`slug`), a title and a description. A row without a
-# `usb_serial` is a page about a board that is not here yet; `kind` and
-# `shuttle` say where the index files such a row.
+# `usb_serial` is words about a kind of board; `kind` and `shuttle` say which,
+# and where the index files the row.
+#
+# Write no SDK or firmware version here: the board's page prints the one the
+# boot check read from the board.
 #
 # Never add a switch or a port here. To add a board: plug it in anywhere, read
 # the serial from its page (/board/tt-<usb serial>/) or its label, and add
 # `usb_serial: "<serial>"` (quoted) to its row.
 tt_boards:
+  # The chip rows name no board: one shuttle can be on several boards, and a
+  # board can be swapped. Which boards carry a shuttle is the boot check's word.
+  #
   # The Tiny Tapeout 3.5 board was reflashed 2026-08-24 to demo-board firmware
   # v1.2.2 (the newest release supporting tt03p5 -- SDK 2.x dropped it). The
   # site gives a board whose SDK is older than 2 the SDK-agnostic legacy
@@ -243,11 +249,9 @@ tt_boards:
   # bit-bangs the mux and never offers firmware updates -- a 2.x "update" would
   # break this chip. The chip has no ROM; the board's flash carries
   # rom_fallback.txt (shuttle=tt03p5).
-  # None of the boards with a chip has its usb_serial here yet: their Pis have
-  # been without power since before the catalogue was by serial.
   - {slug: tt03p5, kind: asic, shuttle: tt03p5, title: "Tiny Tapeout 3.5",
      blurb: "TT03p5 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
-     description: "TT 3.5 chip on demo-board firmware v1.2.2 (the last release supporting this shuttle),
+     description: "TT 3.5 chip on the last demo-board firmware that supports this shuttle,
        driven by the legacy Commander build: project selection, clock control and the REPL all work.
        Firmware updates are deliberately unavailable -- newer firmware does not support this chip."}
   - {slug: tt04, kind: asic, shuttle: tt04, title: "Tiny Tapeout 4",
@@ -260,15 +264,14 @@ tt_boards:
      blurb: "TT07 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
   - {slug: tt08, kind: asic, shuttle: tt08, title: "Tiny Tapeout 8",
      blurb: "TT08 (sky130) on a demo board", pcb: "TT demo board (RP2040)"}
-  - {slug: tt09, kind: asic, shuttle: tt09, title: "Tiny Tapeout 9"}
-  - {slug: tt10, kind: asic, shuttle: tt10, title: "Tiny Tapeout 10"}
-  - {slug: ttgf, kind: asic, shuttle: "", title: "Tiny Tapeout GF",
-     blurb: "GF180MCU Tiny Tapeout chips",
-     description: "The GlobalFoundries 180MCU Tiny Tapeout runs: ttgf0p1, ttgf0p2, ttgf0p3, ttgf26a and ttgf26b.",
-     links: [{label: "ttgf0p2 chip page", url: "https://tinytapeout.com/chips/ttgf0p2/"},
-             {label: "ttgf0p3 chip page", url: "https://tinytapeout.com/chips/ttgf0p3/"},
-             {label: "ttgf26a chip page", url: "https://tinytapeout.com/chips/ttgf26a/"},
-             {label: "ttgf26b chip page", url: "https://tinytapeout.com/chips/ttgf26b/"}]}
+  - {slug: tt09, kind: asic, shuttle: tt09, title: "Tiny Tapeout 9",
+     blurb: "TT09 (sky130) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+  - {slug: ttsky25b, kind: asic, shuttle: ttsky25b, title: "Tiny Tapeout SKY 25b",
+     blurb: "TTSKY25b (sky130) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+  - {slug: ttgf0p2, kind: asic, shuttle: ttgf0p2, title: "Tiny Tapeout GF 0.2",
+     blurb: "TTGF0p2 (gf180mcu) on a demo board", pcb: "TT demo board v3 (RP2350)"}
+  - {slug: ttgf0p3, kind: asic, shuttle: ttgf0p3, title: "Tiny Tapeout GF 0.3",
+     blurb: "TTGF0p3 (gf180mcu) on a demo board", pcb: "TT demo board v3 (RP2350)"}
   # One box per sky130/GF Tiny Tapeout chip that carries a KianV instance
   # (per index.tinytapeout.com; IHP and ttcad chips intentionally excluded).
   - {slug: kianv-tt05, kind: kianv, shuttle: tt05, title: "KianV uLinux SoC (TT05)",
@@ -305,26 +308,25 @@ tt_boards:
              {label: "RV32E baremetal", url: "https://tinytapeout.com/chips/ttsky25b/tt_um_kianv_bare_metal/"},
              {label: "regfile edition", url: "https://tinytapeout.com/chips/ttsky25b/tt_um_kianv_rv32_regfile/"}]}
   # The four FPGA emulation boards: TT demo board v3 (RP2350) with the
-  # FabricFox FPGA breakout. The serials of three were read from the boards'
-  # own boot check reports on 2026-10-05; the fourth has not been seen. Reflashed to
-  # SDK 3.1.0 on 2026-08-23 (the shipped ttdbv3 build stalled at boot); with
-  # 3.1.0 the SDK comes up in FPGA mode. Phase 2 (2026-08-24): the Pi daemon
+  # FabricFox FPGA breakout. The serials were read from the boards' own boot
+  # check reports, three on 2026-10-05 and fpga-2's on 2026-12-12. The SDK comes
+  # up in FPGA mode from release 3.1.0. Phase 2 (2026-08-24): the Pi daemon
   # lists/enables/uploads bitstreams (/designs), the site shows the gallery and
   # the Commander's project list follows the daemon.
   - {slug: fpga-1, usb_serial: "4df39a7a6856f86f", kind: fpga, title: "TT FPGA emulation board 1", sort_order: 30,
-     description: "TT demo board v3 (RP2350, SDK 3.1.0) with the FabricFox FPGA breakout.
+     description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
      blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
-  - {slug: fpga-2, kind: fpga, title: "TT FPGA emulation board 2", sort_order: 31,
-     description: "TT demo board v3 (RP2350, SDK 3.1.0) with the FabricFox FPGA breakout.
+  - {slug: fpga-2, usb_serial: "fd1a167bd863a198", kind: fpga, title: "TT FPGA emulation board 2", sort_order: 31,
+     description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
      blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
   - {slug: fpga-3, usb_serial: "8c46329b33590ecb", kind: fpga, title: "TT FPGA emulation board 3", sort_order: 32,
-     description: "TT demo board v3 (RP2350, SDK 3.1.0) with the FabricFox FPGA breakout.
+     description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
      blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
   - {slug: fpga-4, usb_serial: "a2961e5cac65b25f", kind: fpga, title: "TT FPGA emulation board 4", sort_order: 33,
-     description: "TT demo board v3 (RP2350, SDK 3.1.0) with the FabricFox FPGA breakout.
+     description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
      blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
 
