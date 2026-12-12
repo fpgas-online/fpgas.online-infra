@@ -58,26 +58,27 @@ play([{"ansible.builtin.template": {"src": "/repo/ansible/roles/switch_vlans/tem
 
 assert "changed=0" in converge("off, on a gateway that never had it")
 verify()
+ON["gateway_api_upload_key"] = ROOT_KEY.with_suffix("").read_text()
 converge("on", **ON)
 verify(**ON)
 
+# A new community is on the disk when the converge stops, because the root has no host key.
 first, key = pid(), ROOT_KEY.read_text()
-UPLOADS = ON | {"gateway_api_port": 8091, "gateway_api_upload_key": ROOT_KEY.with_suffix("").read_text()}
+ON["switches"] = [{"index": 1, "access_ports": 2, "snmp_rw_community": "new"}]
 ROOT_KEY.unlink()
-renewed = ON | {"gateway_api_tokens": [ON["gateway_api_tokens"][0] | {"token": "n" * 43}]}
-with open("/etc/fpgas/switches.yml", "a") as f:
-    f.write("# changed by a converge that then stopped\n")
-converge("stopped before the restart", ok=False, **UPLOADS)
+converge("stopped before the restart", ok=False, **ON)
 assert pid() == first
 ROOT_KEY.write_text(key)
-converge("the next one makes up for the restart", **renewed)
-assert pid() != first
-verify(**renewed)
+converge("the next one makes up for the restart", **ON)
+second = pid()
+assert second != first
+converge("nothing new, no restart", **ON)
+assert pid() == second
 
-NAMED = renewed | {"gateway_api_host": "gw.test"}
+NAMED = ON | {"gateway_api_host": "gw.test"}
 TLS_OPTIONS.write_text("no such directive;\n")
 for title in ("nginx refuses the new site", "and again"):
-    assert "no such directive" in converge(title, ok=False, **NAMED).replace('\\"', "") or "unknown directive" in title
+    assert "unknown directive" in converge(title, ok=False, **NAMED)
     assert not SITE.exists()
     subprocess.run(["nginx", "-t"], check=True, capture_output=True)
 TLS_OPTIONS.unlink()

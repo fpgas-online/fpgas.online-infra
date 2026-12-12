@@ -187,6 +187,8 @@ def test_the_unit_has_what_the_services_readme_asks_for():
     assert unit["Unit"]["StartLimitIntervalSec"] == "0"
     assert {key: service[key] for key in ("KillMode", "TimeoutStopSec", "Restart", "RestartSec")} == {
         "KillMode": "mixed", "TimeoutStopSec": "240", "Restart": "on-failure", "RestartSec": "10"}
+    assert service["EnvironmentFile"] == "/etc/fpgas-online/gw.env"
+    assert service["ExecStart"] == "/opt/fpgas-gw/venv/bin/fpgas-gw serve --config /etc/fpgas-online/gw.yaml"
     assert service["User"] == "fpgas-gw" and "Group" not in service
     assert "\nstate_dir: /var/lib/" + service["StateDirectory"] + "\n" in (ROLE / "templates/gw.yaml.j2").read_text()
     # each would keep the service from calling sudo, or the script it calls from its lock in /run
@@ -303,3 +305,45 @@ def test_what_holds_secrets_is_closed_and_never_printed(name, mode):
 def test_it_is_off_unless_a_site_turns_it_on():
     assert DEFAULTS["gateway_api_enabled"] is False and DEFAULTS["gateway_api_tokens"] == []
     assert DEFAULTS["gateway_api_upload_key"] == DEFAULTS["gateway_api_host"] == ""
+
+
+def test_off_and_on_are_the_two_ways_of_the_role():
+    (on, off) = tasks("main.yml")
+    assert (on["ansible.builtin.include_tasks"], on["when"]) == ("on.yml", "gateway_api_enabled | bool")
+    assert (off["ansible.builtin.include_tasks"], off["when"]) == ("off.yml", "not gateway_api_enabled | bool")
+
+
+def test_the_services_user_may_run_one_script_as_root_and_no_more():
+    (rule,) = [t["ansible.builtin.copy"] for t in tasks("on.yml") if "ansible.builtin.copy" in t]
+    assert rule["content"] == "{{ gateway_api_user }} ALL=(root) NOPASSWD: /usr/local/sbin/fpgas-release-port-lease\n"
+    assert rule["dest"] == "/etc/sudoers.d/fpgas-gw" and rule["mode"] == "0440"
+
+
+def test_the_package_is_taken_anew_at_each_converge():
+    (pip,) = [t["ansible.builtin.pip"] for t in tasks("on.yml") if "ansible.builtin.pip" in t]
+    assert pip["state"] == "forcereinstall"
+
+
+def test_verify_takes_no_other_address_than_the_loopback_one():
+    (check,) = [t for t in tasks("verify/on.yml") if "loopback" in t["name"]]
+    assert check["ansible.builtin.assert"]["that"] == "__gateway_api_v_addresses == ['127.0.0.1:' ~ gateway_api_port]"
+
+
+def test_the_gateways_playbooks_install_and_verify_it():
+    plays = yaml.safe_load((REPO / "ansible/site.yml").read_text())
+    assert [p["hosts"] for p in plays if "gateway_api" in p.get("roles", [])] == ["nbp"]
+    includes = [t.get("ansible.builtin.include_role") for p in yaml.safe_load((REPO / "ansible/verify-server.yml").read_text())
+                if p["hosts"] == "nbp" for t in p["tasks"] if "when" not in t]
+    assert {"name": "gateway_api", "tasks_from": "verify/main.yml"} in includes
+
+
+@pytest.mark.skipif("GATEWAY_API_CONTAINER_TEST" not in os.environ, reason="needs docker: set GATEWAY_API_CONTAINER_TEST=1")
+def test_the_role_turns_the_service_on_and_off_in_a_container():
+    """Nothing privileged: no systemd, so tests/gateway_api/systemctl stands in for it."""
+    setup = ("install -m 755 /repo/tests/gateway_api/systemctl /usr/local/bin/systemctl && apt-get -qq update && "
+             "apt-get -qq install -y python3 python3-apt curl openssh-client openssl sudo iproute2 >/run/apt.log && "
+             "pip install -q --root-user-action ignore ansible-core && "
+             "exec python3 /repo/tests/gateway_api/in_container.py")
+    done = subprocess.run(["docker", "run", "--rm", "--cpus", "2", "--memory", "4g", "-v", f"{REPO}:/repo:ro",
+                           "python:3.13-slim-trixie", "bash", "-c", setup], capture_output=True, text=True)
+    assert done.returncode == 0 and done.stdout.endswith("ALL AS EXPECTED\n"), done.stdout + done.stderr

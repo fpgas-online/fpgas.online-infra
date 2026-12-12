@@ -89,6 +89,8 @@ jobs:
         env:
           NFSROOT_PODMAN_TEST: "1"
           LEASE_LAB_TEST: "1"
+          # roles/gateway_api turned on and off in a docker container
+          GATEWAY_API_CONTAINER_TEST: "1"
           NFSROOT_GENERATION: tmp/nfsroot-watchdog/src/nfsroot-generation
         run: |
           set -euo pipefail
