@@ -1,6 +1,6 @@
 # Boot-time configuration
 
-**You operate the fleet and want to know what the boot files every welland Pi reads set, to understand or change one.** This is the root fpgas.online-infra builds (main, read 2026-10-07); the systemd units are on [Services on a Pi host](services.md).
+**You operate the fleet and want to know what the boot files every welland Pi reads set, to understand or change one.** This is the root fpgas.online-infra builds; the systemd units are on [Services on a Pi host](services.md).
 
 The firmware reads `config.txt` and `cmdline.txt` from the read-only TFTP root at every boot, so a root user
 can change the running Pi for one session but never across a reboot. `roles/fixpi/tasks/tweeks.yml` adds to the
@@ -36,24 +36,23 @@ Pi 5: on a Pi 5 the firmware maps `disable-wifi` to `disable-wifi-pi5` and `disa
 through `overlay_map.dtb`, so the same two lines disable both radios on both models (`disable-wifi`: a Pi 4
 disables `&mmc`/`&mmcnr`, a Pi 5 `&sdio2`; `disable-bt`: a Pi 4 `&bt`, a Pi 5 `&bluetooth`). `config.txt` is
 served from the read-only TFTP root, so the lines are applied at every boot: a user with root can bring a radio
-up for the life of a session, but never across a reboot (comment in `fixpi/tasks/tweeks.yml`, read 2026-10-07).
+up for the life of a session, but never across a reboot.
 
-**Full power.** Every Pi boots with the setting that lets its USB ports draw their full current, on every port (Tim, 18 Oct 2026: "make sure that the
-rpi devices are booting on all ports with proper configuration which enables full power mode"). A Pi 5 gives its
-USB ports 600 mA unless its supply says it can give 5 A or `config.txt` forces the high limit; `usb_max_current_enable=1`
-forces 1.6 A. Raspberry Pi's documentation: "The high level is automatically enabled if the power supply claims 5A
-max-current OR `usb_max_current_enable=1` is forced in `config.txt`" (`configuration/reference.adoc`, `/chosen/power`).
-The other way, `PSU_MAX_CURRENT=5000`, is a setting in the bootloader EEPROM ("Raspberry Pi 5 only. If set, this
-property instructions the firmware to skip USB power-delivery negotiation and assume that it is connected to a power
-supply with the given current rating", `raspberry-pi/eeprom-bootloader.adoc`), and the fleet's EEPROMs are
-write-protected, so it is not used. A Pi 3B+ or a Pi 4 gives its USB ports 1.2 A with no setting (the power supply
-table in `raspberry-pi/power-supplies.adoc`), so nothing is set for them. On a Pi 5, `vcgencmd get_config
-usb_max_current_enable` and `/proc/device-tree/chosen/power/usb_max_current_enable` say which limit the boot set.
+**Full power.** On a Pi 5 `usb_max_current_enable=1` lets the USB ports draw 1.6 A between them. Without it the limit
+is 600 mA, unless the power supply says it can give 5 A
+([Raspberry Pi's power supply documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply)).
+The other way to set it, `PSU_MAX_CURRENT` in the bootloader EEPROM, is closed: the fleet's EEPROMs are locked.
+A Pi 3B+ or a Pi 4 gives its USB ports 1.2 A with no setting, so nothing is set for them.
+
+The setting raises the ports' limit, not what the PoE HAT can supply. A USB load near 1.6 A can pull the Pi's supply
+down. On the Pi, these say which limit is set and whether the supply dropped:
+
+| Command | What it says |
+| --- | --- |
+| `vcgencmd get_config usb_max_current_enable` | `1`: the 1.6 A limit was set at this boot |
+| `vcgencmd get_throttled` | bit 0 is set during an under-voltage; bit 16 is set if one happened since the boot |
+
 `verify-server.yml` checks the line in the served `config.txt`.
-These are the limits of the ports, not what the supply can give: Raspberry Pi pairs the Pi 5's 1.6 A with a 5 A
-supply, and a fleet Pi takes its power from a PoE HAT, which is not one. Forcing the high limit means a USB load near
-1.6 A could pull the Pi's supply down (an under-voltage); the fleet's boards draw far less. `vcgencmd get_throttled`
-on a Pi with its boards running says whether that happened (bit 0: under-voltage now; bit 16: since boot).
 
 **USB-C gadget mode.** `dtoverlay=dwc2,dr_mode=peripheral` is applied on the Pi 4 and Pi 5 only. Their USB-C
 port is a dwc2 OTG controller that the firmware leaves in host mode; in peripheral mode a laptop on that port
@@ -68,7 +67,7 @@ problem, on the theory that PoE power was marginal, and it may have helped a lit
 fails with a camera error at 250 or at
 anything below 500, and `core_freq=500` fixed that. The note ends undecided: 500 might bring the PoE boot
 problem back, or the PoE problem might never have been real. The decision whether to set `core_freq=500` is
-therefore still open, and one of the two failure modes stays possible either way (`TECHDEBT.md`, read 2026-10-07).
+therefore still open, and one of the two failure modes stays possible either way (`TECHDEBT.md`).
 
 **Edits to the root itself.** `tweeks.yml` also edits the root, mostly to stop units failing where nobody can
 see them. It deletes `console-setup.service` from `multi-user.target.wants` (a failed console-setup on every
