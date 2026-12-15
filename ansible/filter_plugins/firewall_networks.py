@@ -1,4 +1,4 @@
-"""The networks of the firewall's boards' chains (roles/firewall)."""
+"""The networks of the firewall's boards' chains, and what verify reads from them as loaded (roles/firewall)."""
 
 import ipaddress
 import re
@@ -25,6 +25,63 @@ def firewall_with_ipv4_forms(networks):
     return list(networks) + derived
 
 
+_RULE = re.compile(r"(?:(?P<family>ip6?) (?P<field>[sd])addr (?P<not>!= )?(?P<network>\S+)|meta nfproto (?P<proto>ipv[46]))"
+                   r" (?P<counter>counter packets \d+ bytes \d+ )?(?P<verdict>accept|drop|return|reject)"
+                   r"(?: with icmpv?6? port-unreachable)?")
+
+
+def _text(rule):
+    match, counter, verdict = rule
+    return f"{match} {'counter ' if counter else ''}{verdict}"
+
+
+def _network(family, text):
+    network = ipaddress.ip_network(text, strict=False)
+    if network.version != (6 if family == "ip6" else 4):
+        raise ValueError(f"{text} is not an {family} network")
+    return f"{family} {network}"
+
+
+def firewall_chain_problems(listed, chain, boards4, boards6, networks, exceptions):
+    """What differs between a loaded boards' chain, as `nft list chain` prints it line by line, and the rules it
+    must have, in order; an empty list when they agree.
+
+    boards_to_uplink: drop a source that is not the boards' (IPv6 dropped whole when the boards have none),
+    return the reachable blocks inside the private ones, reject a private destination with a counter.
+    uplink_to_boards: the same with source and destination exchanged, and drop for reject."""
+    own, field, refusal = {"boards_to_uplink": ("s", "d", "reject"), "uplink_to_boards": ("d", "s", "drop")}[chain]
+    expected = [(f"{_network('ip', boards4).replace(' ', f' {own}addr != ')}", True, "drop")]
+    if boards6:
+        expected.append((f"{_network('ip6', boards6).replace(' ', f' {own}addr != ')}", True, "drop"))
+    else:
+        expected.append(("meta nfproto ipv6", True, "drop"))
+    for names, counter, verdict in ((exceptions, False, "return"), (networks, True, refusal)):
+        for name in names:
+            family = "ip6" if ":" in name else "ip"
+            expected.append((_network(family, name).replace(" ", f" {field}addr "), counter, verdict))
+
+    loaded, problems = [], []
+    for line in (line.strip() for line in listed):
+        if not line or line == "}" or re.fullmatch(r"(table|chain) .* \{", line):
+            continue
+        match = _RULE.fullmatch(line)
+        if not match:
+            problems.append(f"a rule verify cannot read: {line}")
+            continue
+        if match["proto"]:
+            matched = f"meta nfproto {match['proto']}"
+        else:
+            family, network = _network(match["family"], match["network"]).split(" ")
+            matched = f"{family} {match['field']}addr {match['not'] or ''}{network}"
+        loaded.append((matched, bool(match["counter"]), match["verdict"]))
+
+    problems += [f"missing: {_text(rule)}" for rule in expected if rule not in loaded]
+    problems += [f"not expected: {_text(rule)}" for rule in loaded if rule not in expected]
+    if not problems and loaded != expected:
+        problems.append("the rules are out of order: " + "; ".join(map(_text, loaded)))
+    return problems
+
+
 class FilterModule:
     def filters(self):
-        return {"firewall_with_ipv4_forms": firewall_with_ipv4_forms}
+        return {"firewall_with_ipv4_forms": firewall_with_ipv4_forms, "firewall_chain_problems": firewall_chain_problems}

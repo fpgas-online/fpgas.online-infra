@@ -17,6 +17,8 @@ tests fail if, in either form:
   - the role's list of private networks, or of the reachable blocks inside
     them, differs from the registries, or the NAT64 and 6to4 forms of the
     private IPv4 blocks are not refused,
+  - a rendered form is not one nft accepts (`nft -c`, in a namespace of its
+    own, so no privilege is needed),
   - a board reaches a private destination beyond the uplink, or the refusal
     stops being an immediate `reject` with a counter,
   - a packet leaves for the uplink with a source that is not one of the
@@ -28,7 +30,7 @@ tests fail if, in either form:
   - the internet, or a board's forwarded port, stops working,
   - a rule of the gateway's own input or output, or the masquerade, matches on
     the private list,
-  - verify stops checking the loaded rules.
+  - verify stops checking the loaded rules, as nft lists them, rule by rule.
 """
 
 import csv
@@ -37,6 +39,7 @@ import io
 import ipaddress
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -384,6 +387,194 @@ def test_the_rules_are_in_order_and_every_refusal_counts(form):
     for name, kind, verdict in (("boards_to_uplink", "daddr", "reject"), ("uplink_to_boards", "saddr", "drop")):
         found = [r for r in _chain(text, name) if re.fullmatch(rf"ip6? {kind} [^!\s]\S* counter {verdict}", r)]
         assert len(found) == len(private), name
+
+
+NFT = shutil.which("nft", path=f"{os.environ['PATH']}:/usr/sbin:/sbin")
+needs_nft = pytest.mark.skipif(
+    NFT is None, reason="NFT IS NOT INSTALLED: the rendered rules are not checked by nft (apt install nftables)")
+
+
+def _in_namespace(script: str, tmp_path: Path) -> subprocess.CompletedProcess:
+    """Run a shell script as root of a user and network namespace of its own: nft works there without privilege,
+    and nothing it loads reaches this machine's own rules."""
+    return subprocess.run(["unshare", "--user", "--map-root-user", "--net", "sh", "-euc", script, "sh", NFT],
+                          cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_flush_ruleset_is_a_line_of_its_own(form):
+    assert "flush ruleset" in _render(form).splitlines()
+
+
+@needs_nft
+@pytest.mark.parametrize("form", FORMS)
+def test_nft_accepts_the_rendered_rules(tmp_path, form):
+    (tmp_path / "rules.nft").write_text(_render(form))
+    result = _in_namespace('"$1" -c -f rules.nft', tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _loaded(tmp_path: Path, text: str) -> None:
+    """Load the rules into nft in a namespace and write each chain verify reads as nft lists it."""
+    (tmp_path / "rules.nft").write_text(text)
+    chains = ("forward", "boards_to_uplink", "uplink_to_boards")
+    script = '"$1" -f rules.nft\n' + "".join(f'"$1" list chain inet filter {n} > {n}\n' for n in chains)
+    result = _in_namespace(script, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _run_verify(tmp_path: Path, form: str, text: str | None = None, loaded: bool = True) -> tuple[int, str]:
+    """Run verify's tasks from "Get the loaded forward chain" on, with a stand-in for nft that prints the chains
+    as the real nft listed them after loading these rules (the role's own unless text says otherwise). A chain
+    nft did not list is missing, as on a gateway that was not converged."""
+    tasks = yaml.safe_load((ROLE / "tasks/verify/main.yml").read_text())
+    first = [t["name"] for t in tasks].index("Get the loaded forward chain")
+    if loaded:
+        _loaded(tmp_path, _render(form) if text is None else text)
+    nft = tmp_path / "nft"
+    nft.write_text(f'#!/bin/sh\n[ "$1 $2 $3 $4" = "list chain inet filter" ] && [ -s "{tmp_path}/$5" ] && '
+                   f'exec cat "{tmp_path}/$5"\necho "Error: No such file or directory" >&2\nexit 1\n')
+    nft.chmod(0o755)
+    playbook = tmp_path / "play.yml"
+    playbook.write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
+                                         "vars": {**DEFAULTS, **COMMON, **FORMS[form]},
+                                         "tasks": tasks[first:]}]))
+    (tmp_path / "ansible.cfg").write_text("[defaults]\n")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", ANSIBLE_CONFIG=str(tmp_path / "ansible.cfg"),
+               ANSIBLE_NOCOLOR="1", ANSIBLE_FILTER_PLUGINS=str(REPO / "ansible/filter_plugins"),
+               ANSIBLE_STDOUT_CALLBACK="ansible.builtin.default", ANSIBLE_LOCALHOST_WARNING="False",
+               ANSIBLE_INVENTORY_UNPARSED_WARNING="False")
+    result = subprocess.run(["ansible-playbook", "-i", "localhost,", str(playbook)], env=env, cwd=tmp_path,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return result.returncode, result.stdout + result.stderr
+
+
+def _edit(form: str, chain: str, old: str, new: str) -> str:
+    """The role's rules with one line of one chain changed (removed when new is empty)."""
+    text = _render(form)
+    start = text.index(f"chain {chain} {{")
+    end = text.index("\n  }\n", start)
+    body = text[start:end]
+    assert body.count(old) == 1, (chain, old)
+    return text[:start] + body.replace(old, new) + text[end:]
+
+
+@needs_nft
+@pytest.mark.parametrize("form", FORMS)
+def test_verify_accepts_the_rules_the_role_writes(tmp_path, form):
+    rc, output = _run_verify(tmp_path, form)
+    assert rc == 0, output
+
+
+@needs_nft
+@pytest.mark.parametrize("form", FORMS)
+def test_verify_refuses_a_misplaced_jump(tmp_path, form):
+    text = _render(form)
+    rules = _chain(text, "forward")
+    to_uplink, from_uplink = (next(f"    {r};\n" for r in rules if r.endswith(f"jump {n}"))
+                              for n in ("boards_to_uplink", "uplink_to_boards"))
+    established = "    ct state established,related counter accept;\n"
+    assert text.count(established) == 1 and text.count(to_uplink + from_uplink) == 1
+    for wrong in (text.replace(established, established + "    ct status dnat counter accept;\n"),
+                  text.replace(to_uplink, ""), text.replace(from_uplink, ""),
+                  text.replace(to_uplink + from_uplink, from_uplink + to_uplink)):
+        assert wrong != text
+        rc, output = _run_verify(tmp_path, form, wrong)
+        assert rc != 0 and "directly after its `ct state established,related` accept" in output, output
+
+
+LAST4, LAST6 = (next(n for n in reversed(DEFAULTS["firewall_private_networks"]) if (":" in n) == v6)
+                for v6 in (False, True))
+# What a change to one rule of a loaded chain must make verify say. (form or None for both, chain, the rule as
+# the template writes it, what replaces it, what verify reports.)
+VERIFY_CASES = [
+    (None, "boards_to_uplink", f"ip daddr {LAST4} counter reject;", "", f"missing: ip daddr {LAST4} counter reject"),
+    (None, "uplink_to_boards", f"ip saddr {LAST4} counter drop;", "", f"missing: ip saddr {LAST4} counter drop"),
+    ("with switches", "boards_to_uplink", f"ip6 daddr {LAST6} counter reject;", "",
+     f"missing: ip6 daddr {LAST6} counter reject"),
+    # the direction
+    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter reject;", "ip saddr 10.0.0.0/8 counter reject;",
+     "not expected: ip saddr 10.0.0.0/8 counter reject"),
+    (None, "uplink_to_boards", "ip saddr 10.0.0.0/8 counter drop;", "ip daddr 10.0.0.0/8 counter drop;",
+     "not expected: ip daddr 10.0.0.0/8 counter drop"),
+    # the verdict and the counter
+    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter reject;", "ip daddr 10.0.0.0/8 counter accept;",
+     "not expected: ip daddr 10.0.0.0/8 counter accept"),
+    (None, "uplink_to_boards", "ip saddr 10.0.0.0/8 counter drop;", "ip saddr 10.0.0.0/8 counter accept;",
+     "not expected: ip saddr 10.0.0.0/8 counter accept"),
+    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter reject;", "ip daddr 10.0.0.0/8 reject;",
+     "not expected: ip daddr 10.0.0.0/8 reject"),
+    # the source and destination checks
+    ("with switches", "boards_to_uplink", "ip saddr != 10.21.0.0/16 counter drop;", "",
+     "missing: ip saddr != 10.21.0.0/16 counter drop"),
+    ("with switches", "uplink_to_boards", "ip6 daddr != 2001:db8:a137:2100::/56 counter drop;", "",
+     "missing: ip6 daddr != 2001:db8:a137:2100::/56 counter drop"),
+    ("with switches", "boards_to_uplink", "ip saddr != 10.21.0.0/16 counter drop;",
+     "ip saddr != 10.0.0.0/8 counter drop;", "not expected: ip saddr != 10.0.0.0/8 counter drop"),
+    ("without switches", "boards_to_uplink", "ip saddr != 10.21.0.1/24 counter drop;", "",
+     "missing: ip saddr != 10.21.0.0/24 counter drop"),
+    # the legacy form's IPv6 drop
+    ("without switches", "boards_to_uplink", "meta nfproto ipv6 counter drop;", "",
+     "missing: meta nfproto ipv6 counter drop"),
+    ("without switches", "uplink_to_boards", "meta nfproto ipv6 counter drop;", "",
+     "missing: meta nfproto ipv6 counter drop"),
+    # the returns of the reachable blocks
+    (None, "boards_to_uplink", "ip daddr 192.0.0.9/32 return;", "", "missing: ip daddr 192.0.0.9/32 return"),
+    (None, "uplink_to_boards", "ip saddr 192.0.0.10/32 return;", "ip saddr 192.0.0.10/32 counter drop;",
+     "missing: ip saddr 192.0.0.10/32 return"),
+    # a derived NAT64 form
+    (None, "boards_to_uplink", "ip6 daddr 64:ff9b::a00:0/104 counter reject;", "",
+     "missing: ip6 daddr 64:ff9b::a00:0/104 counter reject"),
+]
+
+
+@needs_nft
+@pytest.mark.parametrize("form, chain, old, new, said",
+                         [(form, *case[1:]) for case in VERIFY_CASES for form in FORMS if case[0] in (None, form)],
+                         ids=[f"{form}: {case[1]}: {case[2]} -> {case[3] or 'removed'}"
+                              for case in VERIFY_CASES for form in FORMS if case[0] in (None, form)])
+def test_verify_says_what_differs(tmp_path, form, chain, old, new, said):
+    rc, output = _run_verify(tmp_path, form, _edit(form, chain, old, new))
+    assert rc != 0 and f"The loaded chain {chain} differs from the rules the role writes" in output, output
+    assert said in output, output
+
+
+@needs_nft
+@pytest.mark.parametrize("form", FORMS)
+def test_verify_refuses_rules_out_of_order(tmp_path, form):
+    """A return after the refusal that covers it no longer returns."""
+    text = _edit(form, "boards_to_uplink", "ip daddr 192.0.0.9/32 return;\n", "").replace(
+        "    ip daddr 192.0.0.0/24 counter reject;\n",
+        "    ip daddr 192.0.0.0/24 counter reject;\n    ip daddr 192.0.0.9/32 return;\n", 1)
+    rc, output = _run_verify(tmp_path, form, text)
+    assert rc != 0 and "the rules are out of order" in output, output
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_verify_on_a_gateway_not_converged_says_so(tmp_path, form):
+    """No chain loaded at all: verify names the cause instead of failing on nft's own error."""
+    rc, output = _run_verify(tmp_path, form, loaded=False)
+    assert rc != 0 and "Converge this gateway with the firewall role first" in output, output
+    assert "Error: No such file or directory" in output, output
+
+
+def test_verify_reads_addresses_as_nft_lists_them():
+    """nft leaves /32 (IPv4) and /128 off, writes the IPv4 of ::ffff:0:0/96 in dotted form, and adds the ICMP
+    type to a reject; a /32 written in full is the same network."""
+    problems = _filters("firewall_networks")["firewall_chain_problems"]
+    listed = ["table inet filter {", "\tchain boards_to_uplink {",
+              "\t\tip saddr != 10.21.0.0/16 counter packets 0 bytes 0 drop",
+              "\t\tmeta nfproto ipv6 counter packets 5 bytes 400 drop",
+              "\t\tip daddr 192.0.0.9 return",
+              "\t\tip6 daddr 2001:1::1 return",
+              "\t\tip daddr 192.88.99.2 counter packets 0 bytes 0 reject with icmp port-unreachable",
+              "\t\tip6 daddr ::ffff:0.0.0.0/96 counter packets 0 bytes 0 reject with icmpv6 port-unreachable",
+              "\t}", "}"]
+    assert problems(listed, "boards_to_uplink", "10.21.0.7/16", "", ["192.88.99.2/32", "::ffff:0:0/96"],
+                    ["192.0.0.9/32", "2001:1::1/128"]) == []
+    assert problems(listed + ["\t\tip daddr 8.8.8.8 counter packets 0 bytes 0 log"], "boards_to_uplink",
+                    "10.21.0.0/16", "", ["192.88.99.2/32", "::ffff:0:0/96"], ["192.0.0.9/32", "2001:1::1/128"]) == [
+        "a rule verify cannot read: ip daddr 8.8.8.8 counter packets 0 bytes 0 log"]
 
 
 def _vault(loader, node):
