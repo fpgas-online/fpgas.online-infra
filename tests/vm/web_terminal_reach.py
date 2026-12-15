@@ -14,6 +14,7 @@ port 22 and answer nginx on loopback, and refuses everything else at once. Two c
 
 import json
 import shlex
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -27,6 +28,11 @@ UPLINK_HOST = "10.0.2.2"
 # pib_network6_base in tests/inventory/host_vars/test-vm.yml: the Pi's address in switch 1's /64
 # (port_vlan_map's ip6), and eth-local's own address (the template's {{ pib_network6_base }}00::1).
 PI_IPV6 = "[2001:db8:a137:2101::1]:22"
+# The Pi's name, which the gateway's dnsmasq answers itself (roles/pxe ports.conf.j2's host-record,
+# <hostname>.<pib_domain>), so the query needs nothing beyond the gateway.
+PI_NAME = "pi-sw1-p1.test.fpgas.online"
+# How long to wait for the Pi's IPv6 address to answer before the checks.
+PI_IPV6_WAIT = 60.0
 GATEWAY_IPV6 = "[2001:db8:a137:2100::1]:22"
 
 
@@ -41,7 +47,7 @@ def refused_targets(ssh_port: int) -> dict[str, str]:
         "10.0.2.15:22": "the gateway's uplink address",
         GATEWAY_IPV6: "the gateway's eth-local IPv6 address",
         PI_IPV6: "the Pi's ssh over IPv6",
-        "udp:127.0.0.1:53": "the gateway's DNS over UDP",
+        f"udp:{PI_NAME}@127.0.0.1:53": "the gateway's DNS over UDP",
     }
 
 
@@ -148,8 +154,31 @@ def judge_web(output: str, ssh_port: int) -> list[str]:
     return problems
 
 
+def wait_for_pi_ipv6(server_run: Callable[[str], str], timeout: float = PI_IPV6_WAIT,
+                     clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Wait until the Pi's ssh answers over IPv6 for OTHER_USER: its IPv6 address may come up after its IPv4 one.
+    False, with every attempt printed, when it has not within `timeout` seconds."""
+    deadline = clock() + timeout
+    seen = []
+    while True:
+        out = server_run(probe_command(OTHER_USER, [PI_IPV6]))
+        seen.append(out.strip())
+        try:
+            if out.startswith("rc=0\n") and parse(out).get(PI_IPV6, ("missing", 0))[0] == "connected":
+                return True
+        except ValueError:
+            pass
+        if clock() >= deadline:
+            print(f"ERROR: the Pi's ssh at {PI_IPV6} did not answer {OTHER_USER} within {timeout} s. Seen:\n"
+                  + "\n".join(seen))
+            return False
+        sleep(5)
+
+
 def check(server_run: Callable[[str], str], domain: str, pi_password: str, ssh_port: int) -> bool:
     """Both checks; prints what it found and every problem. True when there is none."""
+    if not wait_for_pi_ipv6(server_run):
+        return False
     refused = refused_targets(ssh_port)
     targets = [PI, *refused]
     other_out = server_run(probe_command(OTHER_USER, targets))

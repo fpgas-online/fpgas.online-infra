@@ -40,24 +40,51 @@ def test_the_probe_tells_a_connection_from_a_refusal():
     assert results[targets[1]][1] < reach.REFUSED_WITHIN
 
 
-def test_the_probe_tells_an_answered_udp_query_from_a_refused_one():
+def _question(query: bytes) -> str:
+    labels, i = [], 12
+    while query[i]:
+        labels.append(query[i + 1:i + 1 + query[i]].decode())
+        i += 1 + query[i]
+    return ".".join(labels)
+
+
+def test_the_probe_asks_for_the_name_given():
+    from tests.vm import connect_probe
+    query = connect_probe.dns_query(reach.PI_NAME)
+    assert _question(query) == reach.PI_NAME
+    assert query[-4:] == bytes.fromhex("00010001")  # A, IN
+
+
+def _dns_server(sock, names: dict[str, int], replies: int):
+    """Answer `replies` queries: rcode 0 with names[name] answers, or NXDOMAIN for a name not in it."""
+    def serve():
+        for _ in range(replies):
+            query, peer = sock.recvfrom(4096)
+            name = _question(query)
+            flags, answers = (b"\x81\x80", names[name]) if name in names else (b"\x81\x83", 0)
+            sock.sendto(query[:2] + flags + query[4:6] + answers.to_bytes(2, "big") + query[8:], peer)
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_the_probe_tells_an_answered_udp_query_from_an_empty_or_refused_one():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, \
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as closed:
         server.bind(("127.0.0.1", 0))
         closed.bind(("127.0.0.1", 0))
-        answered = f"udp:127.0.0.1:{server.getsockname()[1]}"
-        refused = f"udp:127.0.0.1:{closed.getsockname()[1]}"
+        port = server.getsockname()[1]
+        answered = f"udp:{reach.PI_NAME}@127.0.0.1:{port}"
+        empty = f"udp:empty.example@127.0.0.1:{port}"
+        unknown = f"udp:unknown.example@127.0.0.1:{port}"
+        refused = f"udp:{reach.PI_NAME}@127.0.0.1:{closed.getsockname()[1]}"
         closed.close()
-
-        def answer():
-            data, peer = server.recvfrom(4096)
-            server.sendto(data, peer)
-
-        thread = threading.Thread(target=answer, daemon=True)
-        thread.start()
-        results = _run_probe([answered, refused])
+        thread = _dns_server(server, {reach.PI_NAME: 1, "empty.example": 0}, 3)
+        results = _run_probe([answered, empty, unknown, refused])
         thread.join(5)
     assert results[answered][0] == "answered"
+    assert results[empty][0] == "no-answer"
+    assert results[unknown][0] == "rcode3"
     assert results[refused][0] == "ECONNREFUSED"
     assert results[refused][1] < reach.REFUSED_WITHIN
 
@@ -86,7 +113,9 @@ def _web_user_as_wanted() -> dict[str, tuple[str, float]]:
 
 
 def test_the_targets_cover_udp_and_ipv6_beyond_loopback():
-    assert any(t.startswith("udp:") for t in REFUSED)
+    # The DNS query is for a name the gateway answers itself (the Pi's host-record), not one it forwards.
+    assert f"udp:{reach.PI_NAME}@127.0.0.1:53" in REFUSED
+    assert reach.PI_NAME.startswith("pi-sw1-p1.")
     assert reach.PI_IPV6 in REFUSED and reach.GATEWAY_IPV6 in REFUSED
 
 
@@ -189,3 +218,47 @@ def test_the_vm_test_runs_the_check_once_the_pi_is_up():
     call = source.index("web_terminal_reach.check(")
     assert source.index("pi.wait_for_ssh(") < call
     assert "SSH_PORT" in source[call:call + 300]
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _ipv6_answers(outcomes: list[str]):
+    calls = []
+
+    def server_run(cmd: str) -> str:
+        assert f"sudo -u {reach.OTHER_USER} " in cmd and reach.PI_IPV6 in cmd
+        outcome = outcomes[min(len(calls), len(outcomes) - 1)]
+        calls.append(cmd)
+        return f"rc=0\n{reach.PI_IPV6} {outcome} 0.010\n"
+    return server_run, calls
+
+
+def test_the_check_waits_for_the_pi_s_ipv6_address():
+    server_run, calls = _ipv6_answers(["ENETUNREACH", "EHOSTUNREACH", "connected"])
+    clock = _Clock()
+    assert reach.wait_for_pi_ipv6(server_run, clock=clock, sleep=clock.sleep)
+    assert len(calls) == 3
+
+
+def test_the_wait_for_the_pi_s_ipv6_address_ends_and_says_what_it_saw(capsys):
+    server_run, calls = _ipv6_answers(["EHOSTUNREACH"])
+    clock = _Clock()
+    assert not reach.wait_for_pi_ipv6(server_run, timeout=60, clock=clock, sleep=clock.sleep)
+    assert clock.now <= 65 and len(calls) > 1
+    assert "EHOSTUNREACH" in capsys.readouterr().out
+
+
+def test_the_check_runs_nothing_more_when_the_pi_s_ipv6_address_never_answers(monkeypatch):
+    monkeypatch.setattr(reach, "wait_for_pi_ipv6", lambda server_run: False)
+    ran = []
+    assert not reach.check(ran.append, "test.fpgas.online", "pw", SSH_PORT)
+    assert ran == []
