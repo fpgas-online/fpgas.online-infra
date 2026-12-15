@@ -1,9 +1,23 @@
 # Ansible managed -- fpgas.online fleet broker
-listener 1883 {{ eth_local_address | default('10.21.0.1') }}
+# Each listener has its own security settings: what may connect where, and
+# what it may do (site issue 258).
+per_listener_settings true
 persistence true
-# Anonymous on the LAN listener (resolved D-4): per-port VLAN isolation +
-# the firewall are the trust boundary; sensors2mqtt shares this listener.
+
+# The gateway's own services: the site's fleet consumer, the switch poller,
+# the lease and netboot publishers, the checks. Nothing outside the gateway
+# reaches 127.0.0.1, so this listener needs no rules of its own.
+listener 1883 127.0.0.1
 allow_anonymous true
+
+# The Pis. Anonymous (resolved D-4): no Pi holds a secret, since every Pi
+# runs the same root. They may only publish their own site's Pi records and
+# may read nothing (roles/mqtt/templates/fpgas-fleet.acl.j2). Which Pi a
+# record is from cannot be told on this listener: that needs a listener for
+# each port (scratch plan port-prefix-rollout.md, site issue 246).
+listener 1883 {{ eth_local_address | default('10.21.0.1') }}
+allow_anonymous true
+acl_file /etc/mosquitto/fpgas-fleet.acl
 
 # all.fpgas.online fan-out (D-1: config-ready only; enable when the
 # aggregator exists -- the bridge authenticates OUTBOUND over TLS, so

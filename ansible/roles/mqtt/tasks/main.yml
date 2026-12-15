@@ -1,10 +1,11 @@
 ---
 # Per-site MQTT broker for fleet self-registration (docs/superpowers/specs/
-# 2026-08-31-fleet-self-registration-design.md). The LAN listener is
-# anonymous (resolved D-4): per-port VLAN isolation + the firewall are the
-# trust boundary, and the firewall's internal_networks chain already
-# accepts 10.21.0.0/16 so no new rule is needed. sensors2mqtt shares this
-# broker. Everything is guarded by fleet_broker at the play level.
+# 2026-08-31-fleet-self-registration-design.md). Two listeners (site issue
+# 258): one on 127.0.0.1 for the gateway's own services, and the Pis' on
+# eth_local_address. The Pis' is anonymous (resolved D-4) but may only
+# publish its site's Pi records (the ACL below); the firewall's
+# internal_networks chain already accepts 10.21.0.0/16 so no new rule is
+# needed. Everything is guarded by fleet_broker at the play level.
 # update_cache: the server's lists can be weeks old (nothing else on the
 # gateway refreshes them), and an old list names superseded pool files --
 # the first welland converge failed fetching libcjson1 after a security
@@ -15,6 +16,15 @@
     state: present
     update_cache: true
     cache_valid_time: 86400
+
+- name: What the Pis may do on their listener
+  ansible.builtin.template:
+    src: fpgas-fleet.acl.j2
+    dest: /etc/mosquitto/fpgas-fleet.acl
+    owner: root
+    group: mosquitto
+    mode: "0640"
+  notify: Restart mosquitto
 
 - name: Fleet broker config
   ansible.builtin.template:

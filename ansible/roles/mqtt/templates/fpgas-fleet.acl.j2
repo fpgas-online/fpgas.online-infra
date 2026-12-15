@@ -1,0 +1,7 @@
+# Ansible managed -- fpgas.online fleet broker, the Pis' listener (site issue 258).
+# Lines before any "user" line hold for anonymous clients, which every Pi is.
+# A Pi publishes its registration, status (and its will) and events under
+# fpgas/<site>/pi/<serial>/ and subscribes to nothing. It may not read, so it
+# cannot see other Pis' records or the gateway's, and it may not publish the
+# gateway's records (fpgas/<site>/gw/...).
+topic write fpgas/{{ fleet_site }}/pi/#
