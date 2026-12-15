@@ -1,11 +1,12 @@
 ---
 # Per-site MQTT broker for fleet self-registration (docs/superpowers/specs/
-# 2026-08-31-fleet-self-registration-design.md). Two listeners (site issue
-# 258): one on 127.0.0.1 for the gateway's own services, and the Pis' on
-# eth_local_address. The Pis' is anonymous (resolved D-4) but may only
-# publish its site's Pi records (the ACL below); the firewall's
-# internal_networks chain already accepts 10.21.0.0/16 so no new rule is
-# needed. Everything is guarded by fleet_broker at the play level.
+# 2026-08-31-fleet-self-registration-design.md). One listener, on
+# eth_local_address; the firewall's internal_networks chain already accepts
+# 10.21.0.0/16 so no new rule is needed. Who may do what (site issue 258):
+# the Pis connect anonymously (resolved D-4: no Pi holds a secret, every Pi
+# runs the same root) and may only publish their site's Pi records; the
+# gateway's own services log in (roles/mqtt_credentials) and may do
+# everything. Everything is guarded by fleet_broker at the play level.
 # update_cache: the server's lists can be weeks old (nothing else on the
 # gateway refreshes them), and an old list names superseded pool files --
 # the first welland converge failed fetching libcjson1 after a security
@@ -17,7 +18,42 @@
     update_cache: true
     cache_valid_time: 86400
 
-- name: What the Pis may do on their listener
+- name: The gateway services' login
+  ansible.builtin.include_role:
+    name: mqtt_credentials
+
+# mosquitto keeps only a hash. The file is made again when it is missing or
+# older than the password (a password removed and made anew); otherwise it is
+# left alone, since every hashing gives a new salt.
+- name: Look at the password and the broker's password file
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ mqtt_credentials_dir }}/password"
+    - /etc/mosquitto/fpgas-fleet.passwd
+  register: mqtt_passwd_stat
+
+- name: The broker's password file, in clear for the moment
+  ansible.builtin.copy:
+    dest: /etc/mosquitto/fpgas-fleet.passwd
+    content: "{{ mqtt_credentials_user }}:{{ mqtt_credentials_password }}\n"
+    owner: mosquitto
+    group: mosquitto
+    mode: "0600"
+  when: >-
+    not mqtt_passwd_stat.results[1].stat.exists
+    or mqtt_passwd_stat.results[1].stat.mtime < mqtt_passwd_stat.results[0].stat.mtime
+  register: mqtt_passwd_clear
+  no_log: true
+
+- name: Hash the broker's password file
+  ansible.builtin.command:
+    cmd: mosquitto_passwd -U /etc/mosquitto/fpgas-fleet.passwd
+  when: mqtt_passwd_clear is changed
+  changed_when: true
+  notify: Restart mosquitto
+
+- name: What anonymous clients (the Pis) and the gateway's login may do
   ansible.builtin.template:
     src: fpgas-fleet.acl.j2
     dest: /etc/mosquitto/fpgas-fleet.acl

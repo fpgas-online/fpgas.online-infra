@@ -33,15 +33,19 @@
     state: directory
     mode: "0755"
 
-# The broker's listener for the gateway's own services (roles/mqtt): the Pis' listener on eth_local_address lets an
-# anonymous client publish only Pi records, so the gateway's records go in on 127.0.0.1 (site issue 258).
+# The broker lets an anonymous client publish only Pi records (roles/mqtt, site issue 258): the publishers log in, with
+# the options file mosquitto_pub reads (roles/mqtt_credentials). This play runs before the broker's own role.
+- name: The gateway services' broker login
+  ansible.builtin.include_role:
+    name: mqtt_credentials
+
 - name: Where the lease records go
   ansible.builtin.copy:
     dest: /etc/fpgas/lease-events.conf
     content: |
       # Managed by ansible (fpgas.online-infra, pxe role): read by fpgas-gateway-publish and fpgas-release-port-lease.
       site={{ fleet_site }}
-      broker=127.0.0.1
+      broker={{ eth_local_address }}
     mode: "0644"
   notify: Restart fpgas-gateway-publish
 
