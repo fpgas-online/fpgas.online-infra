@@ -1,4 +1,5 @@
-"""The Pi root tells fpgas-verify it runs on the fleet: /etc/fpgas-verify/fleet.ini with publish = on.
+"""The Pi root tells fpgas-verify it runs on the fleet: /etc/fpgas-verify/fleet.ini with publish and the
+power-cycle check on.
 
 fpgas-verify (fpgas.online-test-designs, verify/src/fpgas_online_verify/config.py) reads every *.ini in
 /etc/fpgas-verify with configparser and takes keys from the [verify] section. A release that publishes
@@ -26,7 +27,7 @@ def test_the_file_sets_nothing_else():
     parser = configparser.ConfigParser()
     parser.read(INI)
     assert parser.sections() == ["verify"]
-    assert dict(parser["verify"]) == {"publish": "on"}
+    assert dict(parser["verify"]) == {"publish": "on", "power-cycle-check": "on"}
 
 
 def test_the_role_installs_it_where_fpgas_verify_looks_before_enabling_the_check():
@@ -45,5 +46,8 @@ def test_the_built_root_is_checked_for_it():
     tasks = {t["name"]: t for play in plays for t in play.get("tasks", [])}
     check = tasks["Assert the root tells the FPGA boot check to publish its result"]
     assert check["ansible.builtin.assert"]["that"] == 'verify_pi_fpga_verify_publish.value == "on"'
+    check = tasks["Assert the root turns the Acorn's power-cycle check on"]
+    assert check["ansible.builtin.assert"]["that"] == 'verify_pi_fpga_verify_power_cycle.value == "on"'
     collector = tasks["Collect the Pi's state"]["vars"]["verify_pi_collector"]
     assert 'ini_value("/etc/fpgas-verify/fleet.ini", "verify", "publish")' in collector
+    assert 'ini_value("/etc/fpgas-verify/fleet.ini", "verify", "power-cycle-check")' in collector
