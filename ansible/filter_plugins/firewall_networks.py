@@ -25,6 +25,25 @@ def firewall_with_ipv4_forms(networks):
     return list(networks) + derived
 
 
+def firewall_switch_addresses(switches, switch, family, networks=()):
+    """Every address and network of one family (4 or 6) that the inventory names for the fleet's switches: the
+    management networks, then `mgmt_host` and `mgmt_host6` of each entry of `switches` and `host` of the older
+    `switch` block, in order, once each. A name that is not an address fails: the set must hold addresses, and a
+    name would be resolved once, at load."""
+    found = []
+    for text in list(networks) + [e.get(k) for e in switches for k in ("mgmt_host", "mgmt_host6")] + [switch.get("host")]:
+        if text is None:
+            continue
+        try:
+            network = ipaddress.ip_network(str(text))
+        except ValueError as error:
+            raise ValueError(f"a switch's address or network in the inventory is not an IP one: {text!r}") from error
+        shown = str(network.network_address) if network.num_addresses == 1 else str(network)
+        if network.version == int(family) and shown not in found:
+            found.append(shown)
+    return found
+
+
 _RULE = re.compile(r"(?:(?P<family>ip6?) (?P<field>[sd])addr (?P<not>!= )?(?P<network>\S+)|meta nfproto (?P<proto>ipv[46]))"
                    r" (?P<counter>counter packets \d+ bytes \d+ )?(?P<verdict>accept|drop|return|reject)"
                    r"(?: with icmpv?6? port-unreachable)?")
@@ -82,6 +101,64 @@ def firewall_chain_problems(listed, chain, boards4, boards6, networks, exception
     return problems
 
 
+def _rule_lines(listed):
+    """The rules of a chain as `nft list chain` prints them, with the counts, a default burst and the ICMP type of
+    a reject left out."""
+    rules = []
+    for line in (line.strip() for line in listed):
+        if not line or line == "}" or re.fullmatch(r"(table|chain) .* \{", line):
+            continue
+        line = re.sub(r"counter packets \d+ bytes \d+", "counter", line)
+        line = re.sub(r" burst 5 packets", "", line)
+        rules.append(re.sub(r"reject with icmpv?6? port-unreachable$", "reject", line))
+    return rules
+
+
+def firewall_blocked_problems(listed, ports, rate):
+    """What differs between the loaded chain boards_blocked and Tim's block list, in order: every address of the
+    fleet's switches (the sets fleet_switches4 and fleet_switches6), then each kind of TCP port, each logged at
+    most at `rate` under the prefix "fpgas-board-<kind> " and then refused with a counter."""
+    expected = []
+    for family, name in (("ip", "fleet_switches4"), ("ip6", "fleet_switches6")):
+        expected += [f'{family} daddr @{name} limit rate {rate} log prefix "fpgas-board-switch "',
+                     f"{family} daddr @{name} counter reject"]
+    for block in ports:
+        match = "tcp dport { " + ", ".join(map(str, block["ports"])) + " }"
+        expected += [f'{match} limit rate {rate} log prefix "fpgas-board-{block["kind"]} "',
+                     f"{match} counter reject with tcp reset"]
+    loaded = _rule_lines(listed)
+    problems = [f"missing: {rule}" for rule in expected if rule not in loaded]
+    problems += [f"not expected: {rule}" for rule in loaded if rule not in expected]
+    if not problems and loaded != expected:
+        problems.append("the rules are out of order: " + "; ".join(loaded))
+    return problems
+
+
+def _covered(elements):
+    """The networks a set's elements cover, merged: an address, a prefix or a range `a-b` each."""
+    networks = []
+    for element in elements:
+        first, _, last = element.partition("-")
+        if last:
+            networks += ipaddress.summarize_address_range(ipaddress.ip_address(first), ipaddress.ip_address(last))
+        else:
+            networks.append(ipaddress.ip_network(first))
+    return {n for version in (4, 6) for n in ipaddress.collapse_addresses(x for x in networks if x.version == version)}
+
+
+def firewall_set_problems(listed, addresses):
+    """What differs between a loaded interval set, as `nft list set` prints it (its elements possibly over several
+    lines, merged where they touch), and the addresses and networks it must hold: compared by what they cover."""
+    text = " ".join(line.strip() for line in listed)
+    found = re.search(r"elements = \{([^}]*)\}", text)
+    loaded = _covered(e.strip() for e in found[1].split(",")) if found else set()
+    wanted = _covered(addresses)
+    return ([f"missing: {n}" for n in sorted(wanted - loaded, key=str)] +
+            [f"not expected: {n}" for n in sorted(loaded - wanted, key=str)])
+
+
 class FilterModule:
     def filters(self):
-        return {"firewall_with_ipv4_forms": firewall_with_ipv4_forms, "firewall_chain_problems": firewall_chain_problems}
+        return {"firewall_with_ipv4_forms": firewall_with_ipv4_forms, "firewall_chain_problems": firewall_chain_problems,
+                "firewall_switch_addresses": firewall_switch_addresses,
+                "firewall_blocked_problems": firewall_blocked_problems, "firewall_set_problems": firewall_set_problems}

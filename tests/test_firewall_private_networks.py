@@ -31,6 +31,11 @@ tests fail if, in either form:
   - a rule of the gateway's own input or output, or the masquerade, matches on
     the private list,
   - verify stops checking the loaded rules, as nft lists them, rule by rule.
+
+And for Tim's block list (boards_blocked), if a board, whatever the output
+interface and in either family, reaches a fleet switch (an address the
+inventory names, or any address of the switches' management networks), or a
+mail or IRC port, or can no longer reach ssh, http or https.
 """
 
 import csv
@@ -56,13 +61,17 @@ COMMON = {
     "ansible_managed": "test", "eth_uplink": "eth-uplink", "eth_uplink_static_address": "203.0.113.2",
     "eth_local": "eth-local", "eth_local_address": "10.21.0.1",
 }
+# Switch addresses no private-network rule covers: the set alone must refuse them.
+SWITCH4, SWITCH6, MANAGEMENT6 = "100.128.5.23", "2620:4f:8000::5:23", "2620:4f:8000:105::/64"
 FORMS = {
     "with switches": {
-        "switches": [{"index": 1, "access_ports": 2}], "pib_network": "10.21", "eth_local_netmask": 16,
-        "pib_network6_base": "2001:db8:a137:21",
+        "switches": [{"index": 1, "access_ports": 2, "mgmt_host": "10.1.5.23"},
+                     {"index": 2, "access_ports": 2, "mgmt_host": SWITCH6}],
+        "switch": {"host": "10.21.0.200"}, "switch_management_networks": ["10.1.5.0/24", MANAGEMENT6],
+        "pib_network": "10.21", "eth_local_netmask": 16, "pib_network6_base": "2001:db8:a137:21",
     },
     "without switches": {
-        "switch": {"nos": [{"port": 3}]}, "pib_network": "10.21.0", "eth_local_netmask": 24,
+        "switch": {"nos": [{"port": 3}], "host": SWITCH4}, "pib_network": "10.21.0", "eth_local_netmask": 24,
     },
 }
 BOARD_INTERFACES = {"with switches": ["v2101", "eth-local"], "without switches": ["eth-local"]}
@@ -175,10 +184,23 @@ def _matches_name(pattern: str, name: str) -> bool:
     return name.startswith(pattern[:-1]) if pattern.endswith("*") else name == pattern
 
 
+def _set(text: str, name: str) -> list:
+    """The elements of a named set of table inet filter, each an address or a network, as networks."""
+    start = text.index(f"set {name} {{", text.index("table inet filter {"))
+    body = text[start:text.index("}", text.index("{", start) + 1) + 1]
+    found = re.search(r"elements = \{([^}]*)\}", body)
+    return [ipaddress.ip_network(e.strip()) for e in found[1].split(",")] if found else []
+
+
+def _ports(text: str) -> list[range]:
+    return [range(int(a), int(b or a) + 1) for a, b in re.findall(r"(\d+)(?:-(\d+))?", text)]
+
+
 def _verdict(text: str, *, iif: str, oif: str, saddr: str, daddr: str, ct: str = "new", dnat: bool = False,
-             chain: str = "forward") -> str | None:
+             proto: str = "tcp", dport: int = 443, chain: str = "forward") -> str | None:
     """What the chain does with one packet: the first rule that matches and decides, None at the end of a chain
-    without a policy (back to the caller). A rule this cannot read fails the test."""
+    without a policy (back to the caller). A rule that only logs decides nothing; a rate limit is taken as not
+    reached. A rule this cannot read fails the test."""
     policy = None
     source, destination = ipaddress.ip_address(saddr), ipaddress.ip_address(daddr)
     assert source.version == destination.version
@@ -197,6 +219,13 @@ def _verdict(text: str, *, iif: str, oif: str, saddr: str, daddr: str, ct: str =
                 matched &= any(_matches_name(n, iif if m[1] == "iifname" else oif) for n in names)
             elif m := re.match(r"meta nfproto (ipv4|ipv6) ", rest):
                 matched &= m[1] == f"ipv{source.version}"
+            elif m := re.match(r"(tcp|udp) dport (?:\{([^}]*)\}|(\S+)) ", rest):
+                matched &= proto == m[1] and any(dport in r for r in _ports(m[2] or m[3]))
+            elif m := re.match(r"(ip6?) ([sd])addr @(\w+) ", rest):
+                members = _set(text, m[3])
+                assert all(n.version == (6 if m[1] == "ip6" else 4) for n in members), f"wrong family: {rule}"
+                matched &= (6 if m[1] == "ip6" else 4) == source.version and any(
+                    (source if m[2] == "s" else destination) in n for n in members)
             elif m := re.match(r"(ip6?) ([sd])addr (!= )?(\S+) ", rest):
                 network = ipaddress.ip_network(m[4], strict=False)
                 assert network.version == (6 if m[1] == "ip6" else 4), f"wrong family: {rule}"
@@ -205,14 +234,17 @@ def _verdict(text: str, *, iif: str, oif: str, saddr: str, daddr: str, ct: str =
                 else:
                     inside = (source if m[2] == "s" else destination) in network
                     matched &= inside != bool(m[3])
-            elif not (m := re.match(r"counter ", rest)):
+            elif not (m := re.match(r"counter |limit rate \S+ (?:burst \d+ packets )?", rest)):
                 break
             rest = rest[m.end():]
+        if re.fullmatch(r'log prefix "[^"]*"', rest):
+            continue
         if jump := re.fullmatch(r"jump (\w+)", rest):
             if matched and (verdict := _verdict(text, iif=iif, oif=oif, saddr=saddr, daddr=daddr, ct=ct, dnat=dnat,
-                                                chain=jump[1])):
+                                                proto=proto, dport=dport, chain=jump[1])):
                 return verdict
             continue
+        rest = re.sub(r"^reject with tcp reset$", "reject", rest)
         assert rest in ("accept", "reject", "drop", "return"), f"a rule this test cannot read: {rule}"
         if matched:
             return None if rest == "return" else rest
@@ -383,6 +415,9 @@ def test_the_rules_are_in_order_and_every_refusal_counts(form):
     assert rules[1] == "ct state established,related counter accept"
     assert re.fullmatch(r'iifname (\{[^}]*\}|"[^"]*") oifname "eth-uplink" jump boards_to_uplink', rules[2])
     assert re.fullmatch(r'iifname "eth-uplink" oifname (\{[^}]*\}|"[^"]*") jump uplink_to_boards', rules[3])
+    # the block list for every output interface, before any other accept (ct status dnat included)
+    assert re.fullmatch(r'iifname (\{[^}]*\}|"[^"]*") jump boards_blocked', rules[4])
+    assert not any(" accept" in r for r in rules[2:5])
     private = _filters("firewall_networks")["firewall_with_ipv4_forms"](DEFAULTS["firewall_private_networks"])
     for name, kind, verdict in (("boards_to_uplink", "daddr", "reject"), ("uplink_to_boards", "saddr", "drop")):
         found = [r for r in _chain(text, name) if re.fullmatch(rf"ip6? {kind} [^!\s]\S* counter {verdict}", r)]
@@ -415,15 +450,18 @@ def test_nft_accepts_the_rendered_rules(tmp_path, form):
 
 
 def _loaded(tmp_path: Path, text: str) -> None:
-    """Load the rules into nft in a namespace and write each chain verify reads as nft lists it."""
+    """Load the rules into nft in a namespace and write each chain and set verify reads as nft lists it."""
     (tmp_path / "rules.nft").write_text(text)
-    chains = ("forward", "boards_to_uplink", "uplink_to_boards")
-    script = '"$1" -f rules.nft\n' + "".join(f'"$1" list chain inet filter {n} > {n}\n' for n in chains)
+    chains = ("forward", "boards_to_uplink", "uplink_to_boards", "boards_blocked")
+    sets = ("fleet_switches4", "fleet_switches6")
+    script = '"$1" -f rules.nft\n' + "".join(
+        [f'"$1" list chain inet filter {n} > {n}\n' for n in chains] + [f'"$1" list set inet filter {n} > {n}\n' for n in sets])
     result = _in_namespace(script, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def _run_verify(tmp_path: Path, form: str, text: str | None = None, loaded: bool = True) -> tuple[int, str]:
+def _run_verify(tmp_path: Path, form: str, text: str | None = None, loaded: bool = True,
+                variables: dict | None = None) -> tuple[int, str]:
     """Run verify's tasks from "Get the loaded forward chain" on, with a stand-in for nft that prints the chains
     as the real nft listed them after loading these rules (the role's own unless text says otherwise). A chain
     nft did not list is missing, as on a gateway that was not converged."""
@@ -432,12 +470,12 @@ def _run_verify(tmp_path: Path, form: str, text: str | None = None, loaded: bool
     if loaded:
         _loaded(tmp_path, _render(form) if text is None else text)
     nft = tmp_path / "nft"
-    nft.write_text(f'#!/bin/sh\n[ "$1 $2 $3 $4" = "list chain inet filter" ] && [ -s "{tmp_path}/$5" ] && '
+    nft.write_text(f'#!/bin/sh\n[ "$1 $3 $4" = "list inet filter" ] && [ -s "{tmp_path}/$5" ] && '
                    f'exec cat "{tmp_path}/$5"\necho "Error: No such file or directory" >&2\nexit 1\n')
     nft.chmod(0o755)
     playbook = tmp_path / "play.yml"
     playbook.write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
-                                         "vars": {**DEFAULTS, **COMMON, **FORMS[form]},
+                                         "vars": {**DEFAULTS, **COMMON, **(variables or FORMS[form])},
                                          "tasks": tasks[first:]}]))
     (tmp_path / "ansible.cfg").write_text("[defaults]\n")
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", ANSIBLE_CONFIG=str(tmp_path / "ansible.cfg"),
@@ -471,12 +509,13 @@ def test_verify_accepts_the_rules_the_role_writes(tmp_path, form):
 def test_verify_refuses_a_misplaced_jump(tmp_path, form):
     text = _render(form)
     rules = _chain(text, "forward")
-    to_uplink, from_uplink = (next(f"    {r};\n" for r in rules if r.endswith(f"jump {n}"))
-                              for n in ("boards_to_uplink", "uplink_to_boards"))
+    to_uplink, from_uplink, blocked = (next(f"    {r};\n" for r in rules if r.endswith(f"jump {n}"))
+                                       for n in ("boards_to_uplink", "uplink_to_boards", "boards_blocked"))
     established = "    ct state established,related counter accept;\n"
     assert text.count(established) == 1 and text.count(to_uplink + from_uplink) == 1
     for wrong in (text.replace(established, established + "    ct status dnat counter accept;\n"),
-                  text.replace(to_uplink, ""), text.replace(from_uplink, ""),
+                  text.replace(to_uplink, ""), text.replace(from_uplink, ""), text.replace(blocked, ""),
+                  text.replace(from_uplink + blocked, blocked + from_uplink),
                   text.replace(to_uplink + from_uplink, from_uplink + to_uplink)):
         assert wrong != text
         rc, output = _run_verify(tmp_path, form, wrong)
@@ -525,7 +564,31 @@ VERIFY_CASES = [
     # a derived NAT64 form
     (None, "boards_to_uplink", "ip6 daddr 64:ff9b::a00:0/104 counter reject;", "",
      "missing: ip6 daddr 64:ff9b::a00:0/104 counter reject"),
+    # the block list: the switches, each kind of port, the log of each, the reset
+    (None, "boards_blocked", "ip daddr @fleet_switches4 counter reject;", "",
+     "missing: ip daddr @fleet_switches4 counter reject"),
+    (None, "boards_blocked", "ip6 daddr @fleet_switches6 counter reject;", "ip6 daddr @fleet_switches6 counter accept;",
+     "missing: ip6 daddr @fleet_switches6 counter reject"),
+    (None, "boards_blocked", "tcp dport { 25, 465, 587, 2525 } counter reject with tcp reset;",
+     "tcp dport { 25, 465, 587 } counter reject with tcp reset;",
+     "missing: tcp dport { 25, 465, 587, 2525 } counter reject with tcp reset"),
+    (None, "boards_blocked", 'tcp dport { 194, 994, 6660-6669, 6697, 7000 } limit rate 10/minute log prefix "fpgas-board-irc ";',
+     "", 'missing: tcp dport { 194, 994, 6660-6669, 6697, 7000 } limit rate 10/minute log prefix "fpgas-board-irc "'),
+    (None, "boards_blocked", "tcp dport { 194, 994, 6660-6669, 6697, 7000 } counter reject with tcp reset;",
+     "tcp dport { 194, 994, 6660-6669, 6697, 7000 } counter drop;",
+     "not expected: tcp dport { 194, 994, 6660-6669, 6697, 7000 } counter drop"),
 ]
+
+
+@needs_nft
+@pytest.mark.parametrize("form", FORMS)
+def test_verify_says_which_switch_address_is_not_loaded(tmp_path, form):
+    """The set the role loaded lacks an address the inventory names (a switch added since the converge)."""
+    switch = {**FORMS[form]["switch"], "host": "100.128.9.9"}
+    changed = dict(FORMS[form], switch=switch)
+    _loaded(tmp_path, _render(form))
+    rc, output = _run_verify(tmp_path, form, loaded=False, variables=changed)
+    assert rc != 0 and "The loaded set fleet_switches4" in output and "missing: 100.128.9.9" in output, output
 
 
 @needs_nft
@@ -615,5 +678,105 @@ def test_welland_as_its_host_vars_say():
                 assert _verdict(text, iif=uplink, oif=iif, saddr=private, daddr=board, ct="related") == "accept"
                 assert _verdict(text, iif=uplink, oif=iif, saddr=public, daddr=board, dnat=True) == "accept"
                 assert _verdict(text, iif=uplink, oif=iif, saddr=private, daddr=board, dnat=True) == "drop"
+                for dport in (25, 6667):
+                    assert _verdict(text, iif=iif, oif=uplink, saddr=board, daddr=public, dport=dport) == "reject"
 
 
+WELLAND4 = ["10.1.5.0/24", "10.1.5.23", "10.1.5.11", "10.21.0.200"]
+WELLAND6 = ["2404:e80:a137:105::/64", "2404:e80:a137:105::23", "2404:e80:a137:105::11"]
+
+
+@pytest.mark.parametrize("host_vars, form, switches4, switches6", [
+    ("fpgas.online.yml", "with switches", WELLAND4, WELLAND6),
+    ("ps1.fpgas.online.yml", "without switches", ["10.21.0.200"], []),
+], ids=["welland", "ps1"])
+def test_the_switch_set_is_every_address_the_site_names(host_vars, form, switches4, switches6):
+    """welland: the management network in each family, each switch's address in each family, and the older
+    switch block's address on eth-local; ps1: its switch on the boards' own flat network, no management network
+    (optional there). Every one, and an address of the network no switch has yet, is refused to a board's ssh,
+    http, https, telnet and SNMP, whatever the output interface."""
+    # ps1's host_vars do not name eth_local; the interface is eth-local there too
+    host, text = _site(host_vars, eth_local="eth-local")
+    assert ("switches" in host) == (form == "with switches")
+    assert _set(text, "fleet_switches4") == [ipaddress.ip_network(a) for a in switches4]
+    assert _set(text, "fleet_switches6") == [ipaddress.ip_network(a) for a in switches6]
+    # each listed address, and for a network one of its addresses that no switch has
+    switches = [str(n[-2] if n.num_addresses > 2 else n[0]) for n in map(ipaddress.ip_network, switches4 + switches6)]
+    if form == "with switches":
+        board, interfaces = f"{host['pib_network']}.1.1", ["v2101", host["eth_local"]]
+    else:
+        board, interfaces = f"{host['pib_network']}.103", [host["eth_local"]]
+    for address in switches:
+        boards = board if ":" not in address else f"{host['pib_network6_base']}01::1"
+        for iif in interfaces:
+            for oif in (host["eth_uplink"], host["eth_local"], "v2102"):
+                for proto, dport in (("tcp", 22), ("tcp", 80), ("tcp", 443), ("tcp", 23), ("udp", 161)):
+                    assert _verdict(text, iif=iif, oif=oif, saddr=boards, daddr=address, proto=proto,
+                                    dport=dport) == "reject", (address, iif, oif, dport)
+
+
+SMTP = [25, 465, 587, 2525]
+IRC = [194, 994, *range(6660, 6670), 6697, 7000]
+OPEN = [22, 80, 443, 24, 26, 193, 195, 993, 995, 2524, 2526, 6659, 6670, 6696, 6698, 6999, 7001]
+
+
+def test_the_ports_are_tims_list():
+    blocks = {b["kind"]: [n for p in b["ports"] for r in _ports(str(p)) for n in r]
+              for b in DEFAULTS["firewall_board_blocked_ports"]}
+    assert blocks == {"smtp": SMTP, "irc": IRC}
+
+
+@pytest.mark.parametrize("form, iif, daddr", [(form, iif, daddr) for form, iif in FORM_AND_INTERFACE
+                                                for daddr in _families(form, ["8.8.8.8", "2606:4700::1111"])])
+def test_mail_and_irc_are_refused_and_the_rest_passes(form, iif, daddr):
+    """Every blocked TCP port, to a public address in each family the boards have (the form without board IPv6
+    lets none cross at all); the ports beside them, ssh, http and https pass, and so does UDP on a blocked number."""
+    text = _render(form)
+    for dport in SMTP + IRC:
+        assert _out(form, iif, daddr, text=text, dport=dport) == "reject", dport
+    for dport in OPEN:
+        assert _out(form, iif, daddr, text=text, dport=dport) == "accept", dport
+    assert _out(form, iif, daddr, text=text, proto="udp", dport=25) == "accept"
+
+
+@pytest.mark.parametrize("form, iif", FORM_AND_INTERFACE)
+def test_the_switches_are_refused_whatever_the_output_interface(form, iif):
+    """The test's switches sit at addresses no private-network rule covers (SWITCH4, SWITCH6), and on eth-local's
+    side (10.21.0.200): the set alone refuses them, on every port, ssh, http and https included."""
+    text = _render(form)
+    v4, v6 = BOARD[form]
+    # and an address of the management networks that no switch has yet
+    targets = ([(v4, "10.1.5.23"), (v6, SWITCH6), (v4, "10.21.0.200"), (v4, "10.1.5.99"),
+                (v6, "2620:4f:8000:105::99")] if v6 else [(v4, SWITCH4)])
+    for board, switch in targets:
+        for oif in ("eth-uplink", "eth-local", "v2102"):
+            for proto, dport in (("tcp", 22), ("tcp", 80), ("tcp", 443), ("tcp", 23), ("udp", 161)):
+                assert _verdict(text, iif=iif, oif=oif, saddr=board, daddr=switch, proto=proto,
+                                dport=dport) == "reject", (switch, oif, dport)
+    # the next address: no switch, so the internet's
+    assert _out(form, iif, "2620:4f:8000::5:24" if v6 else "100.128.5.24", text=text) == "accept"
+
+
+def test_the_per_port_form_needs_the_management_networks():
+    form = dict(FORMS["with switches"])
+    del form["switch_management_networks"]
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(ROLE / "templates"), undefined=jinja2.StrictUndefined,
+                             trim_blocks=True, keep_trailing_newline=True)
+    env.filters.update(_filters("port_vlans"))
+    env.filters.update(_filters("firewall_networks"))
+    with pytest.raises(jinja2.exceptions.UndefinedError, match="switch_management_networks"):
+        env.get_template("nftables.conf.j2").render({**DEFAULTS, **COMMON, **form})
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    assert any("switch_management_networks is defined" in str(t.get("ansible.builtin.assert", {}).get("that"))
+               and t.get("when") == "switches is defined" for t in tasks)
+
+
+def test_the_legacy_form_takes_management_networks_when_named():
+    text = _render("without switches", switch_management_networks=["100.128.7.0/24"])
+    assert _set(text, "fleet_switches4") == [ipaddress.ip_network("100.128.7.0/24"), ipaddress.ip_network(SWITCH4)]
+    assert _out("without switches", "eth-local", "100.128.7.9", text=text, dport=80) == "reject"
+
+
+def test_a_switch_named_by_a_hostname_fails_the_render():
+    with pytest.raises(ValueError, match="not an IP one: 'switch.example'"):
+        _render("with switches", switch={"host": "switch.example"})

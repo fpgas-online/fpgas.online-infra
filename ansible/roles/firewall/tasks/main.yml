@@ -1,4 +1,17 @@
 ---
+# The per-port form refuses the boards the whole of the switches' management
+# networks (templates/nftables.conf.j2, boards_blocked): a switch may take a
+# new address there at any time, such as an IPv6 one by SLAAC. A per-port
+# site must name them. At a flat (legacy) site the switch shares the boards'
+# own link, where no rule of the gateway can come between them: optional there.
+- name: Assert a per-port site names its switches' management networks
+  ansible.builtin.assert:
+    that: switch_management_networks is defined and switch_management_networks | length > 0
+    fail_msg: >-
+      switch_management_networks is not set: a site with `switches:` must list its switches' management networks,
+      IPv4 and IPv6 (host_vars). The boards are refused all of them.
+  when: switches is defined
+
 # Enable routing BEFORE the ruleset lands: the forward/NAT chains below only
 # ever see a packet if the kernel is willing to forward it. Debian ships
 # ip_forward=0, so a rebuilt gateway comes up with a perfect ruleset and no
