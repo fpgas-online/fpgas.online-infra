@@ -3,13 +3,13 @@
 roles/wssh runs webssh as the user `wssh`; roles/firewall's output chain lets that user connect to the boards'
 port 22 and answer nginx on loopback, and refuses everything else at once. Two checks:
 
-1. Socket level (tests/vm/connect_probe.py): the same connections, first as `nobody` (any other unprivileged
-   user), then as `wssh`. As `nobody` every one connects, so each address is there and listening. As `wssh` the
-   Pi's port 22 connects and every other one fails within REFUSED_WITHIN seconds: refused by the rule, not timed
-   out and not merely absent.
+1. Socket level (tests/vm/connect_probe.py): the same connections and one DNS query over UDP, first as `nobody`
+   (any other unprivileged user), then as `wssh`. As `nobody` every one connects or is answered, so each address
+   is there and listening. As `wssh` the Pi's port 22 over IPv4 connects and every other one fails within
+   REFUSED_WITHIN seconds: refused by the rule, not timed out and not merely absent.
 2. Through the web, as a visitor's browser does it: through nginx's /wssh/, a login to the Pi works, and one to
-   the uplink side's host ends in webssh's "Unable to connect" (without the rule it would reach that host's ssh
-   server and fail later, at authentication).
+   the uplink side's host ends in webssh's "Unable to connect" within WEB_REFUSED_WITHIN seconds of a request
+   webssh answers without connecting anywhere (an invalid port), whatever the speed of the machine.
 """
 
 import json
@@ -24,6 +24,10 @@ PROBE = Path(__file__).with_name("connect_probe.py")
 # gateway VM's own sshd, so something listens there.
 PI = "10.21.1.1:22"
 UPLINK_HOST = "10.0.2.2"
+# pib_network6_base in tests/inventory/host_vars/test-vm.yml: the Pi's address in switch 1's /64
+# (port_vlan_map's ip6), and eth-local's own address (the template's {{ pib_network6_base }}00::1).
+PI_IPV6 = "[2001:db8:a137:2101::1]:22"
+GATEWAY_IPV6 = "[2001:db8:a137:2100::1]:22"
 
 
 def refused_targets(ssh_port: int) -> dict[str, str]:
@@ -35,10 +39,16 @@ def refused_targets(ssh_port: int) -> dict[str, str]:
         "127.0.0.1:6379": "redis",
         "10.21.0.1:22": "the gateway's eth-local address",
         "10.0.2.15:22": "the gateway's uplink address",
+        GATEWAY_IPV6: "the gateway's eth-local IPv6 address",
+        PI_IPV6: "the Pi's ssh over IPv6",
+        "udp:127.0.0.1:53": "the gateway's DNS over UDP",
     }
 
 
 REFUSED_WITHIN = 1.0
+# Less than webssh's own connect timeout (3 s): a refusal ends well inside it, a timeout cannot.
+WEB_REFUSED_WITHIN = 2.0
+REACHED = ("connected", "answered")
 OTHER_USER = "nobody"
 WEB_USER = "wssh"
 HEREDOC_END = "CONNECT_PROBE_END"
@@ -72,22 +82,23 @@ def judge_sockets(other: dict[str, tuple[str, float]], web: dict[str, tuple[str,
     """What is wrong, one line each; empty when the web terminal's user reaches the Pi's ssh and nothing else."""
     problems = []
     for target in [PI, *refused]:
-        if other.get(target, ("missing", 0))[0] != "connected":
+        if other.get(target, ("missing", 0))[0] not in REACHED:
             problems.append(f"as {OTHER_USER}, {target} ({refused.get(target, 'the Pi')}) did not connect: "
                             f"{other.get(target)}, so the check below says nothing about it")
     if web.get(PI, ("missing", 0))[0] != "connected":
         problems.append(f"as {WEB_USER}, the Pi's ssh {PI} did not connect: {web.get(PI)}")
     for target, what in refused.items():
         outcome, seconds = web.get(target, ("missing", 0.0))
-        if outcome in ("connected", "timeout", "missing") or seconds >= REFUSED_WITHIN:
+        if outcome in (*REACHED, "timeout", "missing") or seconds >= REFUSED_WITHIN:
             problems.append(f"as {WEB_USER}, {target} ({what}) was not refused within {REFUSED_WITHIN} s: "
                             f"{outcome} after {seconds:.3f} s")
     return problems
 
 
 def web_command(domain: str, pi_password: str, ssh_port: int) -> str:
-    """A shell script asking webssh through nginx, as a browser does, for a login to the Pi and to the uplink
-    side's host. Prints one line per request: `<name> <seconds> <webssh's JSON answer>`."""
+    """A shell script asking webssh through nginx, as a browser does: first with an invalid port (answered
+    without a connection: the reference time), then for a login to the Pi and one to the uplink side's host.
+    Prints one line per request: `<name> <seconds> <webssh's JSON answer>`."""
     pi_host, pi_port = PI.split(":")
     return f"""set -eu
 d=$(mktemp -d)
@@ -101,6 +112,7 @@ ask() {{
     https://{domain}/wssh/ > "$d/time"
   echo "$1 $(cat "$d/time") $(cat "$d/answer")"
 }}
+ask reference {UPLINK_HOST} 0 debian not-a-password
 ask pi {pi_host} {pi_port} pi {shlex.quote(pi_password)}
 ask uplink {UPLINK_HOST} {ssh_port} debian not-a-password
 rm -rf "$d"
@@ -120,6 +132,9 @@ def judge_web(output: str, ssh_port: int) -> list[str]:
         except ValueError:
             return [f"not an answer from webssh: {line!r}"]
     problems = []
+    reference_seconds, reference = answers.get("reference", (0.0, {}))
+    if reference.get("status") != "Invalid port: 0":
+        problems.append(f"the reference request through /wssh/ was not answered 'Invalid port: 0': {reference}")
     _seconds, pi = answers.get("pi", (0.0, {}))
     if not pi.get("id") or pi.get("status") is not None:
         problems.append(f"the login to the Pi through /wssh/ did not work: {pi}")
@@ -127,8 +142,9 @@ def judge_web(output: str, ssh_port: int) -> list[str]:
     if uplink.get("status") != f"Unable to connect to {UPLINK_HOST}:{ssh_port}" or uplink.get("id"):
         problems.append(f"the login to the uplink side's host through /wssh/ did not end in 'Unable to connect': "
                         f"{uplink}")
-    elif seconds >= REFUSED_WITHIN + 1:
-        problems.append(f"the login to the uplink side's host took {seconds} s to be refused")
+    elif seconds - reference_seconds >= WEB_REFUSED_WITHIN:
+        problems.append(f"the login to the uplink side's host took {seconds} s to be refused, "
+                        f"{reference_seconds} s for the reference")
     return problems
 
 

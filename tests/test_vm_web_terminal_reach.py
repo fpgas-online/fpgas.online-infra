@@ -10,6 +10,7 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -39,6 +40,28 @@ def test_the_probe_tells_a_connection_from_a_refusal():
     assert results[targets[1]][1] < reach.REFUSED_WITHIN
 
 
+def test_the_probe_tells_an_answered_udp_query_from_a_refused_one():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as closed:
+        server.bind(("127.0.0.1", 0))
+        closed.bind(("127.0.0.1", 0))
+        answered = f"udp:127.0.0.1:{server.getsockname()[1]}"
+        refused = f"udp:127.0.0.1:{closed.getsockname()[1]}"
+        closed.close()
+
+        def answer():
+            data, peer = server.recvfrom(4096)
+            server.sendto(data, peer)
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        results = _run_probe([answered, refused])
+        thread.join(5)
+    assert results[answered][0] == "answered"
+    assert results[refused][0] == "ECONNREFUSED"
+    assert results[refused][1] < reach.REFUSED_WITHIN
+
+
 def test_the_probe_takes_ipv6_addresses_in_brackets():
     with socket.socket(socket.AF_INET6) as listening:
         listening.bind(("::1", 0))
@@ -60,6 +83,11 @@ def _all(outcome: str, seconds: float = 0.001) -> dict[str, tuple[str, float]]:
 
 def _web_user_as_wanted() -> dict[str, tuple[str, float]]:
     return _all("ECONNREFUSED") | {reach.PI: ("connected", 0.2)}
+
+
+def test_the_targets_cover_udp_and_ipv6_beyond_loopback():
+    assert any(t.startswith("udp:") for t in REFUSED)
+    assert reach.PI_IPV6 in REFUSED and reach.GATEWAY_IPV6 in REFUSED
 
 
 def test_the_socket_check_passes_when_only_the_pi_connects():
@@ -99,10 +127,16 @@ def test_the_web_requests_are_valid_shell_and_quote_the_password():
     assert "'it'\"'\"'s a password'" in script
     assert "https://test.fpgas.online/wssh/" in script
     assert f"ask uplink {reach.UPLINK_HOST} {SSH_PORT} " in script
+    assert script.index(f"ask reference {reach.UPLINK_HOST} 0 ") < script.index("ask pi ")
 
 
-def _web(pi: dict, uplink: dict, uplink_seconds: float = 0.05) -> str:
-    return f"rc=0\npi 3.2 {json.dumps(pi)}\nuplink {uplink_seconds} {json.dumps(uplink)}\n"
+REFERENCE = {"id": None, "status": "Invalid port: 0", "encoding": None}
+
+
+def _web(pi: dict, uplink: dict, uplink_seconds: float = 0.05, reference_seconds: float = 0.04,
+         reference: dict = REFERENCE) -> str:
+    return (f"rc=0\nreference {reference_seconds} {json.dumps(reference)}\npi 3.2 {json.dumps(pi)}\n"
+            f"uplink {uplink_seconds} {json.dumps(uplink)}\n")
 
 
 PI_OK = {"id": "140234", "status": None, "encoding": "utf-8"}
@@ -118,14 +152,25 @@ def test_the_web_check_passes_when_the_pi_logs_in_and_the_uplink_host_is_refused
     {"id": None, "status": "Authentication failed.", "encoding": None},
     {"id": "1", "status": None, "encoding": "utf-8"},
 ])
-def test_the_web_check_fails_when_the_uplink_host_is_reached(uplink):
+def test_the_web_check_fails_unless_the_uplink_login_ends_in_unable_to_connect(uplink):
     (problem,) = reach.judge_web(_web(PI_OK, uplink), SSH_PORT)
     assert "uplink" in problem
 
 
-def test_the_web_check_fails_when_the_refusal_is_slow():
+def test_the_web_check_fails_when_the_refusal_takes_as_long_as_webssh_s_connect_timeout():
     (problem,) = reach.judge_web(_web(PI_OK, UPLINK_REFUSED, uplink_seconds=3.1), SSH_PORT)
     assert "took" in problem
+
+
+def test_the_web_check_measures_from_the_reference_on_a_slow_machine():
+    assert reach.judge_web(_web(PI_OK, UPLINK_REFUSED, uplink_seconds=4.5, reference_seconds=4.0), SSH_PORT) == []
+    (problem,) = reach.judge_web(_web(PI_OK, UPLINK_REFUSED, uplink_seconds=7.5, reference_seconds=4.0), SSH_PORT)
+    assert "took" in problem
+
+
+def test_the_web_check_fails_without_its_reference():
+    (problem,) = reach.judge_web(_web(PI_OK, UPLINK_REFUSED, reference={"id": None, "status": None}), SSH_PORT)
+    assert "reference" in problem
 
 
 def test_the_web_check_fails_when_the_pi_does_not_log_in():
