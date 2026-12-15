@@ -50,7 +50,11 @@ table inet filter {
   }
 
   chain internal_networks {
-          ip saddr {{ pib_network }}.0.0/16 counter accept;
+          # The Pis' addresses count only where the Pis are: their per-port
+          # VLANs and eth_local. Without the interface match a machine above
+          # the gateway could send with a Pi's source address and reach every
+          # port of the gateway (issue #377).
+          iifname { "{{ eth_local }}", "v*" } ip saddr {{ pib_network }}.0.0/16 counter accept;
       }
 
   chain custom_rules {
@@ -145,7 +149,8 @@ table inet filter {
   }
 
   chain internal_networks {
-          ip saddr {{ eth_local_address }}/{{ eth_local_netmask }} counter accept;
+          # Only on eth_local, where the Pis are (issue #377).
+          iifname "{{ eth_local }}" ip saddr {{ eth_local_address }}/{{ eth_local_netmask }} counter accept;
       }
 
   chain custom_rules {
