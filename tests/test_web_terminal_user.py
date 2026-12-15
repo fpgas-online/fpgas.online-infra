@@ -133,7 +133,7 @@ def test_the_wssh_role_uses_the_user_and_does_not_create_it():
     assert not [t for t in tasks if "ansible.builtin.user" in t], "the firewall role owns the user"
     names = [t["name"] for t in tasks]
     check = tasks[names.index("Check the web terminal's user exists")]
-    assert check["ansible.builtin.getent"] == {"database": "passwd", "key": USER}
+    assert check["ansible.builtin.getent"] == {"database": "passwd", "key": USER, "fail_key": True}
     assert names.index("Check the web terminal's user exists") < names.index("Write the wssh service unit")
 
 

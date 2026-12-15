@@ -9,42 +9,58 @@
       - python3-cryptography
       - python3-bcrypt
 
+# The version the gateway runs.
 - name: Install wssh pip packages
   ansible.builtin.pip:
     name:
-      - webssh
+      - webssh==1.6.3
     virtualenv: "/usr/local/venv/wssh"
     # virtualenv_site_packages: True
     virtualenv_command: "python3 -m venv --system-site-packages"
-
-- name: Systemd files
-  ansible.builtin.copy:
-    src: "files/etc/systemd/system/{{ item }}"
-    dest: "/etc/systemd/system/{{ item }}"
-    mode: "0644"
-  with_items:
-    - wssh.socket
   notify:
-    - Reload systemd
+    - Restart wssh
 
-- name: Systemd files
+# roles/firewall creates the user (its rules name it, so it must exist before
+# they load); the service runs as it.
+- name: Check the web terminal's user exists
+  ansible.builtin.getent:
+    database: passwd
+    key: wssh
+    fail_key: true
+
+- name: Write the wssh service unit
   ansible.builtin.template:
     src: templates/wssh.service.j2
     dest: /etc/systemd/system/wssh.service
     mode: "0644"
   notify:
-    - Reload systemd
     - Restart wssh
 
-- name: Enable services
+# webssh opens its own listening socket: the socket unit earlier versions of
+# this role installed is stopped and removed where it is left.
+- name: Check for the old wssh socket unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wssh.socket
+  register: wssh_old_socket
+
+- name: Stop and disable the old wssh socket unit
   ansible.builtin.systemd:
-    service: "{{ item }}"
+    name: wssh.socket
+    state: stopped
+    enabled: false
+  when: wssh_old_socket.stat.exists
+
+- name: Remove the old wssh socket unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/wssh.socket
+    state: absent
+
+- name: Enable and start the wssh service
+  ansible.builtin.systemd:
+    name: wssh.service
     daemon_reload: true
     enabled: true
     state: started
-  with_items:
-    - wssh.socket
-    - wssh.service
 
 - name: Create etc/nginx/includes dir
   ansible.builtin.file:

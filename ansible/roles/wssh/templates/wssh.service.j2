@@ -1,13 +1,24 @@
+# {{ ansible_managed }}
+# webssh, for nginx's /wssh/ (files/etc/nginx/includes/wssh.conf), as its own
+# user (created by roles/firewall, whose output chain names it) on loopback.
 [Unit]
 Description=wssh daemon
-Requires=wssh.socket
 After=network.target
 
 [Service]
 ExecStart=/usr/local/venv/wssh/bin/wssh \
+              --address=127.0.0.1 \
+              --port=8888 \
               --xheaders=True \
               --fbidhttp=False
-User=root
+User=wssh
+Group=wssh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
 Restart=on-failure
 Type=simple
 
