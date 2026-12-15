@@ -11,9 +11,10 @@
     mode: "0644"
   notify: Restart dnsmasq
 
-# Serve NTP to the Pi LAN: Pis have no internet (forward policy drop) and
-# systemd-timesyncd is client-only, so without a LAN time source every Pi
-# sits on its fake-hwclock date forever (tweed rebuild C2-2; the old server
+# Serve NTP to the Pi LAN: the gateway is the Pis' one time source (they can
+# reach the internet, but are given no server there) and systemd-timesyncd is
+# client-only, so without a LAN time source every Pi sits on its fake-hwclock
+# date forever (tweed rebuild C2-2; the old server
 # ran chrony configured out-of-band). dnsmasq-base advertises this server
 # via dhcp-option ntp-server; fixpi additionally pins the NFS root's
 # timesyncd at the server.
