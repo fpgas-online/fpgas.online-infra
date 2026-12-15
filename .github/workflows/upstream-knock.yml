@@ -15,14 +15,14 @@ on:
       board_port:
         description: "ssh port of one idle board, <switch><pp>22, e.g. 20722"
         required: true
-      setup_port:
-        description: "ssh port of the setup port, which must be closed"
+      setup_ports:
+        description: "ssh ports of the setup port on each switch, comma separated; must be closed"
         required: true
-        default: "10122"
+        default: "10122,20122"
       marker_seconds:
-        description: "Seconds of marker packets before the knocks (0 to 900)"
+        description: "Seconds of marker packets before the knocks (0 to 600)"
         required: true
-        default: "600"
+        default: "300"
 
 permissions:
   contents: read
@@ -49,11 +49,11 @@ jobs:
         env:
           KNOCK_HOST: ${{ inputs.host }}
           KNOCK_BOARD_PORT: ${{ inputs.board_port }}
-          KNOCK_SETUP_PORT: ${{ inputs.setup_port }}
+          KNOCK_SETUP_PORTS: ${{ inputs.setup_ports }}
           KNOCK_MARKER_SECONDS: ${{ inputs.marker_seconds }}
         run: >-
           uv run --no-project tests/ci/upstream_knock.py
           --host "$KNOCK_HOST"
           --board-port "$KNOCK_BOARD_PORT"
-          --setup-port "$KNOCK_SETUP_PORT"
+          --setup-ports "$KNOCK_SETUP_PORTS"
           --marker-seconds "$KNOCK_MARKER_SECONDS"
