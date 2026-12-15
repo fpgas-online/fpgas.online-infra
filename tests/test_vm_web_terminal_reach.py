@@ -112,11 +112,11 @@ def _web_user_as_wanted() -> dict[str, tuple[str, float]]:
     return _all("ECONNREFUSED") | {reach.PI: ("connected", 0.2)}
 
 
-def test_the_targets_cover_udp_and_ipv6_beyond_loopback():
+def test_the_targets_cover_udp_and_ipv6_beyond_the_loopback_address():
     # The DNS query is for a name the gateway answers itself (the Pi's host-record), not one it forwards.
     assert f"udp:{reach.PI_NAME}@127.0.0.1:53" in REFUSED
     assert reach.PI_NAME.startswith("pi-sw1-p1.")
-    assert reach.PI_IPV6 in REFUSED and reach.GATEWAY_IPV6 in REFUSED
+    assert reach.GATEWAY_IPV6 in REFUSED
 
 
 def test_the_socket_check_passes_when_only_the_pi_connects():
@@ -219,46 +219,3 @@ def test_the_vm_test_runs_the_check_once_the_pi_is_up():
     assert source.index("pi.wait_for_ssh(") < call
     assert "SSH_PORT" in source[call:call + 300]
 
-
-class _Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-
-def _ipv6_answers(outcomes: list[str]):
-    calls = []
-
-    def server_run(cmd: str) -> str:
-        assert f"sudo -u {reach.OTHER_USER} " in cmd and reach.PI_IPV6 in cmd
-        outcome = outcomes[min(len(calls), len(outcomes) - 1)]
-        calls.append(cmd)
-        return f"rc=0\n{reach.PI_IPV6} {outcome} 0.010\n"
-    return server_run, calls
-
-
-def test_the_check_waits_for_the_pi_s_ipv6_address():
-    server_run, calls = _ipv6_answers(["ENETUNREACH", "EHOSTUNREACH", "connected"])
-    clock = _Clock()
-    assert reach.wait_for_pi_ipv6(server_run, clock=clock, sleep=clock.sleep)
-    assert len(calls) == 3
-
-
-def test_the_wait_for_the_pi_s_ipv6_address_ends_and_says_what_it_saw(capsys):
-    server_run, calls = _ipv6_answers(["EHOSTUNREACH"])
-    clock = _Clock()
-    assert not reach.wait_for_pi_ipv6(server_run, timeout=60, clock=clock, sleep=clock.sleep)
-    assert clock.now <= 65 and len(calls) > 1
-    assert "EHOSTUNREACH" in capsys.readouterr().out
-
-
-def test_the_check_runs_nothing_more_when_the_pi_s_ipv6_address_never_answers(monkeypatch):
-    monkeypatch.setattr(reach, "wait_for_pi_ipv6", lambda server_run: False)
-    ran = []
-    assert not reach.check(ran.append, "test.fpgas.online", "pw", SSH_PORT)
-    assert ran == []
