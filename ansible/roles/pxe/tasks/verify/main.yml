@@ -188,6 +188,11 @@
   loop: [fpgas-gateway-publish.socket, fpgas-gateway-publish.service]
   when: switches is defined
 
+- name: Check a record left on the gateway's socket reaches the broker
+  ansible.builtin.script: check_gateway_publish.py
+  changed_when: false
+  when: switches is defined
+
 - name: Check dnsmasq runs the lease event script and not send_stat.py
   ansible.builtin.stat:
     path: "/etc/dnsmasq.d/{{ item }}"
