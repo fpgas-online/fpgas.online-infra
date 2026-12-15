@@ -155,6 +155,22 @@
 - name: The gateway services' broker login
   ansible.builtin.include_role:
     name: mqtt_credentials
+    # its defaults (the login's user and directory) are used by the tasks after this one
+    public: true
+  when: fleet_broker | default(false)
+
+# Before they get the login: the installed consumer and poller must read it,
+# or they would run without an error and the broker would send them nothing
+# and drop their records (fpgas.online-site issue 258). This fails, naming the
+# change each needs, when site or poe main is older than the login.
+- name: The installed fleet consumer and switch poller log in to the broker
+  ansible.builtin.script:
+    cmd: >-
+      check_fleet_mqtt_keys.py
+      'fleet.management.commands.fleet_consumer=fpgas.online-site pull request 260'
+      {% if switches is defined %}'snmp_switch.management.commands.switch_poller=fpgas.online-poe pull request 40'{% endif %}
+    executable: "{{ django_dir }}/venv/bin/python"
+  changed_when: false
   when: fleet_broker | default(false)
 
 # The mosquitto listener binds eth-local only (roles/mqtt), so the consumer
