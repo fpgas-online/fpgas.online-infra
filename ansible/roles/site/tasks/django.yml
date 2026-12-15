@@ -163,8 +163,10 @@
       'client_id': '{{ site_fleet_consumer_id.content | b64decode | trim }}'}
   when: fleet_broker | default(false)
   no_log: true
+  # the switch poller reads FLEET_MQTT too: left on the Pis' listener, its records would be refused
   notify:
     - Restart fleet-consumer
+    - Restart switch-poller
 
 # The switch poller's topic site name, and the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
 # rule exist on per-port hosts only: roles/pxe, lease_events.yml).
