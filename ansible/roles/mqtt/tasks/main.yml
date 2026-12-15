@@ -21,9 +21,10 @@
   ansible.builtin.template:
     src: fpgas-fleet.acl.j2
     dest: /etc/mosquitto/fpgas-fleet.acl
-    owner: root
+    # mosquitto 2.0.21 warns at every start, and says later versions refuse the file, unless its own user owns it
+    owner: mosquitto
     group: mosquitto
-    mode: "0640"
+    mode: "0600"
   notify: Restart mosquitto
 
 - name: Fleet broker config
