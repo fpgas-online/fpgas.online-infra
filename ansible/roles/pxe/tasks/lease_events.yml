@@ -38,6 +38,8 @@
 - name: The gateway services' broker login
   ansible.builtin.include_role:
     name: mqtt_credentials
+    # its defaults (the login's user and directory) are used by the tasks after this one
+    public: true
 
 - name: Where the lease records go
   ansible.builtin.copy:
