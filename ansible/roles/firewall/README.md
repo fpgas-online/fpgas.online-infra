@@ -89,6 +89,9 @@ is not a plain True or False.
 
 `tests/test_firewall_private_networks.py` walks packets through the rendered rules (both forms, and welland's and
 ps1's own host_vars), checks both forms with `nft -c`, and runs verify against the chains as nft lists them.
+`tests/test_firewall_netns.py` sends real packets, IPv4 and IPv6, through the per-port rules rendered from welland's
+and the test inventory's host_vars, in network namespaces of a user namespace (no privilege needed), each case also
+without the boards' chains to show that the rules are what refuses.
 `tasks/verify/main.yml` checks the loaded rules: the order of the jumps, and each of the three chains and both switch
 sets rule by rule, direction and verdict included. On a gateway the role has not converged it says so.
 
