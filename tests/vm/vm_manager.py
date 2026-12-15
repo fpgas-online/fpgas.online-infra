@@ -195,20 +195,26 @@ def open_proxied_socket(
 
     proxy_jump is "user@host:port" (see network.proxy_jump_string); the jump
     host is authenticated with key_path. The returned channel is what
-    paramiko.SSHClient.connect() takes as `sock`.
+    paramiko.SSHClient.connect() takes as `sock`; closing its
+    get_transport() closes the connection to the jump host.
     """
     proxy_user, proxy_rest = proxy_jump.split("@")
     proxy_host, proxy_port = proxy_rest.split(":")
     proxy = paramiko.SSHClient()
     proxy.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    proxy.connect(
-        proxy_host, port=int(proxy_port),
-        username=proxy_user, key_filename=str(key_path),
-        timeout=5,
-    )
-    return proxy.get_transport().open_channel(
-        "direct-tcpip", (host, port), ("127.0.0.1", 0)
-    )
+    try:
+        proxy.connect(
+            proxy_host, port=int(proxy_port),
+            username=proxy_user, key_filename=str(key_path),
+            timeout=5,
+        )
+        return proxy.get_transport().open_channel(
+            "direct-tcpip", (host, port), ("127.0.0.1", 0),
+            timeout=60,  # paramiko's default is an hour
+        )
+    except BaseException:
+        proxy.close()
+        raise
 
 
 def generate_ssh_keypair(key_path: Path) -> tuple[Path, str]:
