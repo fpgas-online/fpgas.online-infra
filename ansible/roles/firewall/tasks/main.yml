@@ -35,16 +35,23 @@
       - nmap
 
 # The web terminal's service (roles/wssh) runs as this user, and the rules
-# below match it by name: nft looks the name up when it reads the file, so the
-# user must exist before the rules are written, on a new gateway too. Every
-# gateway has it, with or without the web terminal.
+# below match its uid, which this task registers: the user exists before the
+# rules are written, on a new gateway too, and the ruleset needs no name lookup
+# when it loads. Every gateway has it, with or without the web terminal.
+- name: Create the web terminal's group
+  ansible.builtin.group:
+    name: wssh
+    system: true
+
 - name: Create the web terminal's user
   ansible.builtin.user:
     name: wssh
+    group: wssh
     system: true
     shell: /usr/sbin/nologin
     create_home: false
     home: /nonexistent
+  register: firewall_web_terminal_user
 
 # validate: a ruleset nft cannot parse is never written, so the reload
 # below cannot fail on the file.

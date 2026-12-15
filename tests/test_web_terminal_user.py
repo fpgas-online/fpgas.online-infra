@@ -27,6 +27,8 @@ ANSIBLE = REPO / "ansible"
 FIREWALL = ANSIBLE / "roles/firewall"
 WSSH = ANSIBLE / "roles/wssh"
 USER = "wssh"
+# What the firewall role's user task registers (firewall_web_terminal_user): the template writes the uid.
+UID = 997
 
 
 def _port_vlan_map():
@@ -52,13 +54,16 @@ def _render(host_vars: Path, **more) -> str:
     env.filters["port_vlan_map"] = _port_vlan_map()
     template = env.from_string((FIREWALL / "templates/nftables.conf.j2").read_text())
     group_vars = _host_vars(host_vars.parent.parent / "group_vars/all/all.yml")
-    return template.render(ansible_managed="managed", **(group_vars | _host_vars(host_vars) | more))
+    registered = {"firewall_web_terminal_user": {"name": USER, "uid": UID}}
+    return template.render(ansible_managed="managed", **(group_vars | _host_vars(host_vars) | registered | more))
 
 
 PER_PORT = REPO / "tests/inventory/host_vars/test-vm.yml"
 LEGACY = ANSIBLE / "inventory/host_vars/ps1.fpgas.online.yml"
 # ps1's inventory does not set eth_local, which the legacy form needs for its masquerade rule.
 LEGACY_MISSING = {"eth_local": "eth-local"}
+# welland's own inventory, where the switch's management address is in eth-local's /24.
+WELLAND = ANSIBLE / "inventory/host_vars/fpgas.online.yml"
 
 
 def _chain(text: str, name: str) -> list[str]:
@@ -76,13 +81,36 @@ def _web_terminal_rules(boards: str) -> list[str]:
     ]
 
 
+def _boards(host_vars: dict) -> list[str]:
+    return [e["ip4"] for e in _port_vlan_map()(host_vars["switches"], host_vars["pib_network"],
+                                                 host_vars["pib_network6_base"])]
+
+
 def test_the_per_port_form_sends_the_web_terminal_user_to_its_chain():
+    # The boards by address, from the same port_vlan_map as the DNAT and roles/pxe's per-port ranges.
     text = _render(PER_PORT)
     assert _chain(text, "output") == [
         "type filter hook output priority 0;",
-        f'meta skuid "{USER}" jump web_terminal;',
+        f"meta skuid {UID} jump web_terminal;",
     ]
-    assert _chain(text, "web_terminal") == _web_terminal_rules("10.21.0.0/16")
+    boards = _boards(_host_vars(PER_PORT))
+    assert boards == ["10.21.1.1", "10.21.1.2"]
+    assert _chain(text, "web_terminal") == _web_terminal_rules("{ " + ", ".join(boards) + " }")
+
+
+def _accepted(text: str) -> set[str]:
+    (line,) = [r for r in _chain(text, "web_terminal") if r.startswith("ip daddr ")]
+    return {a.strip() for a in line.removeprefix("ip daddr {").split("}")[0].split(",")}
+
+
+def test_the_per_port_form_accepts_every_board_and_nothing_on_eth_local():
+    # welland: every board 10.21.<switch>.<port> is in the set; eth-local's own /24 (the switch's management
+    # address, the pool roles/pxe gives an unconfigured port) is not.
+    host_vars = _host_vars(WELLAND)
+    accepted = _accepted(_render(WELLAND))
+    assert accepted == set(_boards(host_vars))
+    assert host_vars["switch"]["host"] == "10.21.0.200"
+    assert not [a for a in accepted if a.startswith(f"{host_vars['pib_network']}.0.")]
 
 
 def test_the_legacy_form_names_the_boards_not_the_network():
@@ -93,7 +121,7 @@ def test_the_legacy_form_names_the_boards_not_the_network():
     text = _render(LEGACY, **LEGACY_MISSING)
     assert _chain(text, "output") == [
         "type filter hook output priority 0;",
-        f'meta skuid "{USER}" jump web_terminal;',
+        f"meta skuid {UID} jump web_terminal;",
     ]
     assert _chain(text, "web_terminal") == _web_terminal_rules("{ " + boards + " }")
     assert host_vars["switch"]["host"] not in boards
@@ -102,7 +130,7 @@ def test_the_legacy_form_names_the_boards_not_the_network():
 @pytest.mark.parametrize("host_vars", [PER_PORT, LEGACY], ids=["per-port", "legacy"])
 def test_the_jump_is_for_the_web_terminal_user_only(host_vars):
     text = _render(host_vars, **(LEGACY_MISSING if host_vars == LEGACY else {}))
-    assert re.findall(r"skuid .*", text) == [f'skuid "{USER}" jump web_terminal;']
+    assert re.findall(r"skuid .*", text) == [f"skuid {UID} jump web_terminal;"]
     assert text.count("jump web_terminal") == 1
     assert text.count("chain web_terminal {") == 1
 
@@ -114,11 +142,19 @@ def _tasks(path: Path) -> list[dict]:
 def test_the_firewall_role_creates_the_user_before_it_writes_the_rules():
     tasks = _tasks(FIREWALL / "tasks/main.yml")
     names = [t["name"] for t in tasks]
+    group_task = tasks[names.index("Create the web terminal's group")]
+    assert group_task["ansible.builtin.group"] == {"name": USER, "system": True}
     user_task = tasks[names.index("Create the web terminal's user")]
     assert user_task["ansible.builtin.user"] == {
-        "name": USER, "system": True, "shell": "/usr/sbin/nologin", "create_home": False, "home": "/nonexistent",
+        "name": USER, "group": USER, "system": True, "shell": "/usr/sbin/nologin", "create_home": False,
+        "home": "/nonexistent",
     }
-    assert names.index("Create the web terminal's user") < names.index("Write nftables rules")
+    # The template writes the uid this registers, so the ruleset needs no name lookup when it loads.
+    assert user_task["register"] == "firewall_web_terminal_user"
+    assert "skuid {{ firewall_web_terminal_user.uid }} jump web_terminal" in \
+        (FIREWALL / "templates/nftables.conf.j2").read_text()
+    assert (names.index("Create the web terminal's group") < names.index("Create the web terminal's user")
+            < names.index("Write nftables rules"))
 
 
 def test_site_yml_runs_the_firewall_before_the_web_tier():
