@@ -34,6 +34,18 @@
       - nftables
       - nmap
 
+# The web terminal's service (roles/wssh) runs as this user, and the rules
+# below match it by name: nft looks the name up when it reads the file, so the
+# user must exist before the rules are written, on a new gateway too. Every
+# gateway has it, with or without the web terminal.
+- name: Create the web terminal's user
+  ansible.builtin.user:
+    name: wssh
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    home: /nonexistent
+
 # validate: a ruleset nft cannot parse is never written, so the reload
 # below cannot fail on the file.
 - name: Write nftables rules

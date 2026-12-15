@@ -67,6 +67,16 @@ table inet filter {
 
   chain output {
     type filter hook output priority 0;
+    meta skuid "wssh" jump web_terminal;
+  }
+
+  # The web terminal's service (roles/wssh, user wssh, created by this role):
+  # answers to nginx on loopback, the boards' ssh port, and nothing else.
+  chain web_terminal {
+    oif "lo" ct state established counter accept;
+    oif "lo" counter reject;
+    ip daddr {{ pib_network }}.0.0/16 tcp dport 22 counter accept;
+    counter reject;
   }
 
 }
@@ -158,6 +168,19 @@ table inet filter {
 
   chain output {
     type filter hook output priority 0;
+    meta skuid "wssh" jump web_terminal;
+  }
+
+  # The web terminal's service (roles/wssh, user wssh, created by this role):
+  # answers to nginx on loopback, the boards' ssh port, and nothing else.
+  chain web_terminal {
+    oif "lo" ct state established counter accept;
+    oif "lo" counter reject;
+    # The boards by address, as the DNAT below and roles/pxe's dhcp-host lines give them.
+{% if switch.nos %}
+    ip daddr { {% for pi in switch.nos %}{{ pib_network }}.{{ 100 + pi.port }}{{ ", " if not loop.last }}{% endfor %} } tcp dport 22 counter accept;
+{% endif %}
+    counter reject;
   }
 
 }
