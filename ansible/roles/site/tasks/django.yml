@@ -127,15 +127,42 @@
     regexp: '^DOMAIN_NAME = '
     line: "DOMAIN_NAME = '{{ domain_name }}'"
 
-# The mosquitto listener binds eth-local only (roles/mqtt), so the
-# consumer must dial that address -- 127.0.0.1 is not listening.
-- name: FLEET_MQTT broker address for the fleet consumer
+# The fleet consumer's MQTT client id (site issue 258). The broker keeps the
+# consumer's session under that id, and a second client that connects with it
+# takes the session over; the old fixed id was in the site's public code. So
+# each gateway makes its own once, keeps it, and gives it only to the site.
+- name: The fleet consumer's own MQTT client id, made once
+  ansible.builtin.copy:
+    dest: /etc/fpgas-online-fleet-consumer-id
+    content: "fpgas-site-{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_lowercase', 'digits']) }}\n"
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  when: fleet_broker | default(false)
+  no_log: true
+
+- name: Read the fleet consumer's MQTT client id
+  ansible.builtin.slurp:
+    src: /etc/fpgas-online-fleet-consumer-id
+  register: site_fleet_consumer_id
+  when: fleet_broker | default(false)
+  no_log: true
+
+# The broker's listener for the gateway's own services is 127.0.0.1
+# (roles/mqtt); the Pis' listener on eth-local lets anonymous clients publish
+# Pi records and nothing else. local_settings.py is 0640, owner the site's
+# user, group www-data, like the other secrets in it.
+- name: FLEET_MQTT broker address and client id for the fleet consumer
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
     state: present
     regexp: '^FLEET_MQTT = '
-    line: "FLEET_MQTT = {'host': '{{ eth_local_address }}', 'port': 1883}"
+    line: >-
+      FLEET_MQTT = {'host': '127.0.0.1', 'port': 1883,
+      'client_id': '{{ site_fleet_consumer_id.content | b64decode | trim }}'}
   when: fleet_broker | default(false)
+  no_log: true
   notify:
     - Restart fleet-consumer
 

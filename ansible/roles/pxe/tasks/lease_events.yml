@@ -33,13 +33,15 @@
     state: directory
     mode: "0755"
 
+# The broker's listener for the gateway's own services (roles/mqtt): the Pis' listener on eth_local_address lets an
+# anonymous client publish only Pi records, so the gateway's records go in on 127.0.0.1 (site issue 258).
 - name: Where the lease records go
   ansible.builtin.copy:
     dest: /etc/fpgas/lease-events.conf
     content: |
       # Managed by ansible (fpgas.online-infra, pxe role): read by fpgas-gateway-publish and fpgas-release-port-lease.
       site={{ fleet_site }}
-      broker={{ eth_local_address }}
+      broker=127.0.0.1
     mode: "0644"
   notify: Restart fpgas-gateway-publish
 
