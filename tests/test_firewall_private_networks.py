@@ -311,3 +311,118 @@ def test_the_uplinks_own_numbering_changes_nothing(form, iif, uplink):
     assert len(masquerade) == 1 and "daddr" not in masquerade[0] and " saddr != " not in masquerade[0]
 
 
+# The cases by name, one per line, for both forms unless a form is given: (name, form or None, iif, oif, saddr,
+# daddr, ct state, DNATed, wanted verdict). "board" stands for the interface and address of the board on that form.
+# A new case is one more line here.
+CASES = [
+    ("a board to the internet", None, "board", "eth-uplink", "board", "8.8.8.8", "new", False, "accept"),
+    ("a board to the router's private link address", None, "board", "eth-uplink", "board", "10.99.21.1", "new",
+     False, "reject"),
+    ("a board to another private network", None, "board", "eth-uplink", "board", "10.1.5.11", "new", False, "reject"),
+    ("a board to a CGNAT address", None, "board", "eth-uplink", "board", "100.64.0.1", "new", False, "reject"),
+    ("a board's IPv6 to the internet", "with switches", "board", "eth-uplink", "board", "2606:4700::1111", "new",
+     False, "accept"),
+    ("a board's IPv6 to a unique-local address", "with switches", "board", "eth-uplink", "board", "fd00::1", "new",
+     False, "reject"),
+    ("a board to private IPv4 through NAT64", "with switches", "board", "eth-uplink", "board", "64:ff9b::a00:1",
+     "new", False, "reject"),
+    ("a board to private IPv4 through 6to4", "with switches", "board", "eth-uplink", "board", "2002:c0a8:101::1",
+     "new", False, "reject"),
+    ("a board to public IPv4 through NAT64", "with switches", "board", "eth-uplink", "board", "64:ff9b::808:808",
+     "new", False, "accept"),
+    ("a NAT64 source of private IPv4 to a board's forwarded port", "with switches", "eth-uplink", "board",
+     "64:ff9b::a00:1", "board", "new", True, "drop"),
+    ("a spoofed source out", None, "board", "eth-uplink", "192.168.7.7", "8.8.8.8", "new", False, "drop"),
+    ("the internet to a board's forwarded port", None, "eth-uplink", "board", "8.8.8.8", "board", "new", True,
+     "accept"),
+    ("a private source to a board's forwarded port", None, "eth-uplink", "board", "10.1.10.1", "board", "new", True,
+     "drop"),
+    ("a CGNAT source to a board's forwarded port", None, "eth-uplink", "board", "100.64.0.1", "board", "new", True,
+     "drop"),
+    ("the router's ICMP error about a board's connection", None, "eth-uplink", "board", "10.99.21.1", "board",
+     "related", False, "accept"),
+    ("an ICMPv6 error from a link-local source", "with switches", "eth-uplink", "board", "fe80::1", "board", "related",
+     False, "accept"),
+    ("a reply to a board from the internet", None, "eth-uplink", "board", "8.8.8.8", "board", "established", False,
+     "accept"),
+    ("a new IPv6 packet from a link-local source to a board", "with switches", "eth-uplink", "board", "fe80::1",
+     "board", "new", False, "drop"),
+]
+
+
+@pytest.mark.parametrize("form, name, only, iif, oif, saddr, daddr, ct, dnat, want",
+                         [(form, *case) for case in CASES for form in FORMS if case[1] in (None, form)],
+                         ids=[f"{form}: {case[0]}" for case in CASES for form in FORMS if case[1] in (None, form)])
+def test_the_case_table(form, name, only, iif, oif, saddr, daddr, ct, dnat, want):
+    v4, v6 = BOARD[form]
+    board_interface = BOARD_INTERFACES[form][0]
+    other = daddr if saddr == "board" else saddr
+    board = v6 if ":" in other else v4
+    iif, oif = (board_interface if x == "board" else x for x in (iif, oif))
+    saddr, daddr = (board if x == "board" else x for x in (saddr, daddr))
+    assert _verdict(_render(form), iif=iif, oif=oif, saddr=saddr, daddr=daddr, ct=ct, dnat=dnat) == want
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_the_gateways_own_traffic_is_outside_the_rule(form):
+    text = _render(form)
+    assert _chain(text, "output") == ["type filter hook output priority 0"]
+    for name in ("input", "internal_networks", "custom_rules", "output"):
+        assert not any("boards_to_uplink" in r or "uplink_to_boards" in r for r in _chain(text, name)), name
+    for network in DEFAULTS["firewall_private_networks"]:
+        assert all(network not in r for r in _chain(text, "input")), network
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_the_rules_are_in_order_and_every_refusal_counts(form):
+    text = _render(form)
+    rules = _chain(text, "forward")
+    assert rules[1] == "ct state established,related counter accept"
+    assert re.fullmatch(r'iifname (\{[^}]*\}|"[^"]*") oifname "eth-uplink" jump boards_to_uplink', rules[2])
+    assert re.fullmatch(r'iifname "eth-uplink" oifname (\{[^}]*\}|"[^"]*") jump uplink_to_boards', rules[3])
+    private = _filters("firewall_networks")["firewall_with_ipv4_forms"](DEFAULTS["firewall_private_networks"])
+    for name, kind, verdict in (("boards_to_uplink", "daddr", "reject"), ("uplink_to_boards", "saddr", "drop")):
+        found = [r for r in _chain(text, name) if re.fullmatch(rf"ip6? {kind} [^!\s]\S* counter {verdict}", r)]
+        assert len(found) == len(private), name
+
+
+def _vault(loader, node):
+    return "a stand-in for a vaulted value"
+
+
+def _site(host_vars: str, **missing) -> tuple[dict, str]:
+    """A site's own variables (host_vars, vaulted values stood in for, `missing` for what its host_vars do not
+    name) and the rules rendered from them."""
+    loader = type("Loader", (yaml.SafeLoader,), {})
+    loader.add_constructor("!vault", _vault)
+    host = yaml.load((REPO / "ansible/inventory/host_vars" / host_vars).read_text(), Loader=loader)
+    group = yaml.safe_load((REPO / "ansible/inventory/group_vars/all/all.yml").read_text())
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(ROLE / "templates"), undefined=jinja2.StrictUndefined,
+                             trim_blocks=True, keep_trailing_newline=True)
+    env.filters.update(_filters("port_vlans"))
+    env.filters.update(_filters("firewall_networks"))
+    site = {**DEFAULTS, "ansible_managed": "test", **missing, **group, **host}
+    return site, env.get_template("nftables.conf.j2").render(site)
+
+
+def test_welland_as_its_host_vars_say():
+    """The per-port form with welland's own numbering: its uplink is numbered from a private network, and the
+    router's private link address is the next one."""
+    host, text = _site("fpgas.online.yml")
+    assert "switches" in host
+    assert ipaddress.ip_address(host["eth_uplink_static_address"]) in ipaddress.ip_network("10.0.0.0/8")
+    ports = _filters("port_vlans")["port_vlan_map"](host["switches"], host["pib_network"], host["pib_network6_base"])
+    router = host["eth_uplink_static_gateway"]
+    uplink = host["eth_uplink"]
+    assert ports
+    for port in (ports[0], ports[-1]):
+        for iif in (port["iface"], host["eth_local"]):
+            for board, public, private in ((port["ip4"], "8.8.8.8", router), (port["ip6"], "2606:4700::1111", "fd00::1")):
+                assert _verdict(text, iif=iif, oif=uplink, saddr=board, daddr=public) == "accept"
+                assert _verdict(text, iif=iif, oif=uplink, saddr=board, daddr=private) == "reject"
+                assert _verdict(text, iif=iif, oif=uplink, saddr=board, daddr=private, ct="related") == "accept"
+                assert _verdict(text, iif=uplink, oif=iif, saddr=private, daddr=board, ct="related") == "accept"
+                assert _verdict(text, iif=uplink, oif=iif, saddr=public, daddr=board, dnat=True) == "accept"
+                assert _verdict(text, iif=uplink, oif=iif, saddr=private, daddr=board, dnat=True) == "drop"
+
+
