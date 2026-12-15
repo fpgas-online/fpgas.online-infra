@@ -18,6 +18,8 @@ scheduled run keeps it within about six hours of the repositories' packages.
 
 On the gateway the playbook's `img` role pulls the image and copies its `boot/` and `root/` into
 `/srv/nfs/rpi/bookworm` with rsync, recording the image's digest in `/srv/nfs/rpi/bookworm/.image-digest`.
+That file is removed before the copy and written after it, so without a run in progress a missing file means
+that the last copy did not finish.
 The `fixpi` role then adds what belongs to the site and is never in the image: the `pi` password, the
 `authorized_keys` files and the SSH host keys. Then `nfsroot_generation` bumps a generation number in the
 root if any file changed. (The root used to be built on the gateway through a `piroot` account; the
@@ -26,7 +28,8 @@ root if any file changed. (The root used to be built on the gateway through a `p
 ## 1. Before: record what is there
 
 Write down the digest the gateway serves now, so you can go back, and which Pis are up, with their check
-results, so you can compare after:
+results, so you can compare after. If the digest file does not exist, a root is being copied right
+now or the last copy did not finish: go to [If the run fails part-way](#if-the-run-fails-part-way).
 
 ```console
 $ ssh <you>@gw.welland.fpgas.online cat /srv/nfs/rpi/bookworm/.image-digest
@@ -34,7 +37,9 @@ $ # the Pis that answer: the gateway's neighbour entries on the per-port interfa
 $ ssh <you>@gw.welland.fpgas.online "ip -4 neigh show | grep -E ' dev v2[0-9]+ ' | grep -v FAILED"
 ```
 
-Then run `verify-pi.yml` on those addresses (step 5) and keep its output.
+Then run `verify-pi.yml` on those addresses (step 5) and keep its output. Run it from the commit the served root
+was deployed with, not from today's `main`: a check that the served root does not meet yet stops the run on
+every Pi, and the checks after it are skipped.
 
 ## 2. Choose the image and pin it
 
@@ -60,11 +65,33 @@ $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
     -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
 ```
 
+Write down the commit you run this from: the checks before the next update, and after going back, are run from it.
+
 Without `-e img_nfsroot_image=…` the run pulls the rolling tag, which may have moved since you looked. At
 welland on 6 October 2026 a run pinned this way took 32 minutes and ended `failed=0`.
 
-If the run fails part-way, the update lock stays on the root on purpose and no Pi reboots into a half-made
-root; `verify-server.yml` fails while the lock exists. Fix the cause and run the playbook again.
+### If the run fails part-way
+
+First make sure that no run is still going: ask whoever deploys. `pgrep -a rsync` on the gateway shows a copy in
+progress, but not the other steps of a run.
+
+The root may now be half old and half new. The update lock stays on it on purpose: for 24 hours no Pi reboots
+itself into it. A Pi whose power is cycled does boot from it, so cycle none, and repeat the run soon.
+`verify-server.yml` fails while the lock exists.
+
+Fix the cause, then run the whole playbook again (the command above):
+
+- **To go on,** pin the same digest as the failed run; it is in the command of that run. If you do not know it and
+  `.image-digest` is missing, take the image from step 2: any image is then copied whole.
+- **To go back,** pin the old digest, the one you wrote down in step 1. But first be sure that every run that
+  failed since the last good one came from a checkout with the task "Forget the extraction stamp until the copy is
+  complete" in `roles/img/tasks/pull.yml`. If one did not, or you do not know, go on first, until a run ends without
+  an error, and go back after that. Otherwise the run may copy nothing and release the half-made root to the Pis
+  (#370).
+
+If nobody wrote the old digest down, look for `img_nfsroot_image` in the command of the last good run: in the notes
+of that deploy, or in the shell history of whoever ran it. If you do not find it, do not guess: go on to the new
+image.
 
 ## 4. Every Pi reboots
 
@@ -101,5 +128,6 @@ fails rather than passing. Compare with the results from step 1: a board that fa
 
 ## To go back
 
-Run step 3 again with the digest you wrote down in step 1; the Pis reboot onto it the same way. This has
-not been done at welland yet: every update so far went forward.
+Run step 3 again with the digest you wrote down in step 1; the Pis reboot onto it the same way. Check them with
+`verify-pi.yml` from the same commit as in step 1. Going back has not been done at welland yet: every update so
+far went forward.

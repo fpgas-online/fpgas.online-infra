@@ -41,8 +41,6 @@ fpgas.online-tt main, read 2026-10-07.
 - [`ansible/roles/fixpi/files/fpgas-hostname-hosts.service`](../../ansible/roles/fixpi/files/fpgas-hostname-hosts.service)
   and [`fpgas-hostname-hosts.sh`](../../ansible/roles/fixpi/files/fpgas-hostname-hosts.sh): the `sudo`/DNS stall
   this exists to prevent, and why the logic is in a script rather than in `ExecStart`.
-- [`ansible/roles/fixpi/templates/boot/config.txt.j2`](../../ansible/roles/fixpi/templates/boot/config.txt.j2):
-  the base file, with `core_freq` commented out.
 - [`ansible/roles/fixpi/templates/boot/cmdline.txt.j2`](../../ansible/roles/fixpi/templates/boot/cmdline.txt.j2)
   and [`cmdline-pi5.txt.j2`](../../ansible/roles/fixpi/templates/boot/cmdline-pi5.txt.j2):
   `console=serial0,115200` versus `console=ttyAMA10,115200`.

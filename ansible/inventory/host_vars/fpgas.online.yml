@@ -103,7 +103,8 @@ switches:
     access_ports: 40              # 1/0/1-40 only; 41+ reserved for special items
     gateway_trunk_port: 47        # tweed eth-local
     downstream_trunk_ports: [50]  # -> S3300 (GSM 1/0/50 <-> S3300 1/xg51)
-    house_uplink_port: 48         # tweed eth-uplink (informational; not used by plan)
+    house_uplink_port: 48         # tweed eth-uplink (checked: never an access port)
+    management_vlan: 5            # carries the switch's own address: its memberships are changed last
     snmp_rw_community: "{{ vault_switch1_snmp_rw_community }}"
   - index: 2                      # S3300 (gsm7228ps) — downstream
     model: s3300
@@ -112,6 +113,7 @@ switches:
     gateway_trunk_port: 51        # 1/xg51 -> GSM 1/0/50
     downstream_trunk_ports: []
     house_uplink_port: 52
+    management_vlan: 5            # arrives tagged on port 51, the trunk to switch 1
     snmp_rw_community: "{{ vault_switch2_snmp_rw_community }}"
 
 # Per-switch SNMP RW (v2c) communities, referenced by the switches block above.
@@ -166,6 +168,12 @@ site_under_construction: true
 # the per-site variable infra PR #56 introduces.
 # Welland, South Australia.
 site_timezone: Australia/Adelaide
+
+# Where the site is, as its pages say it, and whom "Help out!" writes to
+# (roles/site/defaults/main.yml).
+site_place: Welland, South Australia
+site_place_short: Welland
+site_contact_emails: [me@mith.ro, carl@NextDayVideo.com]
 
 # Fleet self-registration (fpgas.online-infra#47): per-site mosquitto
 # broker on eth-local + the Django fleet consumer + the Pi agent config

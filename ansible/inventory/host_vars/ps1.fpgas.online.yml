@@ -26,6 +26,12 @@ conference_name: pib
 # Pumping Station: One, Chicago (CLAUDE.md; the deleted time_zone said the same).
 site_timezone: America/Chicago
 
+# Where the site is, as its pages say it, and whom "Help out!" writes to
+# (roles/site/defaults/main.yml).
+site_place: "Pumping Station: One, Chicago"
+site_place_short: PS1
+site_contact_emails: [me@mith.ro, carl@NextDayVideo.com]
+
 domain_name: ps1.fpgas.online
 letsencrypt_account_email: carl@NextDayVideo.com
 
@@ -59,7 +65,6 @@ switch:
 
     # pi things
 
-    # pi for maintenance.sh
     mpi_port: 3
     mpi_ip: "{{ pib_network }}.{{ 100 + 3 }}"
     # mpi_ip: "{{ pib_network }}.{{ 100+switch.mpi_port }}"
