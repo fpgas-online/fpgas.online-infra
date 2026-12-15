@@ -88,6 +88,13 @@ class Listener:
             self.accepted += 1
             conn.close()
 
+    def seen(self, count: int, wait: float = 3) -> bool:
+        """Whether exactly `count` connections were accepted, waiting up to `wait` s for the accepting thread."""
+        deadline = time.monotonic() + wait
+        while self.accepted < count and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return self.accepted == count
+
     def close(self):
         self.sock.close()
 
@@ -132,7 +139,7 @@ def run(pi_sh, server_sh, board_fwd_port: int) -> bool:
     try:
         out = server_sh(_tcp("10.0.2.2", listener.port))
         print(f"[uplink rule] a. the gateway to 10.0.2.2:{listener.port}: {out.strip()}")
-        if "rc=0 took_ms" not in out or listener.accepted != 1:
+        if "rc=0 took_ms" not in out or not listener.seen(1):
             print("ERROR: the gateway's own connection to a private address beyond the uplink did not work")
             return False
 
@@ -141,7 +148,7 @@ def run(pi_sh, server_sh, board_fwd_port: int) -> bool:
         after = _counter(server_sh, "boards_to_uplink", "ip daddr 10.0.0.0/8")
         print(f"[uplink rule] b. the Pi to 10.0.2.2:{listener.port}: {out.strip()}; counter {before} -> {after}")
         took = re.search(r"rc=(\d+) took_ms=(\d+)", out)
-        if not took or took[1] == "0" or int(took[2]) > 5000 or after <= before or listener.accepted != 1:
+        if not took or took[1] == "0" or int(took[2]) > 5000 or after <= before or not listener.seen(1):
             print("ERROR: the Pi's connection to a private address beyond the uplink was not refused at once")
             return False
 
