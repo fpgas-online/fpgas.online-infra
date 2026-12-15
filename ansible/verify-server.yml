@@ -180,6 +180,25 @@
         verify_nft6_dnat_rules: "{{ verify_nft6_prerouting_chain.stdout_lines | select('search', ' dnat ') | list }}"
       when: switches is defined and pib_network6_base is defined
 
+    # The Pis' source addresses are trusted only on the interfaces the Pis are
+    # on, never on the uplink (issue #377). Both forms of the template.
+    - name: Get nft internal_networks chain
+      ansible.builtin.command: nft list chain inet filter internal_networks
+      changed_when: false
+      register: verify_nft_internal_networks_chain
+
+    - name: Assert every internal_networks accept is limited to the Pis' interfaces
+      ansible.builtin.assert:
+        that:
+          - verify_nft_internal_accepts | length > 0
+          - verify_nft_internal_accepts | reject('search', 'iifname ') | list | length == 0
+          - verify_nft_internal_accepts | select('search', '"' ~ eth_uplink ~ '"') | list | length == 0
+        fail_msg: >-
+          internal_networks accepts without an interface match, or on {{ eth_uplink }}:
+          {{ verify_nft_internal_accepts }}
+      vars:
+        verify_nft_internal_accepts: "{{ verify_nft_internal_networks_chain.stdout_lines | select('search', ' accept') | list }}"
+
     - name: Check /etc/dnsmasq.d/ports.conf exists
       ansible.builtin.stat:
         path: /etc/dnsmasq.d/ports.conf
