@@ -117,7 +117,7 @@ def knocks(host: str, address: str, board_port: int,
         rows.append((f"closed? tcp {port}", nc + [str(port)], None))
     rows += [
         ("port 80 answers 301", ["curl", "-4", "-sSI", "--max-time", "10", f"http://{host}/"], None),
-        ("port 443 and the certificate", ["curl", "-4", "-sSL", "--max-time", "20", "-o", "/dev/null",
+        ("port 443 and the certificate", ["curl", "-4", "-sSL", "--proto-redir", "=https", "--max-redirs", "3", "--max-time", "20", "-o", "/dev/null",
                                           "-w", "%{http_code}\\n", f"https://{host}/"], None),
         (f"a board's ssh on {board_port}", ["ssh-keyscan", "-4", "-T", "5", "-p", str(board_port), host], None),
     ]

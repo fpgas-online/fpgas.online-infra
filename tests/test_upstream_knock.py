@@ -70,7 +70,7 @@ def test_the_knocks_are_ipv4_and_go_only_to_the_site():
     assert closed == ["22", "111", "2049", "10122", "20122"]
 
 
-def test_no_knock_can_wait_for_an_answer_from_a_person():
+def test_no_ssh_login_is_knocked():
     for label, argv, _ in _rows():
         assert argv[0] != "ssh", f"{label}: an ssh login is no longer knocked over IPv4"
 
@@ -91,6 +91,12 @@ def test_a_knock_that_hangs_is_recorded_and_the_rest_go_on(monkeypatch):
     assert [r[1] for r in results] == ["first", "second"]
     assert results[0][3] == -1 and "partial" in results[0][4] and "timed out" in results[0][4]
     assert results[1][3] == 0 and results[1][4] == "fine"
+
+
+def test_the_https_row_follows_redirects_only_a_few_times_and_only_over_https():
+    argv = {label: argv for label, argv, _ in _rows()}["port 443 and the certificate"]
+    assert argv[argv.index("--proto-redir") + 1] == "=https"
+    assert argv[argv.index("--max-redirs") + 1] == "3"
 
 
 def test_setup_ports_are_a_list_of_board_ssh_ports():
