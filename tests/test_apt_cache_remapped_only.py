@@ -623,4 +623,4 @@ def test_verify_on_unattended_upgrades_and_force_confold(tmp_path, status, dump,
 def test_verify_reads_apt_config_with_apt_config_dump():
     block = _verify_block()
     task = next(t for t in block if t["name"] == "Read apt's configuration")
-    assert task["ansible.builtin.command"]["argv"] == ["apt-config", "dump"]
+    assert task["ansible.builtin.command"]["argv"] == ["apt-config", "dump", "DPkg::Options"]

@@ -271,9 +271,10 @@
       failed_when: false
       register: apt_cache_v_uu
 
+    # Only the DPkg::Options subtree: a full dump could show a proxy's credentials in -v output.
     - name: Read apt's configuration
       ansible.builtin.command:
-        argv: [apt-config, dump]
+        argv: [apt-config, dump, DPkg::Options]
       changed_when: false
       register: apt_cache_v_aptconfig
       when: apt_cache_v_uu.stdout == 'install ok installed'
