@@ -1,23 +1,75 @@
 # IPv6 and DNS
 
-**You are setting up a site's upstream and need what it must provide for IPv6 and for the site's names.** Each requirement says whether it is **built** (the deployed gateway relies on it now) or **designed** (a design, merged or in draft, needs it and no code uses it yet), as on [the landing page](../upstream-gateway.md).
+**You are setting up a site's upstream and need what it must provide for IPv6 and for the site's names.** Each requirement says whether it is **built** (the deployed gateway relies on it now) or **designed** (a design needs it and no code uses it), as on [the landing page](../upstream-gateway.md). The addresses are those of [the example site](../upstream-gateway.md#an-example-site).
 
 ## IPv6
 
-| Requirement | State | Notes |
-|---|---|---|
-| A global IPv6 address for the gateway's uplink | built at Welland | The prefix below is routed to it. Visitors do not use it: the site's name has the gateway's address inside that prefix. ps1's gateway had no global IPv6 address on 6 October 2026 (its read), so none of the IPv6 rows holds there. |
-| The upstream lets tcp 80, 443 and 22, and tcp and udp `webrtc_media_port` (8189 at Welland, [Inbound IPv4](ipv4.md#inbound-ipv4)), reach `<prefix>00::1` | built | This is the gateway's own address inside the routed prefix (`{{ pib_network6_base }}00::1`, `roles/vlan_ports/templates/eth-local.network.j2`), and the one in the site's `AAAA` record. So without the routed prefix the web site cannot be reached over IPv6 either. On 2026-10-07, from outside, tcp 22, 80 and 443 reached it at Welland; the media port was not checked then. |
-| A prefix routed to the gateway's uplink address, large enough for one /64 per fleet switch (a /56 at Welland) | built, and in effect on the boards (read 2026-10-14 on one host) | Each board gets one address inside its switch's /64. The gateway is the router for the prefix; the upstream only needs a route to it. The prefix is routed by a static route to the gateway's static IPv6 uplink address, and must not change. The inventory runs no prefix-delegation client. The gateway side is `roles/pxe` (`templates/ports.conf.j2`: one DHCPv6 address per port, and `enable-ra`); on 2026-10-07 the gateway's interface for switch 2 port 43 had its address in the switch's /64 (the per-switch /64 is `{pib_network6_base}{switch:02d}::` and a board's address `…::{port}`, `ansible/filter_plugins/port_vlans.py`). The boards do not take the address by DHCPv6 or router advertisement. Each sets it, and a default route via its switch's `…::ffff`, statically from its switch and port: first with `fpgas-ipv6.service` (fpgas.online-infra PR #251, 7 October 2026), and now with systemd-networkd's `.network` file ([The network after boot](../netboot.md#the-network-after-boot)). On 2026-10-14 `pi-sw2-p43` held `2404:e80:a137:2102::43/128` and a default route via `2404:e80:a137:2102::ffff` (read on the board, read-only). On 2026-10-07, before PR #251, it had only a link-local address. |
-| The upstream does not filter the board prefix, or filters it to the same ports the gateway allows | designed (an unmerged draft) | The gateway's forward chain decides what reaches a board. An upstream filter in front of it must allow at least ICMPv6, and tcp 22, 80 and 443 to the prefix, or direct IPv6 access to boards cannot work. Both filters have to agree, and both have to be checked. |
-| The upstream lets the per-board ports (`<s><pp>22`, `<s><pp>44`) reach `<prefix>00::1` | built in the gateway's firewall | The gateway forwards them to the board as it does for IPv4 (`table ip6 nat` in `roles/firewall/templates/nftables.conf.j2`), but only on this address and not on the uplink's. An upstream that drops them silently makes `ssh` wait for IPv6 before it tries IPv4; one that refuses them does not. |
-| Reverse DNS for the prefix routed to the gateway | designed (an unmerged draft) | Needed for per-board names to have matching reverse records. |
+Over IPv6 there is no port forward to leave out: the gateway accepts tcp 22 on every address it has. Keep tcp 22
+closed until the first deploy: [why](ipv4.md#keep-ssh-closed-until-the-first-deploy).
+
+| Requirement | Example | State | Notes |
+|---|---|---|---|
+| A fixed global IPv6 address on the gateway's uplink, and the router's address as its default route | `2001:db8:0:1::2`, default route `2001:db8:0:1::1` | built at Welland | The prefix below is routed to this address. The gateway does not take a default route from router advertisements. Visitors do not use this address. ps1's gateway had no global IPv6 address in October 2026, so none of the IPv6 rows holds there. |
+| A fixed /56, **routed** to that address by a static route | `2001:db8:0:2100::/56` via `2001:db8:0:1::2` | built | The gateway uses the first /64 for itself and one /64 for each switch: `…:2101::/64` for switch 1, `…:2102::/64` for switch 2. The Pi on switch 2, port 7 has `2001:db8:0:2102::7` ([The network after boot](../netboot.md#the-network-after-boot)). |
+| From outside to `2001:db8:0:2100::1`: tcp 80 and 443, the optional ports of the [IPv4 table](ipv4.md#inbound-ipv4) that you use, and tcp 22 if operators deploy from outside | | built | This is the address in the site's `AAAA` record, and `gw.example.fpgas.online` leads to it too. Without the routed prefix the web site cannot be reached over IPv6 at all. The per-Pi ports work on this address only, and not on the uplink's address. If you do not pass them on, **refuse** them, do not drop them: if you drop them, `ssh` waits a long time before it tries IPv4. At Welland the address is `2404:e80:a137:2100::1`; on 2026-10-07, from outside, tcp 22, 80 and 443 reached it. |
+| ICMPv6 in both directions, for the gateway and the whole /56 | | built | Path MTU discovery needs it. |
+| Everything outgoing from the whole /56 | | built | The Pis use their own IPv6 addresses. The gateway does not rewrite them. What the Pis may reach is limited by the gateway ([Outbound](outbound.md#the-pis)). |
+| tcp 22, 80 and 443 to the whole /56, for direct access to a Pi's own address | | designed | No rule on the gateway lets these in today. When it is built, an upstream filter in front of the gateway must let the same ports through. Both filters have to agree, and both have to be checked. |
+| Reverse DNS for the routed prefix | | designed | Needed for per-board names to have matching reverse records. |
+
+New connections from outside to the Pis' own addresses need no rule: the gateway's firewall drops them.
+
+**The first deploy goes to the uplink address.** The gateway gets `2001:db8:0:2100::1` from that deploy. Until then set
+`ansible_host` to `2001:db8:0:1::2`, or to `192.0.2.10` from inside. If you deploy from outside, let tcp 22 in to
+`2001:db8:0:1::2` from your own address only, and take that rule away afterwards. Then set `ansible_host` to
+`gw.example.fpgas.online`.
+
+Points that go wrong easily:
+
+- **Size.** The gateway puts a /56 on its own interface, so a smaller prefix does not work. If you have a larger one,
+  route one /56 of it to the gateway.
+- **Routed, not on-link.** A prefix that the router treats as its own LAN does not reach the Pis.
+- **No prefix delegation over DHCPv6.** The gateway does not ask for a prefix. Both addresses and prefix go into the
+  inventory, and must not change.
+- **`pib_network6_base`** is the prefix without the last two digits of its fourth group. Write all four digits of that
+  group first: `2001:db8:0:2100::/56` becomes `2001:db8:0:21`.
+
+### A site without IPv6
+
+| Layout | Without an IPv6 prefix |
+|---|---|
+| A VLAN for each switch port (`switches:` in the inventory), which a new site uses | **Cannot be deployed today.** Ansible stops with an undefined variable ([infra issue 360](https://github.com/fpgas-online/fpgas.online-infra/issues/360)). |
+| One flat network with a table of MAC addresses, the older layout | Works over IPv4. Visitors who have only IPv6 cannot reach the site. |
+
+Publish no `AAAA` record for a site without IPv6.
 
 ## DNS
 
+| Name | `A` | `AAAA` | Needed |
+|---|---|---|---|
+| `example.fpgas.online` (`domain_name`) | `198.51.100.20` | `2001:db8:0:2100::1` | yes |
+| `apt.example.fpgas.online`, the package cache | the same | the same | optional; `apt_cache_enabled` is true unless the inventory sets it false. Without the name the Pis use the cache over plain http |
+| The name of the Tiny Tapeout pages (`ttsite_domain`, one name for all sites) | `CNAME` to `example.fpgas.online` | | only where `tt_boards` is set, which turns those pages on |
+| `gw.example.fpgas.online`, for operators | `CNAME` to `example.fpgas.online` | | optional |
+
+The names live in the public `fpgas.online` zone, which is not served by the site. Do not use a wildcard record. It
+makes `apt.example.fpgas.online` exist. The first run then asks for a certificate for that name, and stops if it
+cannot get one.
+
 | Requirement | State | Notes |
 |---|---|---|
-| `A` records for every public name of the site pointing at the public IPv4 address, and `AAAA` records pointing at `<prefix>00::1` | built | The `AAAA` is not the uplink's address: there the web site answers, but the per-board ports are not forwarded. At Welland the names are the site name, the Tiny Tapeout site (a `CNAME` to it) and the package cache name. The names live in the public `fpgas.online` zone, which is not served by the site. The package cache name and its certificate exist only where `apt_cache_enabled` is true; PS1 sets it false. |
-| A resolver the gateway can use, and a way out to `8.8.8.8` | built | `eth_uplink_dns_server` is the resolver for the gateway itself. The gateway also answers the Pis' lookups, and forwards those to `8.8.8.8`, which is fixed in `roles/pxe/templates/dnsmasq-base.conf.j2`. If the upstream blocks port 53 to it, the gateway still resolves internet names and the Pis do not. |
+| A resolver for the gateway's own lookups | built | `eth_uplink_dns_server`. It reaches only the gateway's own `resolv.conf` and its uplink settings. |
+| A way out to `8.8.8.8`, udp and tcp 53 | built | The gateway answers the Pis' lookups and forwards them to `8.8.8.8`, whatever `eth_uplink_dns_server` says ([infra issue 362](https://github.com/fpgas-online/fpgas.online-infra/issues/362)). If the upstream blocks it, the gateway still resolves internet names and the Pis do not. |
 | Optional: an internal zone for the fleet delegated to the gateway | built, optional | The upstream's resolver delegates a zone (`dnsmasq_auth_zone`) to the gateway with an `NS` record and glue. The glue address must be reachable from the upstream resolver. Its queries arrive on the gateway's uplink, so their source address must be listed in `firewall_dns_query_sources`. A site that does not want this leaves the `dnsmasq_auth_*` variables (zone, glue, subnet, interface) unset. |
-| A public zone for per-board names, `<site>.fpgas.online`, with `SSHFP` records | designed (merged) | Which zone, who serves it and whether it is signed are open decisions. |
+| A public zone for per-board names, `<site>.fpgas.online`, with `SSHFP` records | designed | Nothing in fpgas.online-infra makes such a zone. |
+
+## Certificates
+
+The gateway gets one certificate from Let's Encrypt for each public name, and renews it, with the `http-01` check:
+Let's Encrypt asks for a file at `http://<name>/.well-known/acme-challenge/…`.
+
+- tcp 80 must reach the gateway, for every public name, on each address that the name has. It must stay open, because
+  each renewal uses it. Do not limit it by source address or country: Let's Encrypt asks from several places.
+- An http proxy in place of a port forward must pass on this path and the `Host` header unchanged.
+- Names and port 80 must work **before** the first deploy. A certificate that cannot be issued stops that run before any
+  Pi can start ([infra issue 361](https://github.com/fpgas-online/fpgas.online-infra/issues/361)).

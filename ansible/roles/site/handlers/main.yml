@@ -4,10 +4,12 @@
     name: dnsmasq
     # state: restarted
 
+# In web.yml, a handler that more than one role notifies is defined only here, because this role always runs. Ansible uses the
+# last role's handler of a name, and skips it when that role is skipped (issue 333).
 - name: Reload nginx
   ansible.builtin.systemd:
     name: nginx
-    state: restarted
+    state: reloaded
 
 - name: Restart django services
   ansible.builtin.systemd:
