@@ -24,6 +24,7 @@ point them at test files; the command line has no way to change them.
 import fcntl
 import ipaddress
 import json
+import os
 import re
 import subprocess
 import sys
@@ -38,6 +39,9 @@ LOCK_FILE = "/run/fpgas-lease-release.lock"
 DHCP_RELEASE = "/usr/bin/dhcp_release"
 DHCP_RELEASE6 = "/usr/bin/dhcp_release6"
 MOSQUITTO_PUB = "/usr/bin/mosquitto_pub"
+# The gateway's broker login (roles/mqtt_credentials, site issue 258): mosquitto_pub reads its options file
+# ($XDG_CONFIG_HOME/mosquitto_pub). Without it the broker would drop the record without a word.
+BROKER_LOGIN = "/etc/fpgas-mqtt"
 CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
 CAUSES = ("link-down", "power-cycle", "power-off", "down-port")
@@ -223,8 +227,11 @@ def publish_record(record):
     has happened, and the lease file and the syslog line say so."""
     try:
         site, broker = read_config(EVENTS_CONF)
+        if not os.path.isfile(os.path.join(BROKER_LOGIN, "mosquitto_pub")):
+            raise ValueError(f"no broker login ({BROKER_LOGIN}/mosquitto_pub, roles/mqtt_credentials)")
         done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/lease",
-                               "-m", json.dumps(record)], env=CHILD_ENV, capture_output=True, text=True,
+                               "-m", json.dumps(record)], env={**CHILD_ENV, "XDG_CONFIG_HOME": BROKER_LOGIN},
+                              capture_output=True, text=True,
                               timeout=TOOL_TIMEOUT, check=False)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         log(syslog.LOG_WARNING, f"lease record not published: {exc}")

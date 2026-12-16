@@ -3,7 +3,9 @@
 
 dnsmasq's script (fpgas-lease-event) puts each record on a local socket (fpgas-gateway-publish.socket) and returns.
 This service takes the records off it at once and publishes them one after another on the site's MQTT broker, as
-fpgas/<site>/gw/<kind> (site and broker address from /etc/fpgas/lease-events.conf).
+fpgas/<site>/gw/<kind> (site and broker address from /etc/fpgas/lease-events.conf). It logs in to the broker with the
+gateway's login, which systemd hands over as $CREDENTIALS_DIRECTORY/mosquitto_pub (the options file mosquitto_pub reads
+from $XDG_CONFIG_HOME): the broker drops a gateway record published without it (site issue 258).
 
 Every queue has an end: the socket's, the kernel's net.unix.max_dgram_qlen, and QUEUE records here. With a broker that
 hangs or is down, the oldest records beyond that are dropped, and so is each one that could not be published in
@@ -106,6 +108,16 @@ def publish_all(waiting, site, broker):
         os._exit(1)
 
 
+def login_env(environ):
+    """CHILD_ENV with XDG_CONFIG_HOME at the broker login systemd handed over. Without it the service stops: an anonymous
+    mosquitto_pub would be told its records were taken, and the broker would drop them."""
+    directory = environ.get("CREDENTIALS_DIRECTORY", "")
+    if not directory or not os.path.isfile(os.path.join(directory, "mosquitto_pub")):
+        raise SystemExit("fpgas-gateway-publish: no broker login ($CREDENTIALS_DIRECTORY/mosquitto_pub): the unit needs "
+                         "LoadCredential=mosquitto_pub:/etc/fpgas-mqtt/mosquitto_pub (roles/pxe, roles/mqtt_credentials)")
+    return {**CHILD_ENV, "XDG_CONFIG_HOME": directory}
+
+
 def serve(sock, site, broker):
     waiting = queue.Queue(QUEUE)
     threading.Thread(target=publish_all, args=(waiting, site, broker), daemon=True).start()
@@ -113,4 +125,5 @@ def serve(sock, site, broker):
 
 
 if __name__ == "__main__":
+    CHILD_ENV = login_env(os.environ)
     serve(socket.socket(fileno=LISTEN_FD), *read_config(EVENTS_CONF))

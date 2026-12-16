@@ -14,6 +14,14 @@ on:
         description: "Rebuild the RasPiOS stages from the download and build the image on them, instead of converging main's latest image"
         type: boolean
         default: false
+      site_ref:
+        description: "Install the site from this branch, tag or commit of fpgas.online-site instead of main (a change that needs one not merged yet)"
+        type: string
+        default: ""
+      poe_ref:
+        description: "Install fpgas-online-poe from this branch, tag or commit instead of main"
+        type: string
+        default: ""
   # Rebuild main's Pi root between merges so it picks up new debs from the
   # package repositories, and test it like any other build before it can
   # become the rolling tag production pulls (the promote job below).
@@ -150,7 +158,12 @@ jobs:
       - name: Run VM integration tests (server + Pi PXE boot)
         env:
           NFSROOT_IMAGE: ghcr.io/fpgas-online/nfsroot:ci-${{ github.run_id }}
-        run: uv run tests/vm/run_tests.py --phase all --nfsroot-image "$NFSROOT_IMAGE"
+          # empty except on a dispatch that names them (run_tests.py checks they are git refs)
+          SITE_REF: ${{ inputs.site_ref }}
+          POE_REF: ${{ inputs.poe_ref }}
+        run: >-
+          uv run tests/vm/run_tests.py --phase all --nfsroot-image "$NFSROOT_IMAGE"
+          ${SITE_REF:+--site-ref "$SITE_REF"} ${POE_REF:+--poe-ref "$POE_REF"}
 
       # Belt and braces with the artifact below: on a failure, put the log
       # tails straight into the job log — a crashed teardown has produced
@@ -188,7 +201,12 @@ jobs:
   promote:
     name: Promote to bookworm-armhf
     needs: [nfsroot, vm-test]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Not after a dispatch that installed an unmerged site or poe (site_ref, poe_ref): the gate would then rest on
+    # a test of code that is not on main. The inputs are looked at only on a dispatch, where they are strings;
+    # on a push or a schedule they are not set, and promote must not hang on how null compares with ''.
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      && (github.event_name != 'workflow_dispatch' || (inputs.site_ref == '' && inputs.poe_ref == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
