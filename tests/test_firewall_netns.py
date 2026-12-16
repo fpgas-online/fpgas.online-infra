@@ -101,6 +101,19 @@ def _setup(site: str, tmp_path: Path) -> tuple[dict, dict]:
     unlisted = [str(ipaddress.ip_network(n)[99]) for n in networks]
     beyond = [a for a in listed if a != v.get("switch", {}).get("host")]
     local_switch = v.get("switch", {}).get("host")
+    with_forms = _filters("firewall_networks")["firewall_with_ipv4_forms"]
+
+    def refused_by(address: str) -> str:
+        """The counter that must rise for a board's packet to a switch address beyond the uplink: the private rule
+        of boards_to_uplink when the address is in a private network (it comes first, as at welland's 10.1.5.x),
+        else the switch set's rule of boards_blocked."""
+        ip = ipaddress.ip_address(address)
+        family = "ip6" if ip.version == 6 else "ip"
+        if not any(ip in ipaddress.ip_network(n) for n in with_forms(v["firewall_private_exceptions"])):
+            for n in with_forms(v["firewall_private_networks"]):
+                if ip in ipaddress.ip_network(n):
+                    return f"boards_to_uplink: {family} daddr {n}"
+        return f"boards_blocked: {family} daddr @fleet_switches{ip.version}"
 
     text = _render(v)
     control = re.sub(r"\n[^\n]*jump (boards_to_uplink|uplink_to_boards|boards_blocked);", "", text)
@@ -115,10 +128,11 @@ def _setup(site: str, tmp_path: Path) -> tuple[dict, dict]:
         for p in (25, 6667):
             tcp.append((f"IPv{family}: a board to the internet, tcp {p}", "board", public, p, ""))
     for a in beyond:
-        tcp.append((f"IPv{6 if ':' in a else 4}: a board to a listed switch address {a}", "board", a, 22, ""))
+        tcp.append((f"IPv{6 if ':' in a else 4}: a board to a listed switch address {a}, counted by "
+                    f"{refused_by(a)}", "board", a, 22, ""))
     for a in unlisted:
         tcp.append((f"IPv{6 if ':' in a else 4}: a board to an unlisted address {a} of the switches' management "
-                    "network", "board", a, 443, ""))
+                    f"network, counted by {refused_by(a)}", "board", a, 443, ""))
     if local_switch:
         tcp.append((f"IPv4: a board to the switch on eth-local's side {local_switch}", "board", local_switch, 22, ""))
     tcp += [
@@ -177,6 +191,8 @@ def _expected(name: str) -> tuple[str, str, str]:
         return "refused", "boards_blocked: tcp dport { 194,", "connected"
     if "to the internet, tcp" in name or "the internet to a board's forwarded port" in name or "gateway's own" in name:
         return "connected", "", "connected"
+    if found := re.search(r", counted by (.+)$", name):
+        return "refused", found[1], "connected"
     if "on eth-local's side" in name:
         # without the rules, the per-port form's policy drops it silently
         return "refused", "boards_blocked: ip daddr @fleet_switches4", "timeout"
@@ -184,8 +200,8 @@ def _expected(name: str) -> tuple[str, str, str]:
         return "not forwarded", "", "not forwarded"
     if "private source" in name:
         return "timeout", "uplink_to_boards:", "connected"
-    # every other refusal: a private or a switch destination beyond the uplink
-    return "refused", "", "connected"
+    # every other refusal: a private destination beyond the uplink
+    return "refused", "boards_to_uplink:", "connected"
 
 
 @pytest.mark.skipif(bool(WHY_NOT), reason=WHY_NOT or "-")
