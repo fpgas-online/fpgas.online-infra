@@ -41,6 +41,29 @@
   loop: "{{ apt_cache_retired_remaps }}"
   notify: Restart apt-cacher-ng (apt-cache)
 
+# The report page is off (zzz_override.conf.j2), so the package's daily
+# cron job, which runs expiration through it, is turned off with it.
+- name: Turn off the daily maintenance cron job
+  ansible.builtin.lineinfile:
+    path: /etc/default/apt-cacher-ng
+    regexp: '^#?\s*NO_CRON_RUN='
+    line: NO_CRON_RUN=1
+
+- name: Find the cache's top-level entries
+  ansible.builtin.find:
+    paths: "{{ apt_cache_dir }}"
+    file_type: any
+    hidden: true
+  register: apt_cache_top
+
+- name: Remove cache entries that are not under a kept remap
+  ansible.builtin.file:
+    path: "{{ apt_cache_dir }}/{{ item }}"
+    state: absent
+  loop: >-
+    {{ apt_cache_top.files | map(attribute='path') | map('basename')
+       | reject('match', '_') | difference(apt_cache_kept_entries) | sort }}
+
 - name: Enable and start apt-cacher-ng
   ansible.builtin.systemd_service:
     name: apt-cacher-ng

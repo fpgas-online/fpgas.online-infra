@@ -21,6 +21,10 @@ RedirMax: 0
 # No CONNECT tunnels at all: a pattern that matches no host:port. (The stock
 # default lets two hosts through; debconf's "tunnelenable" sets ".*".)
 PassThroughPattern: $.^
+# No report and maintenance page (acng-report.html and its actions); the
+# daily cron job that drives expiration through it is off too
+# (NO_CRON_RUN in /etc/default/apt-cacher-ng).
+ReportPage:
 
 {% for r in apt_cache_remaps %}
 Remap-{{ r.name }}: {{ r.path }} {{ r.aliases | join(' ') }} ; file:backends_{{ r.name }}

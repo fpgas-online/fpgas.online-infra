@@ -18,6 +18,11 @@ Runs in the `nbp` play of `site.yml`, after `img` and before `fixpi`.
    The package's own `acng.conf` is left alone; it supplies the stock
    `/debian` and `/debian-security` remaps. The role writes the `/debian`
    remap's backend (`backends_debian`, from `apt_cache_debian_backend`).
+   acng's report and maintenance page is off (`ReportPage:` empty), and so is
+   the package's daily cron job that runs expiration through it
+   (`NO_CRON_RUN=1`). The cache directory keeps only the entries of the
+   remaps in `apt_cache_kept_entries` and acng's own `_*` entries; the
+   converge removes anything else.
 2. Installs nginx and renders `/etc/nginx/sites-enabled/<apt_cache_host>.conf`:
    ACME http-01 on port 80, TLS on 443 (v4 and v6) proxying to acng.
 3. Requests a certificate with `certbot certonly --webroot`, but only once the

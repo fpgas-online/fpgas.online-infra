@@ -32,8 +32,8 @@ apt_cache_dir: /var/cache/apt-cacher-ng
 # so it follows site_certbot (false there).
 apt_cache_certbot: "{{ site_certbot | default(true) }}"
 
-# Every repository the Pi NFS root uses. acng will not CONNECT-tunnel HTTPS,
-# so a repo that is not listed here cannot be cached: add it here BEFORE
+# Every repository the Pi NFS root uses. The cache fetches only through a
+# remap, so a repo that is not listed here cannot be fetched: add it here BEFORE
 # pointing a client at {{ apt_cache_url }}/<path>/.
 #   name:    Remap-<name>; also the cache directory name under apt_cache_dir.
 #   path:    the URL prefix clients use.
@@ -121,9 +121,26 @@ apt_cache_stock_probes:
   - /debian-security/dists/bookworm-security/Release
 apt_cache_debian_backend: http://deb.debian.org/debian/
 
+# The cache keeps an entry only under a remap with a backend: acng stores a
+# remapped file under <apt_cache_dir>/<remap name>/<path>, and refetches it
+# from that remap's backend. These names, and acng's own `_*` directories,
+# are all the cache directory may hold; tasks/server.yml removes anything
+# else and verify asserts it is gone. The stock names are the package's
+# remaps that have a backend (acng.conf and its backends_*.default files):
+# Debian, Debian security, Ubuntu, Kali, Gentoo. The others have none and
+# are refused, so they never store anything.
+apt_cache_stock_remap_names:
+  - debrep
+  - secdeb
+  - uburep
+  - klxrep
+  - gentoo
+apt_cache_kept_entries: "{{ apt_cache_remaps | map(attribute='name') | list + apt_cache_stock_remap_names }}"
+
 # The cache fetches only from a backend that a remap names (ForceManaged in
-# zzz_override.conf.j2): a request for any other host is answered with this
-# status and reason, without a connection to that host. verify asks for each
+# zzz_override.conf.j2), and serves no report page (ReportPage): a request
+# for any other host, or for the page, is answered with this status and
+# reason, without a connection to that host. verify asks for each
 # of these and expects that answer. `proxy` sends the URL as a proxy request
 # (an absolute URL) instead of a path under the cache.
 apt_cache_refused_status: 403
@@ -131,6 +148,9 @@ apt_cache_refused_reason: Forbidden file type or location
 apt_cache_refused_probes:
   - {url: "/example.invalid/debian/dists/bookworm/Release", proxy: false}
   - {url: "http://example.invalid/debian/dists/bookworm/Release", proxy: true}
+  # The report and maintenance page, and one of its actions: no page at all.
+  - {url: "/acng-report.html", proxy: false}
+  - {url: "/acng-report.html?doCount=1", proxy: false}
 # A CONNECT tunnel is refused too (PassThroughPattern). This target is one
 # that acng's stock pattern lets through, so the check fails if the setting
 # goes missing.
