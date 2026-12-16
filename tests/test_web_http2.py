@@ -18,6 +18,7 @@ from pathlib import Path
 
 import jinja2
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 SITE = REPO / "ansible/roles/site"
@@ -113,8 +114,9 @@ def test_the_format_is_written_before_any_vhost():
     main = (SITE / "tasks/main.yml").read_text()
     assert main.index("nginx.yml") < main.index("certbot.yml")
     assert "timed-log.conf.j2" in (SITE / "tasks/nginx.yml").read_text()
-    web = (REPO / "ansible/web.yml").read_text()
-    assert web.index("- site") < web.index("role: ttsite")
+    (play,) = yaml.safe_load((REPO / "ansible/web.yml").read_text())
+    names = [r["role"] if isinstance(r, dict) else r for r in play["roles"]]
+    assert names.index("site") < names.index("ttsite"), names
 
 
 def unavailable(why):
