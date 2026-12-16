@@ -54,33 +54,52 @@
              is not regex('^' ~ mqtt_credentials_user ~ ':\$[0-9]+\$\S+\n?$')) }}
   no_log: true
 
-- name: The broker's password file, in clear beside the real one
-  ansible.builtin.copy:
-    dest: /etc/mosquitto/fpgas-fleet.passwd.new
-    content: "{{ mqtt_credentials_user }}:{{ mqtt_credentials_password }}\n"
-    owner: mosquitto
-    group: mosquitto
-    mode: "0600"
+- name: Make the broker's password file again, never leaving a clear copy
   when: mqtt_passwd_rebuild | bool
-  no_log: true
+  block:
+    - name: The broker's password file, in clear beside the real one
+      ansible.builtin.copy:
+        dest: /etc/mosquitto/fpgas-fleet.passwd.new
+        content: "{{ mqtt_credentials_user }}:{{ mqtt_credentials_password }}\n"
+        owner: mosquitto
+        group: mosquitto
+        mode: "0600"
+      no_log: true
 
-- name: Hash it and put it in place
-  ansible.builtin.command:
-    argv:
-      - sh
-      - -c
-      - 'mosquitto_passwd -U "$1" && mv "$1" "$2"'
-      - sh
-      - /etc/mosquitto/fpgas-fleet.passwd.new
-      - /etc/mosquitto/fpgas-fleet.passwd
-  when: mqtt_passwd_rebuild | bool
-  changed_when: true
-  notify: Restart mosquitto
+    - name: Hash it and put it in place
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - 'mosquitto_passwd -U "$1" && mv "$1" "$2"'
+          - sh
+          - /etc/mosquitto/fpgas-fleet.passwd.new
+          - /etc/mosquitto/fpgas-fleet.passwd
+      changed_when: true
+      notify: Restart mosquitto
+  always:
+    # also when the hashing failed: the run stops, but not with the password in clear on disk
+    - name: No clear copy left beside the broker's password file
+      ansible.builtin.file:
+        path: /etc/mosquitto/fpgas-fleet.passwd.new
+        state: absent
 
-- name: No clear copy left beside the broker's password file
+# A run killed between the copy and the hash leaves the clear copy, and the
+# next run, finding the real file good, makes nothing again: remove it anyway.
+- name: No clear copy left from an earlier run
   ansible.builtin.file:
     path: /etc/mosquitto/fpgas-fleet.passwd.new
     state: absent
+
+# A file made earlier and left alone keeps its owner and mode here, whatever
+# has happened to it since.
+- name: The broker's password file is the broker's own, readable by nobody else
+  ansible.builtin.file:
+    path: /etc/mosquitto/fpgas-fleet.passwd
+    owner: mosquitto
+    group: mosquitto
+    mode: "0600"
+  notify: Restart mosquitto
 
 - name: What anonymous clients (the Pis) and the gateway's login may do
   ansible.builtin.template:
