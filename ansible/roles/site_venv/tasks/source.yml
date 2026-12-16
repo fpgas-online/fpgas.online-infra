@@ -1,0 +1,44 @@
+---
+# Turn the branches into commits, once for each run of a playbook: the facts last until its end, so the switch CLI and the site
+# get the same commits even if a merge comes between them.
+
+- name: Refuse the variables that installed the newest of everything
+  ansible.builtin.assert:
+    that: site_package is not defined and site_poe_package is not defined
+    fail_msg: >-
+      site_package and site_poe_package are gone: the site is installed with the packages that its gateway-requirements.txt
+      names. For a branch or a commit of the site set site_version; for a branch of fpgas.online-poe
+      set site_poe_package_override (roles/site/defaults/main.yml).
+
+- name: Check out the site
+  ansible.builtin.git:
+    repo: "{{ site_venv_site_repo }}"
+    dest: "{{ site_venv_source_dir }}/site"
+    version: "{{ site_version | default('main') }}"
+    force: true
+  register: site_venv_site_checkout
+  # A checkout changes nothing that runs; what is installed from it says so itself.
+  changed_when: false
+
+- name: Check the form of site_poe_package_override
+  ansible.builtin.assert:
+    that: site_poe_package_override is match(site_venv_poe_form)
+    fail_msg: "site_poe_package_override must be fpgas-online-poe @ git+https://<address>.git@<branch or commit>; it is {{ site_poe_package_override }}"
+  when: site_poe_package_override is defined
+
+- name: Check out the fpgas.online-poe branch to test
+  ansible.builtin.git:
+    repo: "{{ site_poe_package_override | regex_replace(site_venv_poe_form, '\\1') }}"
+    dest: "{{ site_venv_source_dir }}/poe"
+    version: "{{ site_poe_package_override | regex_replace(site_venv_poe_form, '\\2') }}"
+    force: true
+  register: site_venv_poe_checkout
+  changed_when: false
+  when: site_poe_package_override is defined
+
+- name: Remember the commits for the rest of the run
+  ansible.builtin.set_fact:
+    site_venv_commit: "{{ site_venv_site_checkout.after }}"
+    site_venv_poe_override: >-
+      {{ '' if site_poe_package_override is not defined else 'fpgas-online-poe @ git+'
+      ~ (site_poe_package_override | regex_replace(site_venv_poe_form, '\1')) ~ '@' ~ site_venv_poe_checkout.after }}

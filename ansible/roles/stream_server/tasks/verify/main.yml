@@ -37,3 +37,55 @@
     fail_msg: >-
       {{ streaming.data_root }}/hls/source is missing - nginx-rtmp has nowhere
       to write fragments (created inside the tmpfs before it was unmounted?).
+
+# The RTMP server is an nginx of its own, never reloaded (infra issue 203,
+# rtmp-server.conf.j2). These checks fail on the state that issue was: the
+# publishers on a worker that is shutting down, where no pull reaches them.
+- name: Read the RTMP server's service state
+  # Name only: reads the unit's properties and changes nothing.
+  ansible.builtin.systemd:
+    name: nginx-rtmp
+  register: stream_server_rtmp_unit
+  check_mode: false
+
+- name: Assert the RTMP server runs as nginx-rtmp.service
+  ansible.builtin.assert:
+    that:
+      - stream_server_rtmp_unit.status.ActiveState == "active"
+      - stream_server_rtmp_unit.status.UnitFileState == "enabled"
+    fail_msg: >-
+      nginx-rtmp.service is {{ stream_server_rtmp_unit.status.ActiveState }} and
+      {{ stream_server_rtmp_unit.status.UnitFileState }}, not active and enabled.
+
+- name: Read who listens on the RTMP port
+  ansible.builtin.command: ss -Hltnp sport = :{{ stream_server_rtmp_port }}
+  register: stream_server_rtmp_listen
+  changed_when: false
+  check_mode: false
+
+- name: Read the RTMP server's workers
+  ansible.builtin.command: ps --ppid {{ stream_server_rtmp_unit.status.MainPID }} -o args=
+  register: stream_server_rtmp_workers
+  changed_when: false
+  check_mode: false
+
+- name: Assert the RTMP port is nginx-rtmp's and it has one live worker
+  # Its children are its worker and, with hls_cleanup, a cache manager: count the workers.
+  vars:
+    stream_server_rtmp_pid: "{{ stream_server_rtmp_unit.status.MainPID }}"
+  ansible.builtin.assert:
+    that:
+      - ("pid=" ~ stream_server_rtmp_pid ~ ",") in stream_server_rtmp_listen.stdout
+      - stream_server_rtmp_workers.stdout_lines | select('search', 'worker process') | list | length == 1
+      - "'shutting down' not in stream_server_rtmp_workers.stdout"
+    fail_msg: >-
+      The RTMP port must be served by nginx-rtmp.service (main pid {{ stream_server_rtmp_pid }}) with exactly one
+      worker, none shutting down. Listeners: {{ stream_server_rtmp_listen.stdout }}; its workers:
+      {{ stream_server_rtmp_workers.stdout_lines }}.
+
+- name: Check the web nginx no longer carries the RTMP server
+  ansible.builtin.command: grep -cE 'nginx-rtmp\.conf|^\s*rtmp\s*\{' /etc/nginx/nginx.conf
+  register: stream_server_web_rtmp
+  changed_when: false
+  # grep -c: rc 1 and "0" = no match (good); rc 0 = found; rc 2 = unreadable.
+  failed_when: stream_server_web_rtmp.rc != 1

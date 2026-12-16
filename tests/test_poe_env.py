@@ -48,7 +48,8 @@ def test_a_changed_community_reaches_every_service_that_read_the_old_one():
 
 
 @pytest.mark.parametrize("tasks, name", [
-    ("fpgas-online-site.yml", "Install a PoE package branch on top (testing only, see defaults)"),
+    ("fpgas-online-site.yml", "Restart what runs from the site's virtualenv when a package changed, or the last run did not finish"),
+    ("django.yml", "FLEET_MQTT broker address, login and client id for the fleet consumer and the switch poller"),
     ("django.yml", "Switch poller and lease release settings (per-port hosts)"),
 ])
 def test_what_changes_the_poe_package_or_its_settings_restarts_every_service_that_uses_it(tasks, name):

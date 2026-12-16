@@ -5,12 +5,14 @@
     src: templates/daphne.socket.j2
     dest: /etc/systemd/system/daphne.socket
     mode: "0644"
+  notify: Restart django services
 
 - name: Copy daphne systemd file to /etc/systemd/system/daphne.service
   ansible.builtin.template:
     src: templates/daphne.service.j2
     dest: /etc/systemd/system/daphne.service
     mode: "0644"
+  notify: Restart django services
 
 - name: Enable services
   ansible.builtin.systemd:
