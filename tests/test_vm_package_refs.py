@@ -16,8 +16,7 @@ def test_the_refs_become_the_site_roles_package_variables():
     opt, value = run_tests.package_overrides("consumer-client-id", "poller-login")
     assert opt == "-e"
     assert json.loads(value) == {
-        "site_package": "fpgas-online-site @ git+https://github.com/fpgas-online/fpgas.online-site.git"
-                        "@consumer-client-id",
+        "site_version": "consumer-client-id",
         "site_poe_package_override": "fpgas-online-poe[cli] @ git+https://github.com/fpgas-online/fpgas.online-poe.git"
                                      "@poller-login",
     }
@@ -25,12 +24,10 @@ def test_the_refs_become_the_site_roles_package_variables():
 
 def test_the_names_are_the_site_roles_own():
     """A misspelt variable would be ignored without a word, and main installed."""
-    import yaml
     from pathlib import Path
-    defaults = yaml.safe_load((Path(__file__).resolve().parent.parent / "ansible/roles/site/defaults/main.yml").read_text())
-    assert "site_package" in defaults
-    tasks = (Path(__file__).resolve().parent.parent / "ansible/roles/site/tasks/fpgas-online-site.yml").read_text()
-    assert "site_poe_package_override" in tasks
+    text = (Path(__file__).resolve().parent.parent / "ansible/roles/site_venv/tasks/source.yml").read_text()
+    assert "site_version | default('main')" in text
+    assert "site_poe_package_override is match(site_venv_poe_form)" in text
 
 
 @pytest.mark.parametrize("ref", ["main", "a1b2c3d", "v1.2.3", "fix/issue-258"])
