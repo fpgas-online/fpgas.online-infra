@@ -76,7 +76,8 @@ date.
 
 The Tiny Tapeout packages are in every root: the CI build sets `tt_install: true`. `fpgas-tt.service` is enabled
 only where the site defines `tt_boards`. The daemon reads no site catalogue, so the root carries no
-`/etc/fpgas-online/tt-boards.yaml` (`roles/onpi/tasks/tt.yml`).
+`/etc/fpgas-online/tt-boards.yaml` (`roles/onpi/tasks/tt.yml`). Where the site defines `tt_boards`, `tt.yml` removes
+that file, and stops the run if the root's `fpgas-online-tt` is older than 0.0.post64, which still reads it.
 
 To see what the served root holds, run these on the gateway:
 

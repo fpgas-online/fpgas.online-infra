@@ -62,7 +62,8 @@ host as above.
 ## Recover a board
 
 1. **After a root update, wait first.** Each board's watchdog reboots it into the new root on its own, within about
-   40 minutes of the update ([Updating the NFS root](../netboot/update-root.md)).
+   40 minutes of the update ([Updating the NFS root](../netboot/update-root.md)). After the update of 6 October
+   2026 the Orange Pis were back 36 minutes after the new root was put in place.
 2. **Check the port is the board you mean.** On the gateway, for port 21:
 
    ```console
@@ -91,5 +92,6 @@ host as above.
   last messages. Power-cycle its port.
 - **The audio codec's modules are blacklisted** in the root (`fixpi`, `sunxi-image.yml`), because their probe crashed
   the kernel at boot.
+- **Ports 18, 20 and 23 did not answer on 6 October 2026** after the root update. Nobody has looked into why.
 
 The measurements are in the [hardware record](../hardware/2026-08-28-orange-pi-h3-boards.md).

@@ -27,9 +27,10 @@ Four rules bound what it can break:
 | 1 | Netgear GSM7252PS | 10.1.5.23 | 1 to 40 | port 47 to tweed's `eth-local`; port 50 to switch 2 |
 | 2 | Netgear S3300-52X-PoE+ | 10.1.5.11 | 1 to 48 | port 51 (`1/xg51`) to switch 1 |
 
-The inventory that the converge follows is `ansible/inventory/host_vars/fpgas.online.yml`.
+The inventory that the converge follows is `ansible/inventory/host_vars/fpgas.online.yml`. The
+cabling in the table was confirmed from the switches' own LLDP on 2026-08-22.
 
-Both are 52-port units. Both are managed over the house network's VLAN 5. In October 2026 switch 2
+Both are 52-port units. Both are managed over the house network's VLAN 5. On 9 October 2026 switch 2
 got it tagged over the trunk from switch 1 (its port 51) and its house uplink, port 52, had no link; while that is so,
 a fault on the trunk also cuts off switch 2's management. Which
 board is on which port is on the [Welland page](https://docs.fpgas.online/en/latest/sites/welland.html).
