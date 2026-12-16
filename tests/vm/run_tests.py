@@ -10,6 +10,7 @@ a diskless aarch64 Pi VM from the server, and verifies everything works.
 
 import argparse
 import concurrent.futures
+from collections.abc import Callable
 import os
 import shlex
 import subprocess
@@ -729,7 +730,8 @@ def netconsole_log_arrived(server: VMManager, key_path: Path, pi_address: str, t
         time.sleep(5)
 
 
-def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
+def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
+             server_quiet: Callable[[], object] = lambda: None) -> bool:
     """Run the Pi phase: boot QEMU raspi4b with PXE from server.
 
     Uses qemu-rpi (patched QEMU with GENET ethernet) and qemu-rpi-pxeboot
@@ -827,6 +829,9 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
     pool.shutdown()
     # A camera publisher survives a reload of the web nginx and a restart of the RTMP server, and comes back
     # by itself without a reboot of the Pi (tests/vm/rtmp_reconnect.py, issue 203).
+    # It reloads and restarts services on the server: wait for anything still reading it (verify-server).
+    if rc == 0:
+        server_quiet()
     if rc == 0 and not rtmp_reconnect.check(pi_shell(pi, pi_host, key_path, proxy),
                                             lambda cmd: server_run(server, key_path, cmd, timeout=180), PI_ADDRESS):
         rc = 1
@@ -923,7 +928,8 @@ def main():
             # which a real deploy's boards are PoE-cycled -- and verify both
             # sides at once. verify-server only reads, so it runs in the
             # background (output printed when it ends) while the Pi netboots
-            # and verify-pi runs against it.
+            # and verify-pi runs against it. The Pi phase waits for it before
+            # the RTMP check, which reloads and restarts services on the server.
             pi = start_pi(workdir, switch)
             if pi is None:
                 print("\nPI PHASE FAILED")
@@ -931,7 +937,7 @@ def main():
             server_log = workdir / "verify-server.log"
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 server_ok = pool.submit(verify_server, args, server, server_log)
-                pi_ok = phase_pi(args, workdir, server, pi)
+                pi_ok = phase_pi(args, workdir, server, pi, server_quiet=server_ok.result)
                 server_passed = server_ok.result()
             print(f"\n{'=' * 60}\nverify-server.yml output (ran alongside the Pi phase)\n{'=' * 60}")
             print(server_log.read_text(errors="replace"))

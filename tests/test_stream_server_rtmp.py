@@ -89,6 +89,9 @@ def test_the_first_converge_can_be_previewed_with_check():
                 and (task.get("ansible.builtin.systemd") or {}).get("state") == "started"]
     assert start["when"] == "not (ansible_check_mode and stream_server_rtmp_unit_file is changed)"
     assert [task for task in tasks(ROLE) if task.get("register") == "stream_server_rtmp_unit_file"]
+    handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+    (restart,) = [h for h in handlers if h["name"] == "Restart nginx-rtmp"]
+    assert restart["when"] == start["when"], "nor a unit to restart"
 
 
 def test_the_verify_counts_workers_not_children():
