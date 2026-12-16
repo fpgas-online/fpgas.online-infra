@@ -4,6 +4,17 @@
     name: apt-cacher-ng
     state: present
 
+# acng adds up every Remap- line it reads, and no later line or file can
+# take one away (acng 3.7.5 src/acfg.cc "Remap-", src/remotedb.cc
+# AddRemapInfo), so the package's remaps that are not used here are removed
+# from its acng.conf itself. The rest of the file stays the package's.
+- name: Keep only the package's remaps that are used
+  ansible.builtin.lineinfile:
+    path: "{{ apt_cache_conf_dir }}/acng.conf"
+    regexp: "^\\s*Remap-(?!({{ apt_cache_stock_remap_names | join('|') }})\\s*[:=])"
+    state: absent
+  notify: Restart apt-cacher-ng (apt-cache)
+
 - name: Configure apt-cacher-ng (port, upstream proxy, remaps)
   ansible.builtin.template:
     src: zzz_override.conf.j2

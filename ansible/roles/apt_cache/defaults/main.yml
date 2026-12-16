@@ -126,15 +126,13 @@ apt_cache_debian_backend: http://deb.debian.org/debian/
 # from that remap's backend. These names, and acng's own `_*` directories,
 # are all the cache directory may hold; tasks/server.yml removes anything
 # else and verify asserts it is gone. The stock names are the package's
-# remaps that have a backend (acng.conf and its backends_*.default files):
-# Debian, Debian security, Ubuntu, Kali, Gentoo. The others have none and
-# are refused, so they never store anything.
+# remaps that something here uses: Debian and Debian security. tasks/server.yml
+# removes every other Remap- line from the package's acng.conf (Ubuntu, Kali,
+# Gentoo, and those that have no backend), so a request under their paths is
+# refused as one that no remap names.
 apt_cache_stock_remap_names:
   - debrep
   - secdeb
-  - uburep
-  - klxrep
-  - gentoo
 apt_cache_kept_entries: "{{ apt_cache_remaps | map(attribute='name') | list + apt_cache_stock_remap_names }}"
 
 # The cache fetches only from a backend that a remap names (ForceManaged in
@@ -147,6 +145,12 @@ apt_cache_refused_reason: Forbidden file type or location
 apt_cache_refused_probes:
   - {url: "/example.invalid/debian/dists/bookworm/Release", proxy: false}
   - {url: "http://example.invalid/debian/dists/bookworm/Release", proxy: true}
+  # The package's Ubuntu, Kali and Gentoo remaps, removed: by path, and
+  # Ubuntu's archive by name.
+  - {url: "/ubuntu/dists/noble/Release", proxy: false}
+  - {url: "/kali/dists/kali-rolling/Release", proxy: false}
+  - {url: "/gentoo/distfiles/acng-probe-1.0.tar.xz", proxy: false}
+  - {url: "http://archive.ubuntu.com/ubuntu/dists/noble/Release", proxy: true}
 # The report page's actions need AdminAuth's credentials. The credentials
 # are made on the gateway at the first converge and kept in this file, which
 # only root and acng's own user can read (acng reads its whole configuration
