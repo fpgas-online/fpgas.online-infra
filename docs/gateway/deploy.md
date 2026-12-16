@@ -91,7 +91,8 @@ $ uv run ansible-playbook ansible/web.yml --limit fpgas.online
 names, and nothing newer: a merge in fpgas.online-poe or rpi-hwid reaches a gateway through a pull request in
 fpgas.online-site ([What a deploy does](https://github.com/fpgas-online/fpgas.online-site/blob/main/docs/webapp/deploy.md)).
 Only what differs is installed. When that, or a setting, changed something, gunicorn, daphne and uvicorn restart, so the
-new code is served; a run of unchanged code restarts nothing. The host's `local_settings.py`, which holds the
+new code is served; a run of unchanged code restarts nothing, unless the run before it broke off, when it restarts
+them all. The host's `local_settings.py`, which holds the
 production settings, is created once and never overwritten.
 
 A new wheel means new code and templates that the running `gunicorn`, `daphne` and `uvicorn` keep serving the old

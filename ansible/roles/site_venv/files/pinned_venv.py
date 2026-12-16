@@ -151,7 +151,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--list", type=Path, required=True)
     parser.add_argument("--site", required=True, help="the site itself, as a pip requirement with its commit")
-    parser.add_argument("--override", help="a requirement in place of the list's one of the same name (tests only)")
+    parser.add_argument("--override", help="a requirement in place of the list's one of the same name (site_poe_package_override)")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # in order with pip's own output
 
