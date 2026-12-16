@@ -1,9 +1,10 @@
 # Services on a Pi host
 
 **You operate the fleet and want to know which systemd units run on every welland Pi, to understand or
-change one.** This is the root fpgas.online-infra builds (main, read 2026-10-07: the
-roles `onpi`, `cam_pi` and `fixpi`), which welland's Pis boot; ps1's blades boot another root ([The ps1
-gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)). What is installed is on [What runs on a Pi host](../pi.md).
+change one.** This is the root fpgas.online-infra builds, with the roles `onpi`, `cam_pi` and `fixpi`, and welland's
+Pis boot it. ps1's Pis boot another root ([The ps1 gateway and
+switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)). What is installed is on [What runs on a Pi
+host](../pi.md).
 
 ## The units the root enables
 
@@ -16,7 +17,7 @@ gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html))
 | `nfsroot-watchdog` units | the `nfsroot-watchdog` package, `onpi`, `stale_root.yml` | Reboot the Pi after a root update ([Updating the NFS root](../netboot/update-root.md)) | every Pi |
 | `fpgas-hostname-hosts.service` | `fixpi` | Writes the Pi's DHCP name into `/etc/hosts`, so `sudo` does not wait on DNS | every Pi |
 | `ssh.service` | `fixpi` | Remote login | every Pi |
-| `systemd-timesyncd.service` | `fixpi` (a drop-in) | Time from the gateway: the server comes from the DHCP ntp-server option, through systemd-networkd, and the drop-in names the gateway as `FallbackNTP=`. The Pis have no internet, so without a server every Pi's clock sits on the `fake-hwclock` date (comment in `fixpi/tasks/netboot.yml`) | every Pi |
+| `systemd-timesyncd.service` | `fixpi` (a drop-in) | Time from the gateway: the server comes from the DHCP ntp-server option, through systemd-networkd, and the drop-in names the gateway as `FallbackNTP=`. The Pis have no internet, so without a server every Pi's clock sits on the `fake-hwclock` date | every Pi |
 | `systemd-networkd.service` and `fpgas-uplink-network.service` | `onpi`, `networkd.yml` | Manage the interface that carries the NFS root: keep the kernel's address, renew the DHCP lease, set the port's IPv6 address and route ([The network after boot](../netboot.md#the-network-after-boot)) | every Pi |
 | `networkd-dispatcher.service` | the Debian package; `onpi`, `networkd.yml` | Runs `fpgas-network-state` at every state change of that interface, which sends a `network-state` record to the site | every Pi, once the site writes `/etc/fpgas-online/fleet.toml` |
 | `fpgas-network-state-flush.timer` | `onpi`, `networkd.yml` | Every minute, sends the `network-state` records the broker did not take (only while there are any) | every Pi, once the site writes `/etc/fpgas-online/fleet.toml` |
@@ -28,10 +29,7 @@ see `/boot/firmware`, and the root-resize and swap services, which make no sense
 `rpi-eeprom-update.service` too, which would update the bootloader by itself at every boot; `rpi-eeprom-update` run
 by hand is not affected.
 
-The units get into the root through the include chain of `roles/onpi/tasks/main.yml`: `apt.yml`, the
-`fpgas-online-setup-pi` install, `nonfs.yml`, `tt.yml`, `fleet.yml`, `tftpd.yml`, `tweeks.yml`, `litepcie.yml`
-(only when `onpi_litepcie_modules`), `fpga_verify.yml`, `stale_root.yml` (read 2026-10-07). The site owns the
-root's `authorized_keys` and the image carries none, so there is no key task.
+`roles/onpi/tasks/main.yml` includes the `onpi` task files, in the order they run.
 
 <a id="units-shipped-by-fpgas-online-setup-pi"></a>
 <a id="the-pistat-and-arty-units"></a>
