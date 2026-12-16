@@ -21,7 +21,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import apt_cache_check, pi_network
+from tests.vm import apt_cache_check, pi_network, web_terminal_reach
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.ssh_command import run_command
@@ -786,6 +786,16 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
     # probe (the gateway to itself, over lo) cannot show.
     if not netconsole_log_arrived(server, key_path, pi_host):
         dump_pi_serial_logs(pi)
+        pi.shutdown()
+        return False
+
+    # What the web terminal's service connects to (tests/vm/web_terminal_reach.py): as its own user on the
+    # gateway, the Pi's ssh and nothing else; and through nginx's /wssh/, a login to the Pi works while one to
+    # the uplink side's host is refused.
+    domain = yaml.safe_load((TEST_INVENTORY.parent / "host_vars/test-vm.yml").read_text())["streaming_frontend_hostname"]
+    if not web_terminal_reach.check(lambda cmd: server_run(server, key_path, cmd, timeout=300), domain,
+                                    pi_password_from_inventory(), SSH_PORT):
+        print("ERROR: the web terminal's service does not connect to the Pi's ssh only")
         pi.shutdown()
         return False
 
