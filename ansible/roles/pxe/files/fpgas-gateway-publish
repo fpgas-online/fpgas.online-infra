@@ -26,7 +26,7 @@ import traceback
 EVENTS_CONF = "/etc/fpgas/lease-events.conf"
 MOSQUITTO_PUB = "/usr/bin/mosquitto_pub"
 CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
-KINDS = ("lease", "netboot")
+KINDS = ("lease", "netboot", "check")  # check: the verify play's; the site ignores it
 TIMEOUT = 3
 QUEUE = 1000
 SAY_EVERY = 60  # seconds between two lines about dropped records
@@ -54,16 +54,16 @@ def read_config(path):
 
 
 def parse(data):
-    """(kind, record) of a message from fpgas-lease-event; ValueError for anything else."""
+    """(kind, record) of a message off the socket; ValueError for anything else."""
     message = json.loads(data)
     if not isinstance(message, dict) or message.get("kind") not in KINDS or not isinstance(message.get("record"), dict):
-        raise ValueError(f"not a lease or netboot record: {data[:200]!r}")
+        raise ValueError(f"not a record of the gateway: {data[:200]!r}")
     return message["kind"], message["record"]
 
 
 def publish(site, broker, kind, record):
     """Publish one record. One that cannot be published is said in the journal and is otherwise lost."""
-    what = f"{kind} {record.get('event') or record.get('file')} {record.get('address')}"
+    what = " ".join(str(x) for x in (kind, record.get("event") or record.get("file"), record.get("address")) if x)
     try:
         done = subprocess.run([MOSQUITTO_PUB, "-h", broker, "-q", "1", "-t", f"fpgas/{site}/gw/{kind}",
                                "-m", json.dumps(record)], env=CHILD_ENV, capture_output=True, text=True,
