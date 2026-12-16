@@ -17,7 +17,8 @@ def test_connections_only_from_the_pi_with_their_pids():
 
 
 def test_workers_and_unit_settings():
-    assert rr.workers(" 812 nginx: worker process\n 790 nginx: worker process is shutting down\n") == {
+    assert rr.workers(" 812 nginx: worker process\n 790 nginx: worker process is shutting down\n"
+                      " 813 nginx: cache manager process\n") == {
         812: "nginx: worker process", 790: "nginx: worker process is shutting down"}
     assert rr.unit_settings("Restart=always\nRestartUSec=1s\n") == {"Restart": "always", "RestartUSec": "1s"}
 
@@ -67,8 +68,10 @@ def pi(cmd, timeout=180, again=True):
     return "rc=0\n"
 
 
-GOOD = {"main": 800, "workers": {812: "nginx: worker process"}, "conns": [(41234, 812)]}
-AFTER_RESTART = {"main": 900, "workers": {912: "nginx: worker process"}, "conns": [(41300, 912)]}
+GOOD = {"main": 800, "workers": {812: "nginx: worker process", 813: "nginx: cache manager process"},
+        "conns": [(41234, 812)]}
+AFTER_RESTART = {"main": 900, "workers": {912: "nginx: worker process", 913: "nginx: cache manager process"},
+                 "conns": [(41300, 912)]}
 GONE = {"main": 900, "workers": {912: "nginx: worker process"}, "conns": []}
 
 

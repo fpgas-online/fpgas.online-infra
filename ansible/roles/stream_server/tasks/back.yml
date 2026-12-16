@@ -64,8 +64,14 @@
     mode: "0644"
 
 - name: Run the RTMP server
+  # Started here, not only by the handler at the end of the play: the web nginx
+  # dropped the Pis' publishers in base.yml, and they should not wait for the
+  # rest of the play. On the first converge the handler then restarts it once
+  # more, a second cut of a few seconds.
   ansible.builtin.systemd:
     name: nginx-rtmp
     enabled: true
     state: started
     daemon_reload: true
+  # A --check run of the first converge has no unit to start.
+  when: not (ansible_check_mode and stream_server_rtmp_unit_file is changed)

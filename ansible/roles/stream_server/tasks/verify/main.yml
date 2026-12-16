@@ -70,13 +70,13 @@
   check_mode: false
 
 - name: Assert the RTMP port is nginx-rtmp's and it has one live worker
+  # Its children are its worker and, with hls_cleanup, a cache manager: count the workers.
   vars:
     stream_server_rtmp_pid: "{{ stream_server_rtmp_unit.status.MainPID }}"
   ansible.builtin.assert:
     that:
       - ("pid=" ~ stream_server_rtmp_pid ~ ",") in stream_server_rtmp_listen.stdout
-      - stream_server_rtmp_workers.stdout_lines | length == 1
-      - "'worker process' in stream_server_rtmp_workers.stdout"
+      - stream_server_rtmp_workers.stdout_lines | select('search', 'worker process') | list | length == 1
       - "'shutting down' not in stream_server_rtmp_workers.stdout"
     fail_msg: >-
       The RTMP port must be served by nginx-rtmp.service (main pid {{ stream_server_rtmp_pid }}) with exactly one

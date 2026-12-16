@@ -28,8 +28,9 @@ user www-data;
 # measured 2026-09-20 with 4 workers).
 worker_processes 1;
 pid /run/nginx-rtmp.pid;
-# To the journal of nginx-rtmp.service.
-error_log stderr;
+# To the journal of nginx-rtmp.service; at info it also records each connect,
+# publish and play, which the RTMP access log would have.
+error_log stderr info;
 
 load_module modules/ngx_rtmp_module.so;
 
@@ -39,6 +40,11 @@ events {
 
 rtmp {
   deny publish all;
+
+  # Off: its default file is the web nginx's access.log, which logrotate has only
+  # nginx.service reopen, so this instance would write into a rotated, then a
+  # deleted file. The journal has the same events (error_log above).
+  access_log off;
 
   server {
     listen [::]:{{ stream_server_rtmp_port }};

@@ -51,6 +51,8 @@ def test_the_rtmp_server_config_is_a_whole_nginx_with_one_worker_and_no_web_side
     assert "include rtmp/*.conf;" in lines
     assert not any(line.startswith("http") for line in lines), "the web side stays in the web nginx"
     assert not any(line.startswith("rtmp_auto_push") for line in lines), "one worker: nothing to push between"
+    assert "access_log off;" in lines, "logrotate reopens only the web nginx's logs"
+    assert "error_log stderr info;" in lines
 
 
 def test_the_unit_runs_that_config_and_cannot_be_reloaded():
@@ -68,9 +70,32 @@ def test_the_web_nginx_no_longer_includes_the_rtmp_server():
             line = (task.get("ansible.builtin.lineinfile") or {})
             if "nginx-rtmp.conf" in str(line.get("line", "")):
                 assert line.get("state") == "absent", (role_dir.name, task["name"])
+    # In the order tasks/main.yml includes them: base.yml, then back.yml.
+    names = [task["name"] for file in ("base.yml", "back.yml")
+             for task in yaml.safe_load((ROLE / "tasks" / file).read_text())]
+    assert [list(step.values())[-1] for step in yaml.safe_load((ROLE / "tasks/main.yml").read_text())] == ["base.yml", "back.yml"]
     (removal,) = [task for task in tasks(ROLE) if "nginx-rtmp.conf" in str(task.get("ansible.builtin.lineinfile", ""))]
-    restart = [task for task in tasks(ROLE) if task.get("ansible.builtin.systemd") == {"name": "nginx", "state": "restarted"}]
-    assert [task["when"] for task in restart] == [f"{removal['register']} is changed"], "a restart, not a reload"
+    (restart,) = [task for task in tasks(ROLE) if task.get("ansible.builtin.systemd") == {"name": "nginx", "state": "restarted"}]
+    (start,) = [task for task in tasks(ROLE) if (task.get("ansible.builtin.systemd") or {}).get("name") == "nginx-rtmp"
+                and (task.get("ansible.builtin.systemd") or {}).get("state") == "started"]
+    # A restart, not a reload, whenever the web nginx still holds the RTMP port, and before nginx-rtmp starts.
+    assert "stream_server_rtmp_port_owner" in restart["when"] and "stream_server_web_nginx.status.MainPID" in restart["when"]
+    assert names.index(removal["name"]) < names.index(restart["name"]) < names.index(start["name"])
+
+
+def test_the_first_converge_can_be_previewed_with_check():
+    """A --check run of the first converge has no nginx-rtmp unit to start yet."""
+    (start,) = [task for task in tasks(ROLE) if (task.get("ansible.builtin.systemd") or {}).get("name") == "nginx-rtmp"
+                and (task.get("ansible.builtin.systemd") or {}).get("state") == "started"]
+    assert start["when"] == "not (ansible_check_mode and stream_server_rtmp_unit_file is changed)"
+    assert [task for task in tasks(ROLE) if task.get("register") == "stream_server_rtmp_unit_file"]
+
+
+def test_the_verify_counts_workers_not_children():
+    """The RTMP server's children are its worker and, with hls_cleanup, a cache manager."""
+    text = (ROLE / "tasks/verify/main.yml").read_text()
+    assert "select('search', 'worker process') | list | length == 1" in text
+    assert "'shutting down' not in stream_server_rtmp_workers.stdout" in text
 
 
 def test_each_change_to_the_rtmp_server_restarts_it_and_none_reloads_nginx():

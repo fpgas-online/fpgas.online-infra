@@ -59,11 +59,12 @@ def connections(ss_text: str, peer: str) -> list[tuple[int, set[int]]]:
 
 
 def workers(ps_text: str) -> dict[int, str]:
-    """From `ps --ppid N -o pid=,args=`: pid -> command line."""
+    """From `ps --ppid N -o pid=,args=`: the worker processes, pid -> command line. The cache manager (hls_cleanup)
+    is a child too, and serves no connection."""
     found = {}
     for line in ps_text.splitlines():
         pid, _, args = line.strip().partition(" ")
-        if pid.isdigit():
+        if pid.isdigit() and "worker process" in args:
             found[int(pid)] = args.strip()
     return found
 
