@@ -21,7 +21,10 @@ Runs in the `nbp` play of `site.yml`, after `img` and before `fixpi`.
    The report page's actions need `AdminAuth` credentials, which the first
    converge makes on the gateway (`apt_cache_admin_auth_file`, readable by
    root and acng's group only); the package's daily cron job uses them to run
-   expiration. The cache directory keeps only the entries of the
+   expiration. To run expiration by hand, as root on the gateway, run the cron
+   job's own command: `/usr/lib/apt-cacher-ng/acngtool maint -c
+   /etc/apt-cacher-ng SocketPath=/var/run/apt-cacher-ng/socket`. verify never
+   runs it. The cache directory keeps only the entries of the
    remaps in `apt_cache_kept_entries` and acng's own `_*` entries; the
    converge removes anything else.
 2. Installs nginx and renders `/etc/nginx/sites-enabled/<apt_cache_host>.conf`:
@@ -59,8 +62,16 @@ all**. To add one:
 `verify/main.yml` fetches every remap's probe through the cache, asks for the
 hosts in `apt_cache_refused_probes` and for a CONNECT tunnel and expects each
 to be refused, and fails if any `deb` or `URIs:` line in the NFS root does not
-start with `apt_cache_url`. The VM test asks the same from the virtual Pi
-(`tests/vm/apt_cache_check.py`).
+start with `apt_cache_url`. It reads acng's settings back (`acngtool
+printvar`), asks for the report page's count (`apt_cache_report_check`, which
+changes and fetches nothing) without the credentials and expects `401`, and
+with them, through `acngtool` as the cron job sends them, and expects `200`.
+It checks that the cron job is on, and that the last maintenance report
+(`maint_*.log.html` in acng's log directory) newer than the credentials
+names only cache paths under kept remaps and no address; with no such report
+yet it passes with a note. It never starts an expiration. The VM test asks
+the same of the cache from the virtual Pi, the count without credentials
+included (`tests/vm/apt_cache_check.py`).
 
 ## Prerequisites (outside this repo)
 
