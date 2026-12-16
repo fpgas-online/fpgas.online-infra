@@ -25,6 +25,15 @@
     label: "{{ item.name }}"
   notify: Restart apt-cacher-ng (apt-cache)
 
+- name: Backend of the stock Debian remap
+  ansible.builtin.copy:
+    content: "{{ apt_cache_debian_backend }}\n"
+    dest: /etc/apt-cacher-ng/backends_debian
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart apt-cacher-ng (apt-cache)
+
 - name: Remove the backends of retired remaps
   ansible.builtin.file:
     path: "/etc/apt-cacher-ng/backends_{{ item }}"

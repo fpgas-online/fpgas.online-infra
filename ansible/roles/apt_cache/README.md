@@ -16,7 +16,8 @@ Runs in the `nbp` play of `site.yml`, after `img` and before `fixpi`.
    (port, optional `BindAddress`, optional upstream `Proxy`, one `Remap-` per
    entry in `apt_cache_remaps`) plus one `backends_<name>` file per remap.
    The package's own `acng.conf` is left alone; it supplies the stock
-   `/debian` remap.
+   `/debian` and `/debian-security` remaps. The role writes the `/debian`
+   remap's backend (`backends_debian`, from `apt_cache_debian_backend`).
 2. Installs nginx and renders `/etc/nginx/sites-enabled/<apt_cache_host>.conf`:
    ACME http-01 on port 80, TLS on 443 (v4 and v6) proxying to acng.
 3. Requests a certificate with `certbot certonly --webroot`, but only once the
@@ -38,15 +39,22 @@ source and its keyring), `fpgas_apt` (via `hostvars[groups['nbp'][0]]`), and
 
 ## Adding a repository
 
-acng will not CONNECT-tunnel HTTPS, so **a repository without a remap cannot be
-cached**. To add one:
+The cache fetches only from the backends its remaps name (`ForceManaged: 1`):
+a request for any other host, as a path under the cache or as a proxy request,
+is answered `403 Forbidden file type or location`. It follows no redirect
+itself (`RedirMax: 0`) and opens no CONNECT tunnel (`PassThroughPattern`
+matches nothing). So **a repository without a remap cannot be fetched at
+all**. To add one:
 
 1. Add an entry to `apt_cache_remaps` (`name`, `path`, `aliases`, `backend`,
    `probe`). Use the canonical backend URL, never one that redirects.
 2. Point the client at `{{ apt_cache_url }}/<path>/`.
 
-`verify/main.yml` fails if any `deb` or `URIs:` line in the NFS root does not
-start with `apt_cache_url`.
+`verify/main.yml` fetches every remap's probe through the cache, asks for the
+hosts in `apt_cache_refused_probes` and for a CONNECT tunnel and expects each
+to be refused, and fails if any `deb` or `URIs:` line in the NFS root does not
+start with `apt_cache_url`. The VM test asks the same from the virtual Pi
+(`tests/vm/apt_cache_check.py`).
 
 ## Prerequisites (outside this repo)
 

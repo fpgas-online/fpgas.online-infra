@@ -107,13 +107,34 @@ apt_cache_retired_remaps:
   - rp1jtag
 
 # Stock acng.conf remaps the NFS root also uses (Remap-debrep, for fixpi's
-# Debian armmp kernel source; Remap-secdeb). Not configured here: the paths
-# are exposed through nginx, and the probes are fetched by verify.
+# Debian armmp kernel source; Remap-secdeb). Their Remap- lines are the
+# package's: the paths are exposed through nginx, and the probes are fetched
+# by verify. Remap-secdeb names its backends in acng.conf itself;
+# Remap-debrep reads them from backends_debian, which this role writes
+# (apt_cache_debian_backend), so the backend does not depend on what the
+# package's install scripts found in the gateway's own sources.list.
 apt_cache_stock_paths:
   - /debian
   - /debian-security
 apt_cache_stock_probes:
   - /debian/dists/bookworm/Release
+  - /debian-security/dists/bookworm-security/Release
+apt_cache_debian_backend: http://deb.debian.org/debian/
+
+# The cache fetches only from a backend that a remap names (ForceManaged in
+# zzz_override.conf.j2): a request for any other host is answered with this
+# status and reason, without a connection to that host. verify asks for each
+# of these and expects that answer. `proxy` sends the URL as a proxy request
+# (an absolute URL) instead of a path under the cache.
+apt_cache_refused_status: 403
+apt_cache_refused_reason: Forbidden file type or location
+apt_cache_refused_probes:
+  - {url: "/example.invalid/debian/dists/bookworm/Release", proxy: false}
+  - {url: "http://example.invalid/debian/dists/bookworm/Release", proxy: true}
+# A CONNECT tunnel is refused too (PassThroughPattern). This target is one
+# that acng's stock pattern lets through, so the check fails if the setting
+# goes missing.
+apt_cache_refused_connect: bugs.debian.org:443
 
 # Stock Debian archives the pulled NFS root image may name (fixpi's armmp
 # source): acng serves them under its built-in debrep/secdeb remaps, i.e. the
