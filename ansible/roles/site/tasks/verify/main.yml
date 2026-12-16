@@ -72,7 +72,7 @@
 # The banner is a line in local_settings.py, which nothing else validates: a
 # host that silently lost it would keep serving pages that look fine. Assert
 # the rendered page agrees with site_under_construction in BOTH directions, so
-# this also proves ps1 is not showing a banner pointing at itself.
+# this also proves that a site without the setting shows no banner.
 # Sec-Fetch-Dest: document because the middleware only banners top-level
 # navigations -- curl sends no such header, and absent is treated as top level,
 # but sending it keeps the probe honest about what it is asking for.
@@ -97,6 +97,20 @@
       site_under_construction is {{ site_under_construction | bool }} but the banner is
       {{ 'present' if 'Under construction!' in site_v_banner.content else 'absent' }}
       on GET /fpgas/. Check UNDER_CONSTRUCTION in {{ django_dir }}/pib/local_settings.py.
+
+# --- whom to write to --------------------------------------------------------
+# SITE_CONTACT_EMAILS is a line in local_settings.py too, and a page without it
+# only lacks its "Help out!" button: the same fetched page must have the button
+# with this site's addresses, or no button when the site gives none.
+- name: Assert /fpgas/ gives the addresses in site_contact_emails
+  ansible.builtin.assert:
+    that: >-
+      ('mailto:' ~ site_contact_emails | join(',') ~ '?subject=' in site_v_banner.content)
+      if site_contact_emails else ('Help out!' not in site_v_banner.content)
+    fail_msg: >-
+      GET /fpgas/ does not have the "Help out!" button that site_contact_emails
+      ({{ site_contact_emails | join(', ') or 'empty' }}) asks for. Check
+      SITE_CONTACT_EMAILS in {{ django_dir }}/pib/local_settings.py.
 
 # --- the site's time zone ----------------------------------------------------
 # MANAGEMENT_TIME_ZONE is a line in local_settings.py; the Pi dashboard names
@@ -175,6 +189,13 @@
     fail_msg: >-
       TLS over IPv6 for {{ domain_name }} did not serve its own certificate.
       s_client said: {{ site_v_v6cert.stdout_lines | select('search', '^(subject|issuer)=') | join('; ') | default('no certificate', true) }}
+
+- name: Verify nginx serves the certificate on disk
+  ansible.builtin.include_role:
+    name: certbot_reload
+    tasks_from: verify/main.yml
+  vars:
+    certbot_reload_name: "{{ domain_name }}"
 
 # Fleet self-registration (fpgas.online-infra#47): broker + consumer +
 # pages, only on hosts that opted in via fleet_broker.
@@ -271,7 +292,8 @@
   when: switches is defined and (fleet_broker | default(false))
 
 # The netconsole directory reaches the running site (roles/site/tasks/django.yml): read from
-# the live gunicorn process, not the file it was written to.
+# the live gunicorn process, not the file it was written to. The environment also holds the switch
+# communities, so it is never printed, not even with -v.
 - name: Read the running gunicorn's environment
   ansible.builtin.shell:
     cmd: |
@@ -279,6 +301,7 @@
       tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ
     executable: /bin/bash
   changed_when: false
+  no_log: true
   register: site_v_gunicorn_environ
 
 - name: Assert the site is told where the netconsole logs are

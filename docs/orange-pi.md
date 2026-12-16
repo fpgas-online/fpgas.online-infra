@@ -71,7 +71,7 @@ label sunxi
   kernel sunxi/vmlinuz
   initrd sunxi/initrd.img
   fdt sunxi/dtbs/{{ sunxi_default_dtb }}
-  append root=/dev/nfs nfsroot={{ eth_local_address }}:{{ nfs_root }}/root,nfsvers=3,tcp ro ip=dhcp rootwait consoleblank=0 overlayroot=tmpfs console=ttyS0,115200 systemd.log_level=debug systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
+  append root=/dev/nfs nfsroot={{ eth_local_address }}:{{ nfs_root }}/root,nfsvers=3,tcp ro ip=dhcp rootwait consoleblank=0 overlayroot=tmpfs console=ttyS0,115200 systemd.log_level=info systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
 ```
 
 `sunxi_default_dtb` is `sun8i-h3-orangepi-pc.dtb`. There is no `netconsole=` on that line, unlike the Pi [kernel

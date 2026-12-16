@@ -79,7 +79,7 @@ ip=dhcp rootwait consoleblank=0
 netconsole=@/eth-uplink,@10.21.0.1/
 overlayroot=tmpfs
 console=tty1
-systemd.log_level=debug systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
+systemd.log_level=info systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
 ```
 
 - **`nfsvers=3,tcp`**: a Debian 13 gateway serves NFS version 3 over TCP only, while the initramfs's mount tool
@@ -94,6 +94,11 @@ systemd.log_level=debug systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
   no longer exists by then, and stops with "eth0 doesn't exist, aborting".
 
 - **`overlayroot=tmpfs`**: the writable layer ([below](#the-nfs-root-is-shared-and-read-only)).
+
+- **`systemd.log_level=info`**: until December 2026 this was `debug`, and systemd kept logging at that level for as
+  long as the Pi was up. The journal filled with its bus messages, and each service's own log was gone within about
+  15 hours ([fpgas.online-infra #318](https://github.com/fpgas-online/fpgas.online-infra/issues/318)). To debug a
+  running Pi, `sudo systemctl log-level debug` turns it on and `sudo systemctl log-level info` turns it off again.
 
 - **`console=tty1`**: the kernel console is on the screen, not on a serial port, so bytes that an FPGA board sends on the Pi's
   serial pins never reach a console. The root also sets `kernel.sysrq = 0` (`roles/fixpi/tasks/netboot.yml`,

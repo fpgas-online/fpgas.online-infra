@@ -46,6 +46,21 @@ $ sudo certbot renew --dry-run       # a renewal against the test server; change
 tweed runs the snap build of certbot, and the role installs Debian's only when no `/usr/bin/certbot` exists,
 because Debian's older one cannot read the snap's renewal files. The role writes no renewal timer of its own; renewal is left to the installed certbot.
 
+Is nginx serving the certificate that is on disk? The two fingerprints must be the same:
+
+```console
+$ sudo openssl x509 -noout -fingerprint -sha256 -in /etc/letsencrypt/live/welland.fpgas.online/fullchain.pem
+$ openssl s_client -connect 127.0.0.1:443 -servername welland.fpgas.online < /dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+If they differ, nginx has not been reloaded since the renewal: `sudo nginx -t && sudo systemctl reload nginx`.
+
+**Why a hook reloads nginx.** The webroot method only writes new files, and nginx reads a certificate only when it
+starts or reloads. The `certbot_reload` role installs `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx`, which
+certbot runs after every renewal, for every name on the host. Before it existed, `welland.fpgas.online` and
+`tinytapeout.fpgas.online` served expired certificates on 2026-11-24 although certbot had renewed both on
+2026-10-25 (fpgas.online-infra #304). `verify-server.yml` compares the fingerprints above for each name.
+
 ## Renew or add a name
 
 The `site` role gets the certificate for the gateway's own name, only when none exists, with:

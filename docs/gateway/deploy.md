@@ -30,9 +30,14 @@ $ # the NFS root image the gateway serves now
 $ ssh <you>@gw.welland.fpgas.online cat /srv/nfs/rpi/bookworm/.image-digest
 ```
 
-Pin that same digest in step 3 to keep the image the Pis run. The Pis still reboot if any file in the root
-changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`), and the
-`fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
+If that file does not exist, a root is being copied at this moment, or the last copy did not finish. Ask whoever
+deploys, or run `pgrep -a rsync` on the gateway. If a copy is running, wait for that run to end: do not start a
+second one. If none is, stop here and follow
+["If the run fails part-way"](../netboot/update-root.md#if-the-run-fails-part-way).
+
+If the file is there, pin that same digest in step 3 below to keep the image the Pis run. The Pis still reboot if any file
+in the root changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`),
+and the `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
 every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, its last
 task, "Show what changed in the Pi NFS root", says whether the generation was bumped and why. If the Pis must
 not reboot (someone is using a board), set `-e nfsroot_generation_bump=never` and power-cycle later

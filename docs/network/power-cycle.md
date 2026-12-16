@@ -38,6 +38,24 @@ switch's access range.
 After each switch the site holds the port: 60 s after it was switched on or cycled, 10 s after it was switched
 off. A request inside that time is refused, and the answer says how many seconds are left.
 
+**By the site itself.** When the check that runs as a Pi starts says that its Acorn's FPGA did not restart with it,
+the site power-cycles that Pi's port once (`fleet-consumer.service`, `fleet/recovery.py` in fpgas.online-site). The
+host's page says when and why.
+
+It does not do it again until that test has passed. If the next check fails for the same reason, the board stays
+failed: look for a second supply feeding the card. Only when the switch did not confirm the power cycle does the next
+failed check bring another, three in all. A gateway without per-port VLANs (ps1) does not do this.
+
+To stop the site from doing it, on the gateway:
+
+```console
+$ sudo touch /etc/fpgas/no-site-power-cycle
+```
+
+It works at once, and a converge leaves the file alone. A port that an unfinished power cycle of the site may have left
+off is still switched on, for one day after that cycle began; after that, switch it on yourself. Remove the file to let
+the site do it again. It does not go back to a Pi it passed over meanwhile: that Pi waits for its next failed check.
+
 **While the site is down** there is no tested way to cycle a port.
 
 **Reading a port from the gateway.** The switch itself says whether a port is on and delivers power. Reading it needs

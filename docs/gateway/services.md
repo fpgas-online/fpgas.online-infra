@@ -13,8 +13,15 @@
   dnsmasq will not start, look in the directory for a file the role did not write
   (`roles/pxe/tasks/main.yml`).
   On a per-port gateway it also writes `lease-events.conf`: dnsmasq runs `/usr/local/sbin/fpgas-lease-event` (as
-  `nobody`) on every lease event and renewal, and that script publishes each one to the site as a lease record
+  `nobody`) on every lease event and renewal, and each one goes to the site as a lease record
   (MQTT topic `fpgas/<fleet_site>/gw/lease` on the fleet broker; site and broker in `/etc/fpgas/lease-events.conf`).
+  dnsmasq also runs it for each netboot file it has sent to a port, and the main ones (firmware, `config.txt`,
+  `cmdline.txt`, kernel, initramfs) go out on `fpgas/<fleet_site>/gw/netboot`: the site's switches page says from them how far booting got on
+  a port whose device never registers. The script never waits for the broker: it leaves the record on
+  `/run/fpgas-gateway-publish.sock`, and the service `fpgas-gateway-publish` publishes it. With the broker down the
+  service drops the oldest records rather than queue them without end, and says so in its journal.
+  The verify play leaves a record of the kind `check` there and waits until it is back from the broker; the site
+  ignores that kind.
   The same
   role installs `dnsmasq-utils`, `mosquitto-clients` and `/usr/local/sbin/fpgas-release-port-lease`, which
   releases one port's leases (`dhcp_release`, `dhcp_release6`) and checks the lease file; the site's account may run
@@ -45,7 +52,8 @@
 - **switch-poller** (`site`, `switch-poller.service`, per-port gateways with a fleet broker) runs fpgas.online-poe's
   `manage.py switch_poller` as the site's account: every 2 s it reads each board port's link from the switches,
   publishes changes to the site (MQTT `fpgas/<fleet_site>/gw/port`), and releases the leases of a port whose link
-  went down or that is down and still leased. It is `Type=notify` with a 120 s watchdog. It and gunicorn read the
+  went down or that is down and still leased. It is `Type=notify` with a 120 s watchdog. It, gunicorn and the
+  fleet consumer (`fleet-consumer.service`, which can power-cycle an Acorn's Pi: [Power-cycling a board](../network/power-cycle.md#at-welland)) read the
   switches and their communities from `/etc/fpgas/poe.env` (root, 0600) (`roles/site/tasks/switch_poller.yml`).
 - **mosquitto** (`mqtt`, `mosquitto.service`, only where `fleet_broker` is true) is the message broker the Pis and the gateway report to: registrations, leases and port changes reach the site through it.
 - **redis** (`site`, `redis-server.service`; the role installs the Debian `redis` package without naming a unit, and its own verify tasks assert `redis-server.service`) backs the `channels_redis` layer the live Pi status page uses.

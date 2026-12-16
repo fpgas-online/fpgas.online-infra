@@ -17,7 +17,7 @@ those datagrams.
 - `/etc/logrotate.d/netconsole`: daily, or at `netconsole_logrotate_size`; the receiver
   reopens its file for every datagram, so a rename is a complete rotation.
 
-A boot is a burst of datagrams (the Pis log at systemd debug level), so the receiver
+A boot is a burst of datagrams, a large one when a Pi is booted with systemd at debug level, so the receiver
 asks for a `netconsole_rcvbuf_bytes` receive buffer and the role raises `net.core.rmem_max` to match
 (`/etc/sysctl.d/98-fpgas-netconsole.conf`) rather than giving the unit a capability for `SO_RCVBUFFORCE`; the
 receiver refuses to start if the kernel grants less, and logs the size it got.

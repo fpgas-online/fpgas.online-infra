@@ -92,14 +92,14 @@ swapping a Pi swaps its identity.
 The first goal of the [design spec](superpowers/specs/2026-08-14-vlan-per-port-network-design.md): *a device on one
 switch port can exchange traffic only with the gateway;
 devices on different ports cannot talk to each other directly through the switch*. A Pi-facing port is an
-untagged access port in its own VLAN only, removed from VLAN 1, so VLAN 1 means "unconfigured". Every per-port
+untagged access port in its own VLAN only, removed from every other, so VLAN 1 means "unconfigured". Every per-port
 VLAN reaches tweed tagged over the trunk, where nftables' `forward` chain drops VLAN-to-VLAN traffic. IPv4
 between Pis hairpins through the gateway (proxy ARP for the `/16`) and is dropped there; so is IPv6.
 
 The second goal is that identity follows the socket: a Pi moved to another port becomes that port's host, and
 no MAC table is kept. The third is containment: the per-port VLANs exist only on the local switches and on
-tweed's `eth-local`, and switch management stays on the house network's VLAN 5, which the converge never
-touches.
+tweed's `eth-local`. Switch management stays on the house network's VLAN 5; the converge takes board ports out
+of it and keeps every other port in it as it was ([Converging the switches](network/switches.md)).
 
 What a fault looks like:
 
@@ -108,7 +108,8 @@ What a fault looks like:
 
 - **Trunk misconfiguration**: no DHCP at all for that switch.
 
-- **Converge stopped half-way**: running it again finishes the job; the house VLANs were never in what it writes.
+- **Converge stopped half-way**: running it again finishes the job. After exit code 3, read its error message before
+  you run it again ([Converging the switches](network/switches.md#exit-codes)).
 
 - **Pi moved between ports**: it becomes the new port's host; its old port's lease is released when the link goes
   down.

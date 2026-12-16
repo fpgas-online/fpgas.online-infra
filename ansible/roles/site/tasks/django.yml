@@ -139,7 +139,7 @@
   notify:
     - Restart fleet-consumer
 
-# The switch poller's topic site name, and the PoE views' and poller's lease release (the script and its sudoers
+# The switch poller's topic site name, and the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
 # rule exist on per-port hosts only: roles/pxe, lease_events.yml).
 - name: Switch poller and lease release settings (per-port hosts)
   ansible.builtin.lineinfile:
@@ -156,6 +156,7 @@
   notify:
     - Restart django services
     - Restart switch-poller
+    - Restart fleet-consumer
 
 # The zone the site's pages give clock times in (site PR #74's management
 # dashboards). Without it they fall back to the gateway's own zone, UTC, which
@@ -192,16 +193,49 @@
   notify:
     - Restart django services
 
-# Welland runs ahead of the stable ps1 site, so its pages carry a banner
-# pointing visitors there. Written on EVERY host rather than only the ones that
-# want it, so a host that is switched back gets an explicit False rather than
-# keeping a stale True that nothing would ever remove.
+# Welland is where new work lands first, so its pages carry a banner that says
+# so. Written on EVERY host rather than only the ones that want it, so a host
+# that is switched back gets an explicit False rather than keeping a stale True
+# that nothing would ever remove.
 - name: Under-construction banner
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
     state: present
     regexp: '^UNDER_CONSTRUCTION = '
     line: "UNDER_CONSTRUCTION = {{ 'True' if site_under_construction | bool else 'False' }}"
+  notify:
+    - Restart django services
+
+# The words for where the site is and whom to write to (roles/site/defaults).
+# Written on EVERY host, as the banner above: a host that names none gets an
+# explicit empty setting, not a stale line from an earlier converge. A string
+# where a list belongs would reach the page as one address a letter, so the
+# form is checked first.
+- name: Assert the site's place and contact addresses are of the form the pages need
+  vars:
+    site_email_form: '^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+  ansible.builtin.assert:
+    that:
+      - site_place is string
+      - site_place_short is string
+      - site_contact_emails is sequence and site_contact_emails is not string and site_contact_emails is not mapping
+      - site_contact_emails | reject('match', site_email_form) | length == 0
+    fail_msg: >-
+      site_place and site_place_short must be strings and site_contact_emails a
+      list of e-mail addresses (roles/site/defaults/main.yml).
+
+- name: The site's place and contact addresses
+  ansible.builtin.lineinfile:
+    path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
+    state: present
+    regexp: "^{{ item.key }} = "
+    line: "{{ item.key }} = {{ item.value | to_json }}"
+  loop:
+    - {key: SITE_PLACE, value: "{{ site_place }}"}
+    - {key: SITE_PLACE_SHORT, value: "{{ site_place_short }}"}
+    - {key: SITE_CONTACT_EMAILS, value: "{{ site_contact_emails }}"}
+  loop_control:
+    label: "{{ item.key }}"
   notify:
     - Restart django services
 

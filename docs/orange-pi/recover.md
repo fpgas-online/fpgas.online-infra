@@ -26,7 +26,7 @@ $ ls /run/fpgas-felboot/                  # one marker per board U-Boot was load
 $ journalctl -u 'fpgas-felboot@*'         # the FEL-boot attempts
 ```
 
-Trust the marker, not the journal. The journal is volatile and rotates within minutes, so it shows recent attempts
+Trust the marker, not the journal. The journal is volatile and its size is limited, so it shows recent attempts
 only.
 
 - **A healthy boot, on the clock.** The gadget enumerates on the hub host about 55 s after power-on, and the log
@@ -38,8 +38,9 @@ only.
 - Open the port once, in raw mode — `picocom`, `tio` or the logger. An `stty -F`
   before a `cat` opens and closes the port in cooked mode and drops the start of
   the stream.
-- Read the early boot from the hub host's log file, not from the board. The kernel command line carries
-  `systemd.log_level=debug`, so the board's 1 MB ring buffer wraps within minutes.
+- Read the early boot from the hub host's log file, not from the board. The board's kernel ring buffer holds 1 MB;
+  while the kernel command line carried `systemd.log_level=debug` it wrapped within minutes. The level is `info`
+  since December 2026.
 
 ### No USB host attached does not block or delay the boot
 

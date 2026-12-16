@@ -58,6 +58,9 @@
       - tio
       - minicom
       - uhubctl
+      # The host half of Raspberry Pi USB device boot: loads a bootloader into
+      # a Compute Module or Zero that waits for one on its USB port.
+      - rpiboot
       - picocom
       - git
       - sshfs
