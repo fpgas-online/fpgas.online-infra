@@ -61,17 +61,18 @@ with your own.
 | Public IPv4 address, on the router | `198.51.100.20` |
 | The uplink has fixed addresses (`eth_uplink_static`) | `true` |
 | Gateway's uplink IPv4 address (`eth_uplink_static_address`) | `192.0.2.10` |
-| Length of that network (`eth_uplink_static_netmask`) | `24` |
-| Router's IPv4 address on that network (`eth_uplink_static_gateway`) | `192.0.2.1` |
+| Length of that network, a small network of its own (`eth_uplink_static_netmask`) | `30` |
+| Router's IPv4 address on that network (`eth_uplink_static_gateway`) | `192.0.2.9` |
 | Gateway's uplink IPv6 address, **with its length** (`eth_uplink_static_address6`) | `2001:db8:0:1::2/64` |
 | Router's IPv6 address on that network (`eth_uplink_static_gateway6`) | `2001:db8:0:1::1` |
-| DNS server for the gateway's own lookups (`eth_uplink_dns_server`) | `192.0.2.1` |
+| DNS server for the gateway's own lookups (`eth_uplink_dns_server`) | `192.0.2.9` |
 | IPv6 prefix routed to the gateway | `2001:db8:0:2100::/56` |
 | The same prefix in the inventory (`pib_network6_base`) | `2001:db8:0:21` |
 | Gateway's address in that prefix, used by the site's name | `2001:db8:0:2100::1` |
 | Site's name | `example.fpgas.online` |
 | Gateway's own name, for operators | `gw.example.fpgas.online` |
-| A fleet switch's management address, on the network above the gateway | `192.0.2.50` |
+| The fleet switches' management network, on your side of the router, IPv4 and IPv6 (`switch_management_networks`) | `203.0.113.0/24` and `2001:db8:0:5::/64` |
+| One fleet switch's management addresses (`mgmt_host`, `mgmt_host6`) | `203.0.113.50` and `2001:db8:0:5::50` |
 
 The router then does four things:
 
@@ -80,6 +81,9 @@ The router then does four things:
 3. It lets the gateway and the Pis out to the internet ([Outbound](upstream-gateway/outbound.md)).
 4. It lets `192.0.2.10` reach each fleet switch's management address on udp 161, and nothing else from the gateway
    into your network ([The fleet switches](upstream-gateway/outbound.md#the-fleet-switches)).
+
+The gateway's uplink is a network of its own, here `192.0.2.8/30`, with only the gateway and the router on it. The
+router can then hold the gateway to the rules below; on a network shared with other machines it cannot.
 
 The networks that the gateway reaches through its uplink must not use any address in `10.21.0.0/16`. The site uses that
 range for its Pis, it cannot be changed today
@@ -100,8 +104,9 @@ exception is the gateway's SNMP to the fleet switches (point 4 above).
 | No private address crosses the uplink in the Pis' traffic, as sender or as destination. "Private" means every block that IANA's special-purpose address registries mark as not globally reachable, IPv4 and IPv6: `10.0.0.0/8`, `192.168.0.0/16`, `fc00::/7` and the others | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
 | The Pis cannot reach the fleet switches in any way, send email or reach public IRC servers. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
 | The gateway's own services keep working: its web site, ssh to it, its downloads and its SNMP to the switches | designed, with the two rows above |
+| The uplink is a network of its own, with only the gateway and the router on it | designed, with the rows above |
 
-So a machine of yours with a private address cannot reach a Pi's forwarded port over IPv4 through the gateway, unless
+Once the rule of infra issue 371 is deployed, a machine of yours with a private address cannot reach a Pi's forwarded port over IPv4 through the gateway, unless
 your router rewrites its source to a public address first ([Clients inside the site](upstream-gateway/ipv4.md#clients-inside-the-site)).
 The web site and the camera are the gateway's own services and are not affected.
 
@@ -109,7 +114,8 @@ The web site and the camera are the gateway's own services and are not affected.
 
 - The fleet's VLANs, DHCP, TFTP or NFS. They exist only between the gateway
   and the fleet switches.
-- Configuring the fleet switches or their PoE. The gateway does that over SNMP. The upstream only lets that through
+- Configuring the fleet switches or their PoE. The gateway does that over SNMP. The upstream gives the switches their
+  management addresses and a way to reach them, and lets the gateway's SNMP through
   ([The fleet switches](upstream-gateway/outbound.md#the-fleet-switches)).
 - Running any fpgas.online software, or holding any fpgas.online
   credential.

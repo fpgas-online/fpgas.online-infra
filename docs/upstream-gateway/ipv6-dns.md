@@ -17,7 +17,7 @@ closed until the first deploy: [why](ipv4.md#keep-ssh-closed-until-the-first-dep
 | tcp 22, 80 and 443 to the whole /56, for direct access to a Pi's own address | | designed | No rule on the gateway lets these in today. When it is built, an upstream filter in front of the gateway must let the same ports through. Both filters have to agree, and both have to be checked. |
 | Reverse DNS for the routed prefix | | designed | Needed for per-board names to have matching reverse records. |
 
-New connections from outside to the Pis' own addresses need no rule: the gateway's firewall refuses them.
+New connections from outside to the Pis' own addresses need no rule: the gateway's firewall drops them.
 
 **The first deploy goes to the uplink address.** The gateway gets `2001:db8:0:2100::1` from that deploy. Until then set
 `ansible_host` to `2001:db8:0:1::2`, or to `192.0.2.10` from inside. If you deploy from outside, let tcp 22 in to
@@ -48,8 +48,8 @@ Publish no `AAAA` record for a site without IPv6.
 | Name | `A` | `AAAA` | Needed |
 |---|---|---|---|
 | `example.fpgas.online` (`domain_name`) | `198.51.100.20` | `2001:db8:0:2100::1` | yes |
-| `apt.example.fpgas.online`, the package cache | the same | the same | optional, only where `apt_cache_enabled` is true. Without it the Pis use the cache over plain http |
-| A name for the Tiny Tapeout pages (`ttsite_domain`) | `CNAME` to `example.fpgas.online` | | only with Tiny Tapeout boards |
+| `apt.example.fpgas.online`, the package cache | the same | the same | optional; `apt_cache_enabled` is true unless the inventory sets it false. Without the name the Pis use the cache over plain http |
+| The name of the Tiny Tapeout pages (`ttsite_domain`, one name for all sites) | `CNAME` to `example.fpgas.online` | | only where `tt_boards` is set, which turns those pages on |
 | `gw.example.fpgas.online`, for operators | `CNAME` to `example.fpgas.online` | | optional |
 
 The names live in the public `fpgas.online` zone, which is not served by the site. Do not use a wildcard record. It
