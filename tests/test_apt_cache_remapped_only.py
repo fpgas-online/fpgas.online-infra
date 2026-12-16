@@ -9,8 +9,9 @@ tunnels. These tests fail if:
     remap's backend is left to the package,
   - verify stops asking for a host no remap names or for a CONNECT tunnel,
   - the report page goes, or the daily cron job that runs expiration through
-    it, or verify stops asking for every one of the page's actions without
-    the credentials, or stops running expiration as the cron job does,
+    it; verify stops reading the settings back, asking for the count with
+    and without the credentials, or judging the last maintenance run (run
+    here with ansible-playbook on scratch reports), or starts an expiration,
   - the credentials stop being made once, root's and acng's group's only,
     atomically and out of every log (run here with ansible-playbook),
   - the converge stops removing cache entries that no kept remap stores
@@ -18,8 +19,7 @@ tunnels. These tests fail if:
     failing on one,
   - the VM's check from the Pi (tests/vm/apt_cache_check.py) stops asking
     for every source and every refusal, misreads the Pi's sources.list, or
-    its probe script misreports an answer or asks for a report action after
-    the count was not refused (run here against a local server).
+    its probe script misreports an answer (run here against a local server).
 """
 
 import json
@@ -42,10 +42,6 @@ ROLE = REPO / "ansible/roles/apt_cache"
 DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
 REFUSED = "Forbidden file type or location"
 NOT_AUTHORIZED = "Not Authorized"
-# Every action of the report page in acng 3.7.5 (src/maintenance.cc, DispatchMaintWork).
-ACTIONS = ["doCount", "doExpire", "justShow", "justRemove", "justShowDamaged", "justRemoveDamaged",
-           "justTruncDamaged", "doImport", "doMirror", "doDelete", "doDeleteYes", "doTruncate",
-           "doTruncateYes", "doTraceStart", "doTraceEnd"]
 
 
 def _render(**overrides) -> str:
@@ -88,21 +84,45 @@ def test_the_daily_maintenance_cron_job_is_on():
     assert task["state"] == "absent" and re.match(task["regexp"], "NO_CRON_RUN=1")
     verify = (ROLE / "tasks/verify/main.yml").read_text()
     assert "Assert the daily maintenance cron job is on" in verify
-    assert "Assert expiration ran to the end" in verify
+    assert "Assert the last maintenance run fetched only through kept remaps" in verify
+    assert DEFAULTS["apt_cache_cron_job"] == "/etc/cron.daily/apt-cacher-ng"
 
 
-def test_verify_asks_every_report_action_without_the_credentials():
-    assert [a.split("=", 1)[0] for a in DEFAULTS["apt_cache_report_actions"]] == ACTIONS
+def _verify_block() -> list[dict]:
+    return next(t for t in yaml.safe_load((ROLE / "tasks/verify/main.yml").read_text()) if "block" in t)["block"]
+
+
+def test_verify_never_starts_a_maintenance_task():
+    # Only the count is asked, with and without the credentials; no expiry,
+    # import, mirror or delete, and the cost check is never overridden.
+    text = (ROLE / "tasks/verify/main.yml").read_text()
+    for word in ("doExpire", "ignoreTradeOff", "doImport", "doMirror", "doDelete", "justRemove", "doTruncate"):
+        assert word not in text, word
+    assert DEFAULTS["apt_cache_report_check"] == "doCount=1"
+    count = next(t for t in _verify_block() if t["name"] == "Ask for the report page's count with the credentials")
+    assert count["environment"] == {"ACNGREQ": "?{{ apt_cache_report_check }}"}
+
+
+def test_verify_asks_the_count_without_and_with_the_credentials():
     assert DEFAULTS["apt_cache_admin_refused_status"] == 401
     assert DEFAULTS["apt_cache_admin_refused_reason"] == NOT_AUTHORIZED
-    block = next(t for t in yaml.safe_load((ROLE / "tasks/verify/main.yml").read_text()) if "block" in t)["block"]
-    names = [t["name"] for t in block]
-    first = names.index("Assert the report action is refused without the credentials")
-    assert names.index("Ask for every report action without the credentials, and one with wrong ones") > first
+    names = [t["name"] for t in _verify_block()]
+    assert names.index("Assert the count is refused without the credentials") < names.index(
+        "Assert the count answers with the credentials")
     # Nothing in verify reads the credentials file: acngtool does, as the cron job does.
-    for t in block:
-        assert "slurp" not in str(t) or "maint" in str(t), t["name"]
+    for t in _verify_block():
+        if "ansible.builtin.slurp" in t:
+            assert "maintlog" in t["register"], t["name"]
         assert "admin_auth_file" not in str(t.get("ansible.builtin.command", "")), t["name"]
+
+
+def test_verify_reads_back_the_settings():
+    assert DEFAULTS["apt_cache_settings"] == {"ForceManaged": 1, "RedirMax": 0, "PassThroughPattern": "$.^",
+                                              "ReportPage": "{{ apt_cache_report_page }}"}
+    s = _settings(_render())
+    assert s["ForceManaged"] == ["1"] and s["RedirMax"] == ["0"] and s["PassThroughPattern"] == ["$.^"]
+    task = next(t for t in _verify_block() if t["name"] == "Read acng's settings")
+    assert task["ansible.builtin.command"]["argv"][3:] == ["printvar", "{{ item.key }}"]
 
 
 def test_the_credential_tasks_keep_the_password_out_of_logs_and_argv():
@@ -206,10 +226,8 @@ def test_the_pi_check_asks_every_source_and_every_refusal():
     assert {c["kind"] for c in refused} == {"get", "proxy", "connect"}
     assert all(c["reason"] == REFUSED for c in refused if c["kind"] != "connect")
     actions = [c for c in todo if c["want"] == 401]
-    assert [c["url"].split("?", 1)[1].split("=", 1)[0] for c in actions] == ACTIONS
-    assert all(c["reason"] == NOT_AUTHORIZED for c in actions)
-    # The count is asked first, and gates the rest.
-    assert [c.get("gate") for c in actions] == [401] + [None] * (len(ACTIONS) - 1)
+    assert [c["url"] for c in actions] == ["http://10.21.0.1:3142/acng-report.html?doCount=1"]
+    assert actions[0]["reason"] == NOT_AUTHORIZED
 
 
 class _FakeCache:
@@ -253,7 +271,7 @@ def fake_cache():
 
 def _probe(todo: list[dict]) -> list[dict]:
     """Run the Pi's probe script as the Pi does (python3 - '<json>')."""
-    asked = [{k: c[k] for k in ("kind", "url", "proxy", "gate") if k in c} for c in todo]
+    asked = [{k: c[k] for k in ("kind", "url", "proxy") if k in c} for c in todo]
     out = subprocess.run([sys.executable, "-", json.dumps(asked)], input=apt_cache_check.PI_PROBE,
                          capture_output=True, text=True, timeout=60, check=True).stdout
     line = next(l for l in out.splitlines() if l.startswith(apt_cache_check.MARK))
@@ -277,17 +295,16 @@ def test_the_probe_script_fails_a_cache_that_fetches_anything(fake_cache):
     assert len(bad) == 1 and "proxy" in bad[0]
 
 
-def test_the_probe_script_stops_at_an_action_that_is_not_refused():
+def test_the_probe_script_fails_a_cache_without_credentials():
     cache = _FakeCache(admin_auth=False)
     try:
         todo = apt_cache_check.checks(DEFAULTS, cache.base)
         answers = _probe(todo)
     finally:
         cache.httpd.shutdown()
-    # Only the count was asked of the report page; nothing that deletes.
     assert [p for p in cache.asked if "acng-report" in p] == ["/acng-report.html?doCount=1"]
     bad = apt_cache_check.judge(todo, answers)
-    assert "doCount" in bad[0] and "not asked" in bad[1] and "doDeleteYes" in bad[1]
+    assert len(bad) == 1 and "doCount" in bad[0]
 
 
 def test_judge_fails_a_short_answer_list():
@@ -392,3 +409,53 @@ def test_the_credentials_are_made_once_atomically_and_never_logged(tmp_path):
     p = _run_tasks(tmp_path, ROLE / "tasks/server.yml", CREDENTIALS, tmp_path / "cache", **extra)
     assert p.returncode == 0 and "changed=0" in p.stdout, p.stdout + p.stderr
     assert auth.read_text() == first and m.group(1) not in p.stdout + p.stderr
+
+
+LAST_RUN = ["Find the last maintenance run's report", "Read the last maintenance run's report",
+            "Note that no maintenance run has happened since the credentials were made",
+            "Assert the last maintenance run fetched only through kept remaps"]
+
+# Shaped as acng 3.7.5 writes them (src/bgtask.cc, src/cacheman.cc Download).
+REPORT_HEAD = ('<html><body>Maintenance task <b>Expiration</b>, apt-cacher-ng version: 3.7.5<br>\n'
+               'Server link: <a href="http://IP-of-this-cache-server:3142/acng-report.html">'
+               'http://IP-of-this-cache-server:3142/acng-report.html</a><br>\n')
+KEPT_RUN = REPORT_HEAD + ("<br>Checking implicitly referenced files...<br>\nChecking/Updating raspbian/dists/bookworm/InRelease...\n<i>(7KiB)</i>\n"
+                          "Checking debrep/dists/trixie/Release... (complete)<br>\n<br>Done.<br></body></html>")
+STALE_RUN = REPORT_HEAD + ("Error downloading stale.example/debian/dists/x/Release:\n"
+                           "<i>(download error, ignored, guessing alternative URL by path)</i>\n<br>Done.<br>")
+URL_RUN = REPORT_HEAD + ("Checking/Updating raspberrypi/dists/bookworm/Release...\n<i>Remote peer is not usable but the "
+                         "alternative source might be guessed from the path as http://192.0.2.1/debian/x . </i>\n")
+
+
+def _last_run(tmp_path, report: str | None, older: bool = False) -> subprocess.CompletedProcess:
+    logs = tmp_path / "log"
+    logs.mkdir(exist_ok=True)
+    auth = tmp_path / "admin_auth.conf"
+    auth.write_text("AdminAuth: acng-admin:x\n")
+    if report is not None:
+        f = logs / "maint_1797384117.log.html"
+        f.write_text(report)
+        t = auth.stat().st_mtime + (-100 if older else 100)
+        os.utime(f, (t, t))
+    names = ["Check the credentials file"] + LAST_RUN
+    return _run_tasks(tmp_path, ROLE / "tasks/verify/main.yml", names, tmp_path / "cache",
+                      apt_cache_log_dir=str(logs), apt_cache_admin_auth_file=str(auth),
+                      apt_cache_report_page=DEFAULTS["apt_cache_report_page"])
+
+
+def test_verify_passes_a_last_run_through_kept_remaps(tmp_path):
+    p = _last_run(tmp_path, KEPT_RUN)
+    assert p.returncode == 0 and "All assertions passed" in p.stdout, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("report, named", [(STALE_RUN, "stale.example"), (URL_RUN, "http://192.0.2.1/debian/x")])
+def test_verify_fails_a_last_run_outside_the_kept_remaps(tmp_path, report, named):
+    p = _last_run(tmp_path, report)
+    assert p.returncode != 0 and named in p.stdout, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("report, older", [(None, False), (STALE_RUN, True)])
+def test_verify_notes_no_run_since_the_credentials_and_passes(tmp_path, report, older):
+    # A fresh gateway, or only a run from before this configuration.
+    p = _last_run(tmp_path, report, older)
+    assert p.returncode == 0 and "the daily cron job has not run since" in p.stdout, p.stdout + p.stderr
