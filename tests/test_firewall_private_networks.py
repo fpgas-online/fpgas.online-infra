@@ -20,7 +20,7 @@ tests fail if, in either form:
   - a rendered form is not one nft accepts (`nft -c`, in a namespace of its
     own, so no privilege is needed),
   - a board reaches a private destination beyond the uplink, or the refusal
-    stops being an immediate `reject` with a counter,
+    stops being refused at once (TCP with a reset) with a counter,
   - a packet leaves for the uplink with a source that is not one of the
     boards' own networks (so before masquerade, a board's real address),
   - a packet from the uplink with a private source, or for an address that is
@@ -217,6 +217,8 @@ def _verdict(text: str, *, iif: str, oif: str, saddr: str, daddr: str, ct: str =
             elif m := re.match(r'(iifname|oifname) (?:\{([^}]*)\}|("[^"]*")) ', rest):
                 names = re.findall(r'"([^"]*)"', m[2] or m[3])
                 matched &= any(_matches_name(n, iif if m[1] == "iifname" else oif) for n in names)
+            elif m := re.match(r"meta l4proto (\w+) ", rest):
+                matched &= proto == m[1]
             elif m := re.match(r"meta nfproto (ipv4|ipv6) ", rest):
                 matched &= m[1] == f"ipv{source.version}"
             elif m := re.match(r"(tcp|udp) dport (?:\{([^}]*)\}|(\S+)) ", rest):
@@ -239,9 +241,12 @@ def _verdict(text: str, *, iif: str, oif: str, saddr: str, daddr: str, ct: str =
             rest = rest[m.end():]
         if re.fullmatch(r'log prefix "[^"]*"', rest):
             continue
-        if jump := re.fullmatch(r"jump (\w+)", rest):
-            if matched and (verdict := _verdict(text, iif=iif, oif=oif, saddr=saddr, daddr=daddr, ct=ct, dnat=dnat,
-                                                proto=proto, dport=dport, chain=jump[1])):
+        if jump := re.fullmatch(r"(jump|goto) (\w+)", rest):
+            if not matched:
+                continue
+            verdict = _verdict(text, iif=iif, oif=oif, saddr=saddr, daddr=daddr, ct=ct, dnat=dnat, proto=proto,
+                               dport=dport, chain=jump[2])
+            if verdict or jump[1] == "goto":  # a goto does not come back to this chain
                 return verdict
             continue
         rest = re.sub(r"^reject with tcp reset$", "reject", rest)
@@ -399,6 +404,20 @@ def test_the_case_table(form, name, only, iif, oif, saddr, daddr, ct, dnat, want
 
 
 @pytest.mark.parametrize("form", FORMS)
+def test_a_refusal_answers_at_once_tcp_with_a_reset(form):
+    """Every refusal of a private destination or a switch goes to boards_refuse: TCP gets a reset, which nothing
+    holds back, anything else the ICMP error of a plain reject."""
+    text = _render(form)
+    assert _chain(text, "boards_refuse") == ["meta l4proto tcp reject with tcp reset", "reject"]
+    for name in ("boards_to_uplink", "boards_blocked"):
+        refusals = [r for r in _chain(text, name) if " daddr " in r and "!=" not in r and not r.endswith("return")
+                    and "log prefix" not in r]
+        assert refusals and all(r.endswith("counter goto boards_refuse") for r in refusals), name
+    for proto in ("tcp", "udp", "icmp"):
+        assert _out(form, BOARD_INTERFACES[form][0], "10.1.2.3", text=text, proto=proto, dport=53) == "reject", proto
+
+
+@pytest.mark.parametrize("form", FORMS)
 def test_the_gateways_own_traffic_is_outside_the_rule(form):
     text = _render(form)
     assert _chain(text, "output") == ["type filter hook output priority 0"]
@@ -419,7 +438,8 @@ def test_the_rules_are_in_order_and_every_refusal_counts(form):
     assert re.fullmatch(r'iifname (\{[^}]*\}|"[^"]*") jump boards_blocked', rules[4])
     assert not any(" accept" in r for r in rules[2:5])
     private = _filters("firewall_networks")["firewall_with_ipv4_forms"](DEFAULTS["firewall_private_networks"])
-    for name, kind, verdict in (("boards_to_uplink", "daddr", "reject"), ("uplink_to_boards", "saddr", "drop")):
+    for name, kind, verdict in (("boards_to_uplink", "daddr", "goto boards_refuse"),
+                                ("uplink_to_boards", "saddr", "drop")):
         found = [r for r in _chain(text, name) if re.fullmatch(rf"ip6? {kind} [^!\s]\S* counter {verdict}", r)]
         assert len(found) == len(private), name
 
@@ -452,7 +472,7 @@ def test_nft_accepts_the_rendered_rules(tmp_path, form):
 def _loaded(tmp_path: Path, text: str) -> None:
     """Load the rules into nft in a namespace and write each chain and set verify reads as nft lists it."""
     (tmp_path / "rules.nft").write_text(text)
-    chains = ("forward", "boards_to_uplink", "uplink_to_boards", "boards_blocked")
+    chains = ("forward", "boards_to_uplink", "uplink_to_boards", "boards_blocked", "boards_refuse")
     sets = ("fleet_switches4", "fleet_switches6")
     script = '"$1" -f rules.nft\n' + "".join(
         [f'"$1" list chain inet filter {n} > {n}\n' for n in chains] + [f'"$1" list set inet filter {n} > {n}\n' for n in sets])
@@ -527,21 +547,21 @@ LAST4, LAST6 = (next(n for n in reversed(DEFAULTS["firewall_private_networks"]) 
 # What a change to one rule of a loaded chain must make verify say. (form or None for both, chain, the rule as
 # the template writes it, what replaces it, what verify reports.)
 VERIFY_CASES = [
-    (None, "boards_to_uplink", f"ip daddr {LAST4} counter reject;", "", f"missing: ip daddr {LAST4} counter reject"),
+    (None, "boards_to_uplink", f"ip daddr {LAST4} counter goto boards_refuse;", "", f"missing: ip daddr {LAST4} counter goto boards_refuse"),
     (None, "uplink_to_boards", f"ip saddr {LAST4} counter drop;", "", f"missing: ip saddr {LAST4} counter drop"),
-    ("with switches", "boards_to_uplink", f"ip6 daddr {LAST6} counter reject;", "",
-     f"missing: ip6 daddr {LAST6} counter reject"),
+    ("with switches", "boards_to_uplink", f"ip6 daddr {LAST6} counter goto boards_refuse;", "",
+     f"missing: ip6 daddr {LAST6} counter goto boards_refuse"),
     # the direction
-    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter reject;", "ip saddr 10.0.0.0/8 counter reject;",
-     "not expected: ip saddr 10.0.0.0/8 counter reject"),
+    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter goto boards_refuse;", "ip saddr 10.0.0.0/8 counter goto boards_refuse;",
+     "not expected: ip saddr 10.0.0.0/8 counter goto boards_refuse"),
     (None, "uplink_to_boards", "ip saddr 10.0.0.0/8 counter drop;", "ip daddr 10.0.0.0/8 counter drop;",
      "not expected: ip daddr 10.0.0.0/8 counter drop"),
     # the verdict and the counter
-    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter reject;", "ip daddr 10.0.0.0/8 counter accept;",
+    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter goto boards_refuse;", "ip daddr 10.0.0.0/8 counter accept;",
      "not expected: ip daddr 10.0.0.0/8 counter accept"),
     (None, "uplink_to_boards", "ip saddr 10.0.0.0/8 counter drop;", "ip saddr 10.0.0.0/8 counter accept;",
      "not expected: ip saddr 10.0.0.0/8 counter accept"),
-    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter reject;", "ip daddr 10.0.0.0/8 reject;",
+    (None, "boards_to_uplink", "ip daddr 10.0.0.0/8 counter goto boards_refuse;", "ip daddr 10.0.0.0/8 reject;",
      "not expected: ip daddr 10.0.0.0/8 reject"),
     # the source and destination checks
     ("with switches", "boards_to_uplink", "ip saddr != 10.21.0.0/16 counter drop;", "",
@@ -562,13 +582,17 @@ VERIFY_CASES = [
     (None, "uplink_to_boards", "ip saddr 192.0.0.10/32 return;", "ip saddr 192.0.0.10/32 counter drop;",
      "missing: ip saddr 192.0.0.10/32 return"),
     # a derived NAT64 form
-    (None, "boards_to_uplink", "ip6 daddr 64:ff9b::a00:0/104 counter reject;", "",
-     "missing: ip6 daddr 64:ff9b::a00:0/104 counter reject"),
+    (None, "boards_to_uplink", "ip6 daddr 64:ff9b::a00:0/104 counter goto boards_refuse;", "",
+     "missing: ip6 daddr 64:ff9b::a00:0/104 counter goto boards_refuse"),
     # the block list: the switches, each kind of port, the log of each, the reset
-    (None, "boards_blocked", "ip daddr @fleet_switches4 counter reject;", "",
-     "missing: ip daddr @fleet_switches4 counter reject"),
-    (None, "boards_blocked", "ip6 daddr @fleet_switches6 counter reject;", "ip6 daddr @fleet_switches6 counter accept;",
-     "missing: ip6 daddr @fleet_switches6 counter reject"),
+    (None, "boards_blocked", "ip daddr @fleet_switches4 counter goto boards_refuse;", "",
+     "missing: ip daddr @fleet_switches4 counter goto boards_refuse"),
+    (None, "boards_blocked", "ip6 daddr @fleet_switches6 counter goto boards_refuse;", "ip6 daddr @fleet_switches6 counter accept;",
+     "missing: ip6 daddr @fleet_switches6 counter goto boards_refuse"),
+    # the refusal itself: TCP with a reset, anything else with an ICMP error
+    (None, "boards_refuse", "meta l4proto tcp reject with tcp reset;", "", "it has ['reject']"),
+    (None, "boards_refuse", "meta l4proto tcp reject with tcp reset;", "meta l4proto tcp reject;",
+     "it has ['meta l4proto tcp reject', 'reject']"),
     (None, "boards_blocked", "tcp dport { 25, 465, 587, 2525 } counter reject with tcp reset;",
      "tcp dport { 25, 465, 587 } counter reject with tcp reset;",
      "missing: tcp dport { 25, 465, 587, 2525 } counter reject with tcp reset"),
@@ -607,8 +631,8 @@ def test_verify_says_what_differs(tmp_path, form, chain, old, new, said):
 def test_verify_refuses_rules_out_of_order(tmp_path, form):
     """A return after the refusal that covers it no longer returns."""
     text = _edit(form, "boards_to_uplink", "ip daddr 192.0.0.9/32 return;\n", "").replace(
-        "    ip daddr 192.0.0.0/24 counter reject;\n",
-        "    ip daddr 192.0.0.0/24 counter reject;\n    ip daddr 192.0.0.9/32 return;\n", 1)
+        "    ip daddr 192.0.0.0/24 counter goto boards_refuse;\n",
+        "    ip daddr 192.0.0.0/24 counter goto boards_refuse;\n    ip daddr 192.0.0.9/32 return;\n", 1)
     rc, output = _run_verify(tmp_path, form, text)
     assert rc != 0 and "the rules are out of order" in output, output
 
@@ -622,16 +646,16 @@ def test_verify_on_a_gateway_not_converged_says_so(tmp_path, form):
 
 
 def test_verify_reads_addresses_as_nft_lists_them():
-    """nft leaves /32 (IPv4) and /128 off, writes the IPv4 of ::ffff:0:0/96 in dotted form, and adds the ICMP
-    type to a reject; a /32 written in full is the same network."""
+    """nft leaves /32 (IPv4) and /128 off and writes the IPv4 of ::ffff:0:0/96 in dotted form; a /32 written in
+    full is the same network."""
     problems = _filters("firewall_networks")["firewall_chain_problems"]
     listed = ["table inet filter {", "\tchain boards_to_uplink {",
               "\t\tip saddr != 10.21.0.0/16 counter packets 0 bytes 0 drop",
               "\t\tmeta nfproto ipv6 counter packets 5 bytes 400 drop",
               "\t\tip daddr 192.0.0.9 return",
               "\t\tip6 daddr 2001:1::1 return",
-              "\t\tip daddr 192.88.99.2 counter packets 0 bytes 0 reject with icmp port-unreachable",
-              "\t\tip6 daddr ::ffff:0.0.0.0/96 counter packets 0 bytes 0 reject with icmpv6 port-unreachable",
+              "\t\tip daddr 192.88.99.2 counter packets 0 bytes 0 goto boards_refuse",
+              "\t\tip6 daddr ::ffff:0.0.0.0/96 counter packets 0 bytes 0 goto boards_refuse",
               "\t}", "}"]
     assert problems(listed, "boards_to_uplink", "10.21.0.7/16", "", ["192.88.99.2/32", "::ffff:0:0/96"],
                     ["192.0.0.9/32", "2001:1::1/128"]) == []

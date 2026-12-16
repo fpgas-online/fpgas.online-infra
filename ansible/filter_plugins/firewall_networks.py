@@ -45,7 +45,7 @@ def firewall_switch_addresses(switches, switch, family, networks=()):
 
 
 _RULE = re.compile(r"(?:(?P<family>ip6?) (?P<field>[sd])addr (?P<not>!= )?(?P<network>\S+)|meta nfproto (?P<proto>ipv[46]))"
-                   r" (?P<counter>counter packets \d+ bytes \d+ )?(?P<verdict>accept|drop|return|reject)"
+                   r" (?P<counter>counter packets \d+ bytes \d+ )?(?P<verdict>accept|drop|return|reject|goto boards_refuse)"
                    r"(?: with icmpv?6? port-unreachable)?")
 
 
@@ -66,9 +66,11 @@ def firewall_chain_problems(listed, chain, boards4, boards6, networks, exception
     must have, in order; an empty list when they agree.
 
     boards_to_uplink: drop a source that is not the boards' (IPv6 dropped whole when the boards have none),
-    return the reachable blocks inside the private ones, reject a private destination with a counter.
+    return the reachable blocks inside the private ones, send a private destination to boards_refuse with a
+    counter.
     uplink_to_boards: the same with source and destination exchanged, and drop for reject."""
-    own, field, refusal = {"boards_to_uplink": ("s", "d", "reject"), "uplink_to_boards": ("d", "s", "drop")}[chain]
+    own, field, refusal = {"boards_to_uplink": ("s", "d", "goto boards_refuse"),
+                           "uplink_to_boards": ("d", "s", "drop")}[chain]
     expected = [(f"{_network('ip', boards4).replace(' ', f' {own}addr != ')}", True, "drop")]
     if boards6:
         expected.append((f"{_network('ip6', boards6).replace(' ', f' {own}addr != ')}", True, "drop"))
@@ -121,7 +123,7 @@ def firewall_blocked_problems(listed, ports, rate):
     expected = []
     for family, name in (("ip", "fleet_switches4"), ("ip6", "fleet_switches6")):
         expected += [f'{family} daddr @{name} limit rate {rate} log prefix "fpgas-board-switch "',
-                     f"{family} daddr @{name} counter reject"]
+                     f"{family} daddr @{name} counter goto boards_refuse"]
     for block in ports:
         match = "tcp dport { " + ", ".join(map(str, block["ports"])) + " }"
         expected += [f'{match} limit rate {rate} log prefix "fpgas-board-{block["kind"]} "',
@@ -146,6 +148,16 @@ def _covered(elements):
     return {n for version in (4, 6) for n in ipaddress.collapse_addresses(x for x in networks if x.version == version)}
 
 
+REFUSE = ["meta l4proto tcp reject with tcp reset", "reject"]
+
+
+def firewall_refuse_problems(listed):
+    """What differs between the loaded chain boards_refuse and its two rules: TCP refused with a reset, anything
+    else with the reject's ICMP error."""
+    loaded = _rule_lines(listed)
+    return [] if loaded == REFUSE else [f"it has {loaded}, not {REFUSE}"]
+
+
 def firewall_set_problems(listed, addresses):
     """What differs between a loaded interval set, as `nft list set` prints it (its elements possibly over several
     lines, merged where they touch), and the addresses and networks it must hold: compared by what they cover."""
@@ -161,4 +173,5 @@ class FilterModule:
     def filters(self):
         return {"firewall_with_ipv4_forms": firewall_with_ipv4_forms, "firewall_chain_problems": firewall_chain_problems,
                 "firewall_switch_addresses": firewall_switch_addresses,
-                "firewall_blocked_problems": firewall_blocked_problems, "firewall_set_problems": firewall_set_problems}
+                "firewall_blocked_problems": firewall_blocked_problems, "firewall_set_problems": firewall_set_problems,
+                "firewall_refuse_problems": firewall_refuse_problems}

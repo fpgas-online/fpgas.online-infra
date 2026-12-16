@@ -23,7 +23,7 @@ the internet.
 | Traffic between the boards and the uplink | Now | Before, per-port form | Before, legacy form |
 |---|---|---|---|
 | a board to the internet | accepted, and masqueraded (IPv4) | accepted | accepted |
-| a board to a private address beyond the uplink, the router's private link address included | refused at once (`reject`), and counted | accepted | accepted |
+| a board to a private address beyond the uplink, the router's private link address included | refused at once (TCP with a reset, anything else with ICMP port unreachable), and counted | accepted | accepted |
 | out to the uplink with a source that is not the boards' own networks | dropped, and counted | accepted | accepted |
 | from the internet to a board's forwarded port | accepted | accepted (`ct status dnat`) | accepted |
 | from the uplink with a private source to a board's forwarded port | dropped, and counted | accepted (`ct status dnat`) | accepted |
@@ -48,8 +48,12 @@ Tim's rule (16 Dec 2026): the boards may not reach the switches in any way, may 
 public IRC servers; http, https and ssh stay open. It is a block list: what is not on it passes as before. The chain
 `boards_blocked` takes every packet the boards send through the gateway, whatever its output interface, IPv4 and IPv6,
 right after the two chains above and before every accept. Each kind is logged at most `firewall_board_log_rate`, with
-the prefix `fpgas-board-switch `, `fpgas-board-smtp ` or `fpgas-board-irc `, and refused at once with a counter: a TCP
-reset for the ports, an ICMP port unreachable for the switches.
+the prefix `fpgas-board-switch `, `fpgas-board-smtp ` or `fpgas-board-irc `, and refused at once with a counter: TCP
+with a reset, anything else (to a switch) with ICMP port unreachable.
+
+Every refusal of a private destination or a switch goes to the chain `boards_refuse` (`goto`, after its own counter):
+TCP gets a reset, anything else a plain `reject`. A TCP connection refused by an ICMPv6 error ended only at its second
+SYN, a second later; a reset ends it at once.
 
 | Refused | What |
 |---|---|

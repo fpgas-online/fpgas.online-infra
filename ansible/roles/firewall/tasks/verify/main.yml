@@ -125,7 +125,7 @@
   changed_when: false
   failed_when: false
   register: firewall_nft_checks
-  loop: [boards_to_uplink, uplink_to_boards, boards_blocked]
+  loop: [boards_to_uplink, uplink_to_boards, boards_blocked, boards_refuse]
 
 - name: Assert the checks are loaded
   ansible.builtin.assert:
@@ -168,6 +168,14 @@
     firewall_verify_problems: >-
       {{ firewall_nft_checks.results[2].stdout_lines | firewall_blocked_problems(firewall_board_blocked_ports,
       firewall_board_log_rate) }}
+
+- name: Assert the refusals answer at once, TCP with a reset
+  ansible.builtin.assert:
+    that: firewall_verify_problems | length == 0
+    fail_msg: >-
+      The loaded chain boards_refuse differs from the rules the role writes: {{ firewall_verify_problems | join('; ') }}
+  vars:
+    firewall_verify_problems: "{{ firewall_nft_checks.results[3].stdout_lines | firewall_refuse_problems }}"
 
 - name: Get the loaded switch sets
   ansible.builtin.command: nft list set inet filter fleet_switches{{ item }}

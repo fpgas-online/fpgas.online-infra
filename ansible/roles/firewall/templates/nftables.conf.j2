@@ -5,12 +5,22 @@ flush ruleset
 
 {# The boards' side of the rule of issue #371, the same in both forms. #}
 {% macro board_chains(boards4, boards6, management) %}
+  # Refusing at once: TCP with a reset, anything else with ICMP port
+  # unreachable. A TCP connection refused by an ICMPv6 error ended only at
+  # its second SYN, a second later (tests/test_firewall_netns.py); a reset
+  # ends it at once. Reached with goto from each refusal, which keeps its
+  # own counter.
+  chain boards_refuse {
+    meta l4proto tcp reject with tcp reset;
+    reject;
+  }
+
   # The uplink counts as the internet (issue #371, README.md): no private
   # address crosses it in the boards' traffic, neither as sender nor as
   # destination. Only in the forward path: the gateway's own traffic (input,
   # output) is not affected. Checked before masquerade, on the boards' own
-  # addresses. A private destination is refused at once (reject), so a
-  # program does not wait; anything else is dropped.
+  # addresses. A private destination is refused at once (boards_refuse), so
+  # a program does not wait; anything else is dropped.
   chain boards_to_uplink {
     ip saddr != {{ boards4 }} counter drop;
 {% if boards6 %}
@@ -23,7 +33,7 @@ flush ruleset
     {{ 'ip6' if ':' in network else 'ip' }} daddr {{ network }} return;
 {% endfor %}
 {% for network in firewall_private_networks | firewall_with_ipv4_forms %}
-    {{ 'ip6' if ':' in network else 'ip' }} daddr {{ network }} counter reject;
+    {{ 'ip6' if ':' in network else 'ip' }} daddr {{ network }} counter goto boards_refuse;
 {% endfor %}
   }
 
@@ -66,9 +76,9 @@ flush ruleset
 {% endfor %}
   chain boards_blocked {
     ip daddr @fleet_switches4 limit rate {{ firewall_board_log_rate }} log prefix "fpgas-board-switch ";
-    ip daddr @fleet_switches4 counter reject;
+    ip daddr @fleet_switches4 counter goto boards_refuse;
     ip6 daddr @fleet_switches6 limit rate {{ firewall_board_log_rate }} log prefix "fpgas-board-switch ";
-    ip6 daddr @fleet_switches6 counter reject;
+    ip6 daddr @fleet_switches6 counter goto boards_refuse;
 {% for block in firewall_board_blocked_ports %}
     tcp dport { {{ block.ports | join(', ') }} } limit rate {{ firewall_board_log_rate }} log prefix "fpgas-board-{{ block.kind }} ";
     tcp dport { {{ block.ports | join(', ') }} } counter reject with tcp reset;
