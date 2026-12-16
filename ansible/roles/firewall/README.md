@@ -26,7 +26,7 @@ the internet.
 | a board to a private address beyond the uplink, the router's private link address included | refused at once (TCP with a reset, anything else with ICMP port unreachable), and counted | accepted | accepted |
 | out to the uplink with a source that is not the boards' own networks | dropped, and counted | accepted | accepted |
 | from the internet to a board's forwarded port | accepted | accepted (`ct status dnat`) | accepted |
-| from the uplink with a private source to a board's forwarded port (an operator's VPN client or a machine on the site's LAN included) | dropped, and counted | accepted (`ct status dnat`) | accepted |
+| from the uplink with a private source to a board's forwarded port | dropped, and counted | accepted (`ct status dnat`) | accepted |
 | from the uplink with a private source, not to a forwarded port | dropped, and counted | dropped (policy) | accepted |
 | from the uplink to an address that is not a board's | dropped, and counted | dropped (policy) | accepted |
 | replies of existing connections, and the ICMP errors about them | accepted, whatever their address | accepted | accepted |
@@ -72,12 +72,8 @@ switches. It sits beside the principle that the gateway does not list the site's
 there because a switch may take a new address on its management network at any time, such as an IPv6 one by SLAAC. A
 site with `switches:` must set it (the role refuses to run without it); a legacy site may.
 
-What the gateway cannot stop: a board on the same link as a switch reaches it without passing the gateway. That is the
-legacy form's flat network (at ps1 the switch takes an address by DHCP on eth-local, the boards' own network: no rule
-of the gateway separates them, only the switch's own access settings or a VLAN can) and any site that leaves boards on
-a flat link. In the per-port form every board port is a VLAN of its own, so a board's way to a switch always passes
-the gateway. Mail sent through a web service's HTTPS API cannot be told apart from other web traffic, and is not
-refused.
+The block list goes by port: mail sent through a web service's HTTPS API, or to a relay on a port not listed, and IRC
+on a port not listed, are not refused.
 
 ## Variables
 
