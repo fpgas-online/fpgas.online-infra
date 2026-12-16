@@ -12,7 +12,8 @@ sources.list names:
 4. the report page's count, which changes nothing, is refused without the
    credentials (every action of the page is behind the same check);
 5. `apt-get update` over every source of the root ends with no error and
-   no warning, and one package downloads from the Raspberry Pi archive.
+   no warning but KNOWN_WARNING, and one package downloads from the
+   Raspberry Pi archive.
 
 The requests are made by a short Python script on the Pi (python3 is in
 every root; curl need not be). Fails loud: one wrong answer fails the run,
@@ -137,13 +138,24 @@ DOWNLOAD_PACKAGE = "raspi-config"
 DOWNLOAD_PATH = "/raspberrypi/"
 
 
-def update_problems(out: str) -> list[str]:
-    """What is wrong with one `apt-get update` (pi_sh output: rc line first)."""
+# The one warning accepted, by its full text: the root keeps the Raspbian key
+# in apt's legacy keyring (the raspbian-archive-keyring package's postinst
+# puts it there) and its Raspbian source names no signed-by. Changing that
+# changes the Pi root, which this check does not do.
+KNOWN_WARNING = ("W: {base}/raspbian/dists/bookworm/InRelease: Key is stored in legacy trusted.gpg keyring "
+                 "(/etc/apt/trusted.gpg), see the DEPRECATION section in apt-key(8) for details.")
+KNOWN_WARNING_WHY = "the root keeps the Raspbian key in /etc/apt/trusted.gpg; not the cache"
+
+
+def update_problems(out: str, base: str) -> tuple[list[str], list[str]]:
+    """What is wrong with one `apt-get update` (pi_sh output: rc line first), and the known warning if it was seen."""
     rc, _, body = out.partition("\n")
-    bad = [l for l in body.splitlines() if _APT_PROBLEM.match(l)]
+    known = KNOWN_WARNING.format(base=base)
+    lines = [l for l in body.splitlines() if _APT_PROBLEM.match(l)]
+    bad = [l for l in lines if l != known]
     if rc != "rc=0":
         bad.insert(0, f"apt-get update ended with {rc}")
-    return bad
+    return bad, [l for l in lines if l == known]
 
 
 def download_command(package: str) -> str:
@@ -200,7 +212,10 @@ def run(pi_sh) -> bool:
     print(f"[apt cache from the Pi] {APT_UPDATE}:\n{out}")
     out_dl = pi_sh(download_command(DOWNLOAD_PACKAGE), timeout=600)
     print(f"[apt cache from the Pi] apt-get download {DOWNLOAD_PACKAGE}:\n{out_dl}")
-    apt_bad = update_problems(out) + download_problems(out_dl, DOWNLOAD_PACKAGE, base)
+    update_bad, accepted = update_problems(out, base)
+    for line in accepted:
+        print(f"[apt cache from the Pi] accepted known warning ({KNOWN_WARNING_WHY}): {line}")
+    apt_bad = update_bad + download_problems(out_dl, DOWNLOAD_PACKAGE, base)
     for line in apt_bad:
         print(f"ERROR: apt cache from the Pi: {line}")
     return not bad and not apt_bad

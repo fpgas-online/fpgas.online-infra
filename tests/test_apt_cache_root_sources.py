@@ -8,8 +8,9 @@ cache by apt_cache/tasks/nfsroot.yml. These tests fail if:
     the cache has (run here with ansible-playbook on a scratch root),
   - verify stops failing on a root source under a path no remap serves,
   - the VM's check from the Pi (tests/vm/apt_cache_check.py) stops failing
-    on an error or a warning of `apt-get update`, or on a download that does
-    not come from the Raspberry Pi archive through the cache.
+    on an error or a warning of `apt-get update` other than the one known
+    warning (by its full text), or on a download that does not come from
+    the Raspberry Pi archive through the cache.
 """
 
 import os
@@ -145,12 +146,34 @@ W: http://10.21.0.1:3142/raspbian/dists/bookworm/InRelease: Key is stored in leg
 
 
 def test_update_problems():
-    assert apt_cache_check.update_problems(UPDATE_OK) == []
-    bad = apt_cache_check.update_problems(UPDATE_403)
+    base = "http://10.21.0.1:3142"
+    assert apt_cache_check.update_problems(UPDATE_OK, base) == ([], [])
+    bad, accepted = apt_cache_check.update_problems(UPDATE_403, base)
     assert bad[0] == "apt-get update ended with rc=100" and bad[1].startswith("Err:1 ") and bad[2].startswith("E: ")
-    assert apt_cache_check.update_problems(UPDATE_WARNING) == [UPDATE_WARNING.splitlines()[2]]
-    assert apt_cache_check.update_problems("rc=0\nWarning: something\nError: else\n") == [
-        "Warning: something", "Error: else"]
+    assert accepted == []
+    assert apt_cache_check.update_problems(UPDATE_WARNING, base) == ([UPDATE_WARNING.splitlines()[2]], [])
+    assert apt_cache_check.update_problems("rc=0\nWarning: something\nError: else\n", base) == (
+        ["Warning: something", "Error: else"], [])
+
+
+KNOWN = ("W: http://10.21.0.1:3142/raspbian/dists/bookworm/InRelease: Key is stored in legacy trusted.gpg keyring "
+         "(/etc/apt/trusted.gpg), see the DEPRECATION section in apt-key(8) for details.")
+
+
+def test_update_accepts_only_the_known_warning_by_its_full_text():
+    base = "http://10.21.0.1:3142"
+    ok = f"rc=0\nHit:1 {base}/raspbian bookworm InRelease\n{KNOWN}\nReading package lists...\n"
+    assert apt_cache_check.update_problems(ok, base) == ([], [KNOWN])
+    # The same warning for another source, another cache address, or any change of text still fails.
+    for other in (KNOWN.replace("/raspbian/", "/raspberrypi/"), KNOWN.replace("10.21.0.1", "10.21.0.9"),
+                  KNOWN.rstrip("."), KNOWN + " extra"):
+        out = f"rc=0\n{other}\n"
+        assert apt_cache_check.update_problems(out, base) == ([other], [])
+    # With another warning beside it, that one fails and the known one is still only accepted.
+    both = f"rc=0\n{KNOWN}\nW: something else\n"
+    assert apt_cache_check.update_problems(both, base) == (["W: something else"], [KNOWN])
+    # An error status fails even when the only warning is the known one.
+    assert apt_cache_check.update_problems(f"rc=100\n{KNOWN}\n", base) == (["apt-get update ended with rc=100"], [KNOWN])
 
 
 def test_the_update_asks_every_source_to_succeed():

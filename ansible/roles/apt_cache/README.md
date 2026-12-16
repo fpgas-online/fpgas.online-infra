@@ -83,7 +83,8 @@ names only cache paths under kept remaps and no address; with no such report
 yet it passes with a note. It never starts an expiration. The VM test asks
 the same of the cache from the virtual Pi, the count without credentials
 included, then runs `apt-get update` over every source of the root and fails
-on any error or warning, and downloads one package (`raspi-config`) from the
+on any error or warning but one (`KNOWN_WARNING`, by its full text: the root
+keeps the Raspbian key in `/etc/apt/trusted.gpg`), and downloads one package (`raspi-config`) from the
 Raspberry Pi archive (`tests/vm/apt_cache_check.py`).
 
 ## Prerequisites (outside this repo)
