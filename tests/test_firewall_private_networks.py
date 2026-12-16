@@ -60,6 +60,8 @@ DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
 COMMON = {
     "ansible_managed": "test", "eth_uplink": "eth-uplink", "eth_uplink_static_address": "203.0.113.2",
     "eth_local": "eth-local", "eth_local_address": "10.21.0.1",
+    # what the role registers at converge: the web terminal's user
+    "firewall_web_terminal_user": {"name": "wssh", "uid": 997},
 }
 # Switch addresses no private-network rule covers: the set alone must refuse them.
 SWITCH4, SWITCH6, MANAGEMENT6 = "100.128.5.23", "2620:4f:8000::5:23", "2620:4f:8000:105::/64"
@@ -420,7 +422,8 @@ def test_a_refusal_answers_at_once_tcp_with_a_reset(form):
 @pytest.mark.parametrize("form", FORMS)
 def test_the_gateways_own_traffic_is_outside_the_rule(form):
     text = _render(form)
-    assert _chain(text, "output") == ["type filter hook output priority 0"]
+    # the output chain holds only the web terminal's own jump (roles/wssh), nothing of these rules
+    assert _chain(text, "output") == ["type filter hook output priority 0", "meta skuid 997 jump web_terminal"]
     for name in ("input", "internal_networks", "custom_rules", "output"):
         assert not any("boards_to_uplink" in r or "uplink_to_boards" in r for r in _chain(text, name)), name
     for network in DEFAULTS["firewall_private_networks"]:
@@ -486,7 +489,10 @@ def _run_verify(tmp_path: Path, form: str, text: str | None = None, loaded: bool
     as the real nft listed them after loading these rules (the role's own unless text says otherwise). A chain
     nft did not list is missing, as on a gateway that was not converged."""
     tasks = yaml.safe_load((ROLE / "tasks/verify/main.yml").read_text())
-    first = [t["name"] for t in tasks].index("Get the loaded forward chain")
+    names = [t["name"] for t in tasks]
+    first = names.index("Get the loaded forward chain")
+    # these checks end where the web terminal's begin (tests/test_web_terminal_verify.py runs those)
+    last = names.index("Get the output chain")
     if loaded:
         _loaded(tmp_path, _render(form) if text is None else text)
     nft = tmp_path / "nft"
@@ -496,7 +502,7 @@ def _run_verify(tmp_path: Path, form: str, text: str | None = None, loaded: bool
     playbook = tmp_path / "play.yml"
     playbook.write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
                                          "vars": {**DEFAULTS, **COMMON, **(variables or FORMS[form])},
-                                         "tasks": tasks[first:]}]))
+                                         "tasks": tasks[first:last]}]))
     (tmp_path / "ansible.cfg").write_text("[defaults]\n")
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", ANSIBLE_CONFIG=str(tmp_path / "ansible.cfg"),
                ANSIBLE_NOCOLOR="1", ANSIBLE_FILTER_PLUGINS=str(REPO / "ansible/filter_plugins"),
@@ -679,7 +685,8 @@ def _site(host_vars: str, **missing) -> tuple[dict, str]:
                              trim_blocks=True, keep_trailing_newline=True)
     env.filters.update(_filters("port_vlans"))
     env.filters.update(_filters("firewall_networks"))
-    site = {**DEFAULTS, "ansible_managed": "test", **missing, **group, **host}
+    site = {**DEFAULTS, "ansible_managed": "test", "firewall_web_terminal_user": COMMON["firewall_web_terminal_user"],
+            **missing, **group, **host}
     return site, env.get_template("nftables.conf.j2").render(site)
 
 

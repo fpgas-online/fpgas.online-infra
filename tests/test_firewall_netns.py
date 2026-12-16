@@ -68,7 +68,8 @@ def _vars(site: str) -> dict:
     loader.add_constructor("!vault", _vault)
     host = yaml.load((REPO / inventory / "host_vars" / host_vars).read_text(), Loader=loader)
     group = yaml.safe_load((REPO / inventory / "group_vars/all/all.yml").read_text())
-    return {**DEFAULTS, "ansible_managed": "test", **group, **host}
+    # what the role registers at converge: the web terminal's user
+    return {**DEFAULTS, "ansible_managed": "test", "firewall_web_terminal_user": {"name": "wssh", "uid": 997}, **group, **host}
 
 
 def _render(variables: dict) -> str:
