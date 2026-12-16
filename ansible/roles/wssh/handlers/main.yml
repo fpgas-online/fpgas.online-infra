@@ -1,5 +1,6 @@
 ---
 - name: Restart wssh
   ansible.builtin.systemd:
-    name: wssh.socket
+    name: wssh.service
     state: restarted
+    daemon_reload: true

@@ -212,6 +212,39 @@
   notify:
     - Restart django services
 
+# The words for where the site is and whom to write to (roles/site/defaults).
+# Written on EVERY host, as the banner above: a host that names none gets an
+# explicit empty setting, not a stale line from an earlier converge. A string
+# where a list belongs would reach the page as one address a letter, so the
+# form is checked first.
+- name: Assert the site's place and contact addresses are of the form the pages need
+  vars:
+    site_email_form: '^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+  ansible.builtin.assert:
+    that:
+      - site_place is string
+      - site_place_short is string
+      - site_contact_emails is sequence and site_contact_emails is not string and site_contact_emails is not mapping
+      - site_contact_emails | reject('match', site_email_form) | length == 0
+    fail_msg: >-
+      site_place and site_place_short must be strings and site_contact_emails a
+      list of e-mail addresses (roles/site/defaults/main.yml).
+
+- name: The site's place and contact addresses
+  ansible.builtin.lineinfile:
+    path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
+    state: present
+    regexp: "^{{ item.key }} = "
+    line: "{{ item.key }} = {{ item.value | to_json }}"
+  loop:
+    - {key: SITE_PLACE, value: "{{ site_place }}"}
+    - {key: SITE_PLACE_SHORT, value: "{{ site_place_short }}"}
+    - {key: SITE_CONTACT_EMAILS, value: "{{ site_contact_emails }}"}
+  loop_control:
+    label: "{{ item.key }}"
+  notify:
+    - Restart django services
+
 # The site always offers only Pis that registered, checked in and passed
 # their FPGA check this boot (site PR #47), so the switch that turned that
 # on is gone; take out the line earlier converges wrote.

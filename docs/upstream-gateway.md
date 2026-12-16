@@ -30,8 +30,7 @@ between the two placements is only whether something upstream has to pass
 the traffic on.
 
 Each requirement on these pages says whether it is **built** (the deployed gateway
-relies on it now) or **designed** (a design, merged or in draft, needs it
-and no code uses it yet). A designed row says which of the two it is.
+relies on it now) or **designed** (a design needs it and no code uses it).
 
 ## The requirements
 
@@ -65,7 +64,7 @@ or, once built, over IPv4 on port 2223. A site must not need an operator to
 be on the upstream network to deploy.
 
 At welland the inventory reaches the gateway by its public name over IPv6 (`ansible_host:
-gw.welland.fpgas.online` in `host_vars/fpgas.online.yml`, main, read 2026-10-07).
+gw.welland.fpgas.online` in `host_vars/fpgas.online.yml`).
 
 <a id="checking-a-site-against-this-page"></a>
 ## Checking a site against these pages
@@ -74,6 +73,6 @@ From a host outside the site, for each public name: `http` and `https`
 answer with the gateway's own certificate; a board's ssh port answers with
 the fleet's host key ([Inbound IPv4](upstream-gateway/ipv4.md#inbound-ipv4)); a camera page plays over an IPv4-only
 connection (the media port) and, where the site's gateway has a global IPv6 address, over an IPv6-only one
-([IPv6](upstream-gateway/ipv6-dns.md#ipv6); ps1's had none on 6 October 2026). From the gateway: package updates,
+([IPv6](upstream-gateway/ipv6-dns.md#ipv6)). From the gateway: package updates,
 the root file system pull and certificate renewal succeed ([Outbound](upstream-gateway/outbound.md)). From inside the
 site: the site name resolves and loads ([Clients inside the site](upstream-gateway/ipv4.md#clients-inside-the-site)).
