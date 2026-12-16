@@ -93,6 +93,113 @@
     that: "'masquerade' in firewall_nft_ruleset.stdout"
     fail_msg: "nft ruleset missing 'masquerade'"
 
+# The uplink counts as the internet for the boards' traffic (issue #371). The
+# order is the rule: right after the replies, before every other accept.
+- name: Get the loaded forward chain
+  ansible.builtin.command: nft list chain inet filter forward
+  changed_when: false
+  # A gateway not yet converged with this role has no such chain: the assert below says so.
+  failed_when: false
+  register: firewall_nft_forward
+
+- name: Assert the forward chain is loaded
+  ansible.builtin.assert:
+    that: firewall_nft_forward.rc == 0
+    fail_msg: >-
+      nft cannot list the forward chain of table inet filter (rc {{ firewall_nft_forward.rc }}:
+      {{ firewall_nft_forward.stderr }}). Converge this gateway with the firewall role first.
+
+- name: Assert the boards' traffic passes the checks right after the replies
+  ansible.builtin.assert:
+    that: firewall_nft_forward.stdout is search(firewall_verify_order)
+    fail_msg: >-
+      The forward chain does not jump to boards_to_uplink, uplink_to_boards and boards_blocked directly after its
+      `ct state established,related` accept: {{ firewall_nft_forward.stdout_lines }}
+  vars:
+    firewall_verify_order: >-
+      ct state [a-z,]*established[a-z,]* [^\n]*accept\n\s*iifname [^\n]*oifname [^\n]* jump boards_to_uplink\n\s*iifname
+      "{{ eth_uplink }}" oifname [^\n]* jump uplink_to_boards\n\s*iifname [^\n]* jump boards_blocked\n
+
+- name: Get the loaded checks
+  ansible.builtin.command: nft list chain inet filter {{ item }}
+  changed_when: false
+  failed_when: false
+  register: firewall_nft_checks
+  loop: [boards_to_uplink, uplink_to_boards, boards_blocked, boards_refuse]
+
+- name: Assert the checks are loaded
+  ansible.builtin.assert:
+    that: item.rc == 0
+    fail_msg: >-
+      nft cannot list the chain {{ item.item }} of table inet filter (rc {{ item.rc }}: {{ item.stderr }}).
+      Converge this gateway with the firewall role first.
+  loop: "{{ firewall_nft_checks.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Rule by rule and in order: the source (or destination) check against the boards' own networks, the IPv6 drop
+# where the boards have no IPv6, the returns of the reachable blocks, and every private network refused in the
+# chain's own direction with its verdict and a counter.
+- name: Assert the checks are the rules the role writes
+  ansible.builtin.assert:
+    that: firewall_verify_problems | length == 0
+    fail_msg: >-
+      The loaded chain {{ item.item }} differs from the rules the role writes: {{ firewall_verify_problems | join('; ') }}.
+      It has: {{ item.stdout_lines }}
+  vars:
+    firewall_verify_boards4: >-
+      {{ (pib_network ~ '.0.0/16') if switches is defined else (eth_local_address ~ '/' ~ eth_local_netmask) }}
+    firewall_verify_boards6: >-
+      {{ (pib_network6_base ~ '00::/56') if (switches is defined and pib_network6_base is defined) else '' }}
+    firewall_verify_problems: >-
+      {{ item.stdout_lines | firewall_chain_problems(item.item, firewall_verify_boards4, firewall_verify_boards6,
+      firewall_private_networks | firewall_with_ipv4_forms, firewall_private_exceptions | firewall_with_ipv4_forms) }}
+  loop: "{{ firewall_nft_checks.results[:2] }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Assert the block list is the one the role writes
+  ansible.builtin.assert:
+    that: firewall_verify_problems | length == 0
+    fail_msg: >-
+      The loaded chain boards_blocked differs from the rules the role writes: {{ firewall_verify_problems | join('; ') }}.
+      It has: {{ firewall_nft_checks.results[2].stdout_lines }}
+  vars:
+    firewall_verify_problems: >-
+      {{ firewall_nft_checks.results[2].stdout_lines | firewall_blocked_problems(firewall_board_blocked_ports,
+      firewall_board_log_rate) }}
+
+- name: Assert the refusals answer at once, TCP with a reset
+  ansible.builtin.assert:
+    that: firewall_verify_problems | length == 0
+    fail_msg: >-
+      The loaded chain boards_refuse differs from the rules the role writes: {{ firewall_verify_problems | join('; ') }}
+  vars:
+    firewall_verify_problems: "{{ firewall_nft_checks.results[3].stdout_lines | firewall_refuse_problems }}"
+
+- name: Get the loaded switch sets
+  ansible.builtin.command: nft list set inet filter fleet_switches{{ item }}
+  changed_when: false
+  failed_when: false
+  register: firewall_nft_switches
+  loop: ["4", "6"]
+
+- name: Assert the switch sets hold every switch address and management network the inventory names
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - firewall_verify_problems | length == 0
+    fail_msg: >-
+      The loaded set fleet_switches{{ item.item }} (rc {{ item.rc }}: {{ item.stderr }}) differs from the switches'
+      addresses in the inventory: {{ firewall_verify_problems | join('; ') }}. It has: {{ item.stdout_lines }}
+  vars:
+    firewall_verify_problems: >-
+      {{ item.stdout_lines | firewall_set_problems((switches | default([])) | firewall_switch_addresses(switch |
+      default({}), item.item | int, switch_management_networks | default([]))) }}
+  loop: "{{ firewall_nft_switches.results }}"
+  loop_control:
+    label: fleet_switches{{ item.item }}
+
 # The web terminal's user (roles/wssh) goes to its own chain, which accepts
 # answers on loopback, refuses the gateway itself, accepts the boards' port 22
 # and refuses the rest -- in that order. nft prints the user by name or by
