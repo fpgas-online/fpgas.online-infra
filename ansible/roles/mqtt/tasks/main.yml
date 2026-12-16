@@ -24,9 +24,12 @@
     # its defaults (the login's user and directory) are used by the tasks after this one
     public: true
 
-# mosquitto keeps only a hash. The file is made again when it is missing or
-# older than the password (a password removed and made anew); otherwise it is
-# left alone, since every hashing gives a new salt.
+# mosquitto keeps only a hash. The file is made again when it is missing,
+# older than the password (a password removed and made anew), or not hashed;
+# otherwise it is left alone, since every hashing gives a new salt. It is
+# written in clear beside the real one, hashed there and only then moved into
+# place, so the real file never holds the password in clear, even when a run
+# stops half way; what such a run leaves beside it is removed below.
 - name: Look at the password and the broker's password file
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -35,27 +38,49 @@
     - /etc/mosquitto/fpgas-fleet.passwd
   register: mqtt_passwd_stat
 
-- name: The broker's password file, in clear for the moment
+- name: Read the broker's password file
+  ansible.builtin.slurp:
+    src: /etc/mosquitto/fpgas-fleet.passwd
+  register: mqtt_passwd_now
+  when: mqtt_passwd_stat.results[1].stat.exists
+  no_log: true
+
+- name: Whether the broker's password file has to be made again
+  ansible.builtin.set_fact:
+    mqtt_passwd_rebuild: >-
+      {{ not mqtt_passwd_stat.results[1].stat.exists
+         or mqtt_passwd_stat.results[1].stat.mtime < mqtt_passwd_stat.results[0].stat.mtime
+         or (mqtt_passwd_now.content | b64decode
+             is not regex('^' ~ mqtt_credentials_user ~ ':\$[0-9]+\$\S+\n?$')) }}
+  no_log: true
+
+- name: The broker's password file, in clear beside the real one
   ansible.builtin.copy:
-    dest: /etc/mosquitto/fpgas-fleet.passwd
+    dest: /etc/mosquitto/fpgas-fleet.passwd.new
     content: "{{ mqtt_credentials_user }}:{{ mqtt_credentials_password }}\n"
     owner: mosquitto
     group: mosquitto
     mode: "0600"
-  when: >-
-    not mqtt_passwd_stat.results[1].stat.exists
-    or mqtt_passwd_stat.results[1].stat.mtime < mqtt_passwd_stat.results[0].stat.mtime
-  register: mqtt_passwd_clear
+  when: mqtt_passwd_rebuild | bool
   no_log: true
 
-# Not a handler: the password must not wait in clear text until the play
-# ends, nor be there when a handler restarts mosquitto.
-- name: Hash the broker's password file
+- name: Hash it and put it in place
   ansible.builtin.command:
-    cmd: mosquitto_passwd -U /etc/mosquitto/fpgas-fleet.passwd
-  when: mqtt_passwd_clear is changed  # noqa: no-handler
+    argv:
+      - sh
+      - -c
+      - 'mosquitto_passwd -U "$1" && mv "$1" "$2"'
+      - sh
+      - /etc/mosquitto/fpgas-fleet.passwd.new
+      - /etc/mosquitto/fpgas-fleet.passwd
+  when: mqtt_passwd_rebuild | bool
   changed_when: true
   notify: Restart mosquitto
+
+- name: No clear copy left beside the broker's password file
+  ansible.builtin.file:
+    path: /etc/mosquitto/fpgas-fleet.passwd.new
+    state: absent
 
 - name: What anonymous clients (the Pis) and the gateway's login may do
   ansible.builtin.template:
