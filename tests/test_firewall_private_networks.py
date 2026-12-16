@@ -596,11 +596,11 @@ VERIFY_CASES = [
     (None, "boards_blocked", "tcp dport { 25, 465, 587, 2525 } counter reject with tcp reset;",
      "tcp dport { 25, 465, 587 } counter reject with tcp reset;",
      "missing: tcp dport { 25, 465, 587, 2525 } counter reject with tcp reset"),
-    (None, "boards_blocked", 'tcp dport { 194, 994, 6660-6669, 6697, 7000 } limit rate 10/minute log prefix "fpgas-board-irc ";',
-     "", 'missing: tcp dport { 194, 994, 6660-6669, 6697, 7000 } limit rate 10/minute log prefix "fpgas-board-irc "'),
-    (None, "boards_blocked", "tcp dport { 194, 994, 6660-6669, 6697, 7000 } counter reject with tcp reset;",
-     "tcp dport { 194, 994, 6660-6669, 6697, 7000 } counter drop;",
-     "not expected: tcp dport { 194, 994, 6660-6669, 6697, 7000 } counter drop"),
+    (None, "boards_blocked", 'tcp dport { 194, 994, 6660-6669, 6697, 7000, 7070, 9999 } limit rate 10/minute log prefix "fpgas-board-irc ";',
+     "", 'missing: tcp dport { 194, 994, 6660-6669, 6697, 7000, 7070, 9999 } limit rate 10/minute log prefix "fpgas-board-irc "'),
+    (None, "boards_blocked", "tcp dport { 194, 994, 6660-6669, 6697, 7000, 7070, 9999 } counter reject with tcp reset;",
+     "tcp dport { 194, 994, 6660-6669, 6697, 7000, 7070, 9999 } counter drop;",
+     "not expected: tcp dport { 194, 994, 6660-6669, 6697, 7000, 7070, 9999 } counter drop"),
 ]
 
 
@@ -741,7 +741,7 @@ def test_the_switch_set_is_every_address_the_site_names(host_vars, form, switche
 
 
 SMTP = [25, 465, 587, 2525]
-IRC = [194, 994, *range(6660, 6670), 6697, 7000]
+IRC = [194, 994, *range(6660, 6670), 6697, 7000, 7070, 9999]
 OPEN = [22, 80, 443, 24, 26, 193, 195, 993, 995, 2524, 2526, 6659, 6670, 6696, 6698, 6999, 7001]
 
 

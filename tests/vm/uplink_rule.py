@@ -50,7 +50,7 @@ PUBLIC = ("deb.debian.org", 80)
 OPEN = [("deb.debian.org", 443), ("github.com", 22)]
 SWITCH = "10.21.0.200"  # tests/inventory/host_vars/test-vm.yml, switch.host
 MAIL = "tcp dport { 25, 465, 587, 2525 }"
-IRC = "tcp dport { 194, 994, 6660-6669, 6697, 7000 }"
+IRC = "tcp dport { 194, 994, 6660-6669, 6697, 7000, 7070, 9999 }"
 
 # Run on the Pi: what a board needs from the gateway itself and through it. Prints one line per check.
 NEEDS = r"""

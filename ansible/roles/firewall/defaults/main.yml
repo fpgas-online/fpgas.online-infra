@@ -87,9 +87,10 @@ firewall_private_exceptions:
 #     587 submission (RFC 6409), 2525 a common alternative submission port.
 #   irc: 194 irc and 994 ircs (IANA service names), 6665-6669 ircu (IANA; 6667
 #     is the usual plain-text port, RFC 7194 section 1), 6697 ircs-u (RFC 7194,
-#     IRC over TLS), 6660-6664 and 7000 (common, not registered for IRC).
+#     IRC over TLS), 6660-6664, 7000, 7070 and 9999 (used by public IRC
+#     networks, not registered for IRC).
 firewall_board_blocked_ports:
   - {kind: smtp, ports: [25, 465, 587, 2525]}
-  - {kind: irc, ports: [194, 994, 6660-6669, 6697, 7000]}
+  - {kind: irc, ports: [194, 994, 6660-6669, 6697, 7000, 7070, 9999]}
 # How often each kind of refusal is logged, at most.
 firewall_board_log_rate: 10/minute
