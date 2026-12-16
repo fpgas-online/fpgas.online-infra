@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+#
+# acng's main configuration, in place of the package's, which is diverted
+# to {{ apt_cache_package_conf_diverted }} (tasks/server.yml); package
+# upgrades install their version there. These are the package's settings
+# (apt-cacher-ng 3.7.5, its acng.conf without comments) with only the
+# Debian and Debian security remaps. zzz_override.conf sets the rest.
+CacheDir: /var/cache/apt-cacher-ng
+LogDir: /var/log/apt-cacher-ng
+SupportDir: /usr/lib/apt-cacher-ng
+Remap-debrep: file:deb_mirror*.gz /debian ; file:backends_debian # Debian Archives
+Remap-secdeb: security.debian.org security.debian.org/debian-security deb.debian.org/debian-security /debian-security cdn-fastly.deb.debian.org/debian-security ; deb.debian.org/debian-security security.debian.org cdn-fastly.deb.debian.org/debian-security
+ReportPage: {{ apt_cache_report_page }}
+ExThreshold: 4
+FollowIndexFileRemoval: 1
+LocalDirs: acng-doc /usr/share/doc/apt-cacher-ng

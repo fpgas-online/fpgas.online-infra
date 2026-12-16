@@ -350,6 +350,7 @@ class VMManager:
         seed_iso: Path,
         ssh_port: int = 2222,
         trunk_port: int = 12345,
+        board_ssh_fwd: tuple[int, int] | None = None,
         memory: int = 8192,
     ) -> None:
         """Boot the x86_64 server VM with two NICs + guest agent.
@@ -394,7 +395,10 @@ class VMManager:
             #
             # This only removes the fake uplink v6. The IPv6 the tests actually
             # exercise is on the internal network (2001:db8:a137::/48, NIC 2).
-            "-netdev", f"user,id=net0,ipv6=off,hostfwd=tcp::{ssh_port}-:22",
+            # board_ssh_fwd: (runner port, gateway port) for a board's forwarded ssh port. The connection arrives
+            # from 10.0.2.2, a private source beyond the uplink (tests/vm/uplink_rule.py).
+            "-netdev", f"user,id=net0,ipv6=off,hostfwd=tcp::{ssh_port}-:22"
+            + (f",hostfwd=tcp:127.0.0.1:{board_ssh_fwd[0]}-:{board_ssh_fwd[1]}" if board_ssh_fwd else ""),
             "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:aa:bb:01",
             # NIC 2: internal VLAN trunk -- connects to the vswitch trunk port.
             # host_mtu=1504 advertises room for a full 1500-byte VLAN payload
