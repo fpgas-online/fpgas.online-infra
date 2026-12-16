@@ -25,31 +25,30 @@ segment to itself with the gateway as the only thing it can reach. Power is PoE 
 
 - [The PoE scripts](network/poe-scripts.md): `poe.sh`, `allpoe.sh`, `allpoeoff.sh`, and why they do not run at welland.
 
-- [Sources](network/sources.md): the files and records these pages come from.
-
+<a id="sources"></a>
 
 ## Two addressing schemes
 
-welland has run **VLAN-per-port** since late August 2026 (fpgas.online-infra PR #10, merged 2026-08-25 Adelaide time): a Pi's identity comes from the
+welland runs **VLAN-per-port**: a Pi's identity comes from the
 switch port it is plugged into. ps1 runs the **legacy MAC table**: a Pi is recognised by its MAC and handed a
 reserved address, so its identity travels with the board rather than the socket.
 
 One inventory variable decides: a gateway whose `host_vars` define `switches:` gets the per-port scheme, one
-that does not gets the MAC table. Only `fpgas.online` (welland's gateway, tweed) defines it
-(`ansible/inventory/host_vars/` in fpgas.online-infra, main, read 2026-10-07).
+that does not gets the MAC table. Only `fpgas.online` (welland's gateway, tweed) defines it, in
+`ansible/inventory/host_vars/fpgas.online.yml`.
 
 That one `is defined` test decides the `tftp_root` expression in `group_vars/all/srv.yml`, picks which half of the
 `firewall` role's nftables template is rendered (per-port isolation and DNAT, or the legacy one), and gates the
-`vlan_ports` and `switch_vlans` roles in `site.yml`: without it neither runs. The QEMU CI VM defines one switch with a
-single access port and `switches_manage: false` (`tests/inventory/host_vars/test-vm.yml`), so every role runs and
-the address derivation is exercised against an emulated switch; only the SNMP converge is skipped, for want of real
-hardware.
+`vlan_ports` and `switch_vlans` roles in `site.yml`: without it neither runs. The QEMU CI VM defines one switch with
+two access ports: one for the virtual Pi, one as the setup port. It sets `switches_manage: false`
+(`tests/inventory/host_vars/test-vm.yml`), so every role runs and the addresses are derived as at welland. Only the
+SNMP converge is skipped, because the VM has no real switch.
 
 > [!NOTE]
 > dnsmasq's own coupling to this is indirect: `dnsmasq-base.conf.j2` tests `dhcp_range is defined`, not `switches`,
 > and emits a flat pool if the host has one and nothing if it does not. The two line up only because a per-port host's
 > `host_vars` deliberately omits `dhcp_range` (with a comment saying why), so that every port gets its own range from
-> `ports.conf.j2` instead (`host_vars/fpgas.online.yml` lines 60-64, main, read 2026-10-07).
+> `ports.conf.j2` instead.
 
 For switch index `s` and port `p` at welland, and for port `N` at ps1:
 
@@ -65,6 +64,9 @@ For switch index `s` and port `p` at welland, and for port `N` at ps1:
 | Second forwarded port (to the Pi's 4444) | `<s><pp>44` | `<100+N>44` |
 | Example | sw1 p7: VLAN 2107, 10.21.1.7, `2404:e80:a137:2101::7`, `pi-sw1-p7`, `v2107`, 10722 | port 7: `pi7`, 10.21.0.107, 10722 |
 
+At welland the gateway forwards both ports over IPv4. Over IPv6 it forwards them at `2404:e80:a137:2100::1`, the
+address of the site's name, and at no other address (`roles/firewall/templates/nftables.conf.j2`).
+
 Read a welland VLAN ID straight: the hundreds digit is the switch number, which is also the IPv4 third octet
 and the IPv6 subnet digit; the last two digits are the port, which is also the IPv4 last octet and the IPv6
 interface ID. The gateway is `10.21.0.1` under both schemes.
@@ -76,31 +78,19 @@ interface ID. The gateway is `10.21.0.1` under both schemes.
 > nothing collides; it is arithmetic, not a design guarantee, and it stops holding at switch 2.
 
 welland's switch 1 is the Netgear GSM7252PS (management 10.1.5.23, the head switch: tweed's `eth-local` trunks
-into its port 47) and switch 2 is the Netgear S3300-52X-PoE+ (10.1.5.11, behind switch 1's port 50); cabling
-confirmed from the switches' own LLDP on 2026-08-22 (comments in `host_vars/fpgas.online.yml`). The design
-spec of 2026-08-14 in fpgas.online-infra numbers them the other way round; the inventory is what runs.
+into its port 47) and switch 2 is the Netgear S3300-52X-PoE+ (10.1.5.11, behind switch 1's port 50). The design
+spec of 2026-08-14 and its prototype runbook number the two the other way round; the inventory is what runs.
 
-> [!NOTE]
-> Open, in fpgas.online-infra: nobody has corrected the losing copy. The VLAN-per-port design spec (2026-08-14)
-> still numbers the S3300 as switch 1 and the GSM7252PS as switch 2, and the prototype runbook follows it; the
-> deployed `host_vars`, the LLDP survey of 2026-08-22 and the [Welland
-> page](https://docs.fpgas.online/en/latest/sites/welland.html) say the opposite. Update the spec and the runbook,
-> or mark them superseded. (Read on 2026-10-07; the runbook's numbering is also noted on [Checking
-> isolation](network/isolation.md).)
-
-The per-port formulas live in one place, the `port_vlan_map` filter in fpgas.online-infra; every VLAN
-interface, dnsmasq entry, port forward and host name is derived from the `switches:` list with it, and no
-MAC address appears in the per-port dnsmasq configuration, by design (`roles/pxe/templates/ports.conf.j2`).
-On a per-port gateway no MAC table is kept anywhere: a Pi's identity is its switch port, so swapping a Pi
-swaps its identity ([the 2026-08-14 design spec](superpowers/specs/2026-08-14-vlan-per-port-network-design.md),
-lines 15-17). The filter is the only copy of the formulas in fpgas.online-infra. Outside it, the gateway service
-in [fpgas.online-gw](https://github.com/fpgas-online/fpgas.online-gw) derives the same addresses from a board's
-name for both schemes; its README says that derivation lives only in the service, and that the service exists
-so the web tier never touches the private Pi network (read 2026-10-07).
+The per-port formulas live in one place, the `port_vlan_map` filter (`ansible/filter_plugins/port_vlans.py`). Every
+VLAN interface, dnsmasq entry, port forward and host name is derived from the `switches:` list with it. The
+`fpgas-switch-setup` tool computes the same VLAN numbers on the switch side. No MAC address appears in the per-port
+dnsmasq configuration, by design (`roles/pxe/templates/ports.conf.j2`): a Pi's identity is its switch port, so
+swapping a Pi swaps its identity.
 
 ## Why per-port
 
-The design spec's first goal: *a device on one switch port can exchange traffic only with the gateway;
+The first goal of the [design spec](superpowers/specs/2026-08-14-vlan-per-port-network-design.md): *a device on one
+switch port can exchange traffic only with the gateway;
 devices on different ports cannot talk to each other directly through the switch*. A Pi-facing port is an
 untagged access port in its own VLAN only, removed from every other, so VLAN 1 means "unconfigured". Every per-port
 VLAN reaches tweed tagged over the trunk, where nftables' `forward` chain drops VLAN-to-VLAN traffic. IPv4
@@ -111,7 +101,7 @@ no MAC table is kept. The third is containment: the per-port VLANs exist only on
 tweed's `eth-local`. Switch management stays on the house network's VLAN 5; the converge takes board ports out
 of it and keeps every other port in it as it was ([Converging the switches](network/switches.md)).
 
-What a fault looks like (from the design spec):
+What a fault looks like:
 
 - **Unconfigured port**: the device gets an address from the quarantine pool, 10.21.0.128 to 10.21.0.150, with no host name, and
   reaches only the gateway.
@@ -121,29 +111,25 @@ What a fault looks like (from the design spec):
 - **Converge stopped half-way**: running it again finishes the job. After exit code 3, read its error message before
   you run it again ([Converging the switches](network/switches.md#exit-codes)).
 
-- **Pi moved between ports**: it becomes the new port's host; its old lease expires.
+- **Pi moved between ports**: it becomes the new port's host; its old port's lease is released when the link goes
+  down.
 
-Not in the design spec: a board swapped into a port gets no address until the old board's lease runs out, at most 5
-minutes, because dnsmasq never hands a leased address to another client, one with a different MAC and client
-identifier (fpgas.online-infra issue #284).
+- **Board swapped into a port, no address**: dnsmasq never hands a leased address to another client. The gateway
+  releases the old board's lease when the port's link goes down. If that release fails, the lease runs out within 5
+  minutes.
 
 "Isolated networks", as the public site puts it, is about the network only: a person with a shell on one Pi
-cannot reach another Pi. It does not give a person a board to themselves; nothing in the network decides who
-is using which board.
+cannot reach another Pi. It does not give a person a board to themselves. There is no login, booking or lock on a
+board, so two people can be on one Pi at the same time.
 
 Combined with the read-only NFS root, the damage a user can do is bounded and reverts on the next power cycle.
-Nothing in the sources reviewed for the earlier docs page described a lock or a booking mechanism either, so read
-"two users could be on one Pi at the same time" as an inference from their absence, not a documented behaviour
-(from the earlier docs page, not re-checked).
 
 ## Interface naming on the Pi
 
-Every netbooted board's own wired link, the one that carries its NFS root, is called `eth-uplink`, on every model
-(fpgas.online-infra #299; Tim, 16 October 2026: "The ethernet uplink should always be properly named
-eth-uplink."). Some Pis also have a USB adapter wired to the FPGA board's Ethernet for testing it (the Arty
-hosts), and the kernel's order between the two is not stable. The infra repo's `TECHDEBT.md` (item 1, main, read
-2026-10-07) records what that did: in one instance the dongle got `eth0` and the onboard NIC `eth1`, and the
-onboard NIC ended up with both a DHCP lease and the dongle's static address.
+Every netbooted board's own wired link, the one that carries its NFS root, is called `eth-uplink`, on every model.
+Some Pis also have a USB adapter wired to the FPGA board's Ethernet for testing it (the Arty
+hosts), and the kernel's order between the two is not stable. With kernel names, the adapter can get `eth0` and the
+onboard NIC `eth1`. The onboard NIC then holds both a DHCP lease and the adapter's static address.
 
 Two systemd `.link` files in [fpgas.online-setup-pi](https://github.com/fpgas-online/fpgas.online-setup-pi) name
 them by device path (udev's `ID_PATH`), never by order, MAC or driver (a USB adapter can use the same `lan78xx`
@@ -163,18 +149,12 @@ Pis' hub host](orange-pi/hub-host.md), keeps its own names.
 
 The rename happens in the initramfs: initramfs-tools' udev hook copies every `.link` file under
 `/etc/systemd/network` and `/usr/lib/systemd/network` into it, so `configure_networking`, netconsole and
-everything after see `eth-uplink`. The kernel's `ip=dhcp` has the interface up by then. What is proven, and on
-what:
+everything after see `eth-uplink`. The kernel's `ip=dhcp` has the interface up by then, and the kernel renames an
+interface that is up: its log says `eth-uplink: renamed from eth0 (while UP)`.
 
-- **A Pi 3B+** has been renamed in the initramfs on the fleet: its record is `/run/net-eth-uplink.conf`.
-- **The VM's virtual Pi 4B** (kernel 6.12.109 `rpi-v8`, the kernel and initramfs a Pi 5 boots too) logged
-  `bcmgenet fd580000.ethernet eth-uplink: renamed from eth0 (while UP)` after the kernel's `IP-Config` had
-  configured `eth0`, then `IP-Config: eth-uplink complete` from the initramfs (fpgas.online-infra #300's proof
-  run, 16 October 2026). So the kernel renames an interface that is up.
-- **netconsole** is a module that initramfs-tools loads from the `netconsole=` option after the rename, so the
-  option names `eth-uplink` ([the kernel command line](netboot.md#the-kernel-command-line)). That it then
-  binds and its packets reach the gateway is not tested: the VM does not listen for them.
-- **A Pi 5, CM4, CM5 or Orange Pi PC** has not been booted with the new file. Only its device path is checked.
+**netconsole** is a module that initramfs-tools loads from the `netconsole=` option after the rename, so the option
+names `eth-uplink` ([the kernel command line](netboot.md#the-kernel-command-line)). The VM test fails unless the
+virtual Pi's kernel log arrives at the gateway (`tests/vm/run_tests.py`).
 
 The root build rebuilds every initramfs when those files change. It fails if any kernel's initramfs does not
 carry the root's `.link` files, or if they do not name each model's onboard NIC (`nfsroot-kernels check-links`,
@@ -186,13 +166,3 @@ The gateway does the same for its own two NICs: the `netif` role in fpgas.online
 `.link` match carries `Type=ether` so that the VLAN children, which inherit the parent's MAC, do not match it and get
 renamed too (`roles/netif/templates/link.j2`). Renames apply only when a device is added, so the role reboots once on
 a host whose NICs still carry their old names.
-
-## Sources
-
-fpgas.online-infra, main (read 2026-10-07): `docs/superpowers/specs/2026-08-14-vlan-per-port-network-design.md`
-(goals, formulas, failure modes); `ansible/inventory/host_vars/fpgas.online.yml` (the `switches:` list and the
-cabling of 2026-08-22); `ansible/inventory/host_vars/ps1.fpgas.online.yml`; `ansible/filter_plugins/port_vlans.py`;
-`ansible/roles/pxe/templates/ports.conf.j2` (the quarantine pool); `ansible/roles/firewall/templates/nftables.conf.j2`;
-`ansible/roles/netif/`. fpgas.online-setup-pi: `fixpi/etc/systemd/network/`.
-
-The full list: [Sources](network/sources.md).

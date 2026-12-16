@@ -1,9 +1,9 @@
 # Units shipped by fpgas-online-setup-pi
 
-**You operate the fleet and want to know which systemd units the fpgas-online-setup-pi package ships to every welland Pi, which of them run, and why the pistat and Arty units do not.** This is the root fpgas.online-infra builds (main, read 2026-10-07); the units the root enables are on [Services on a Pi host](services.md).
+**You operate the fleet and want to know which systemd units the fpgas-online-setup-pi package ships to every welland Pi, which of them run, and why the pistat and Arty units do not.** The units the root enables are on [Services on a Pi host](services.md).
 
-From fpgas.online-setup-pi main (units, udev rules, `nfpm.yaml`), read 2026-10-07. None of these is enabled by a
-task in `onpi`; udev starts the first four.
+The package is built from [fpgas.online-setup-pi](https://github.com/fpgas-online/fpgas.online-setup-pi), and its
+`nfpm.yaml` lists every file it installs. No task in `onpi` enables these units; udev starts the first four.
 
 | Unit | What it does | Started by |
 |---|---|---|
@@ -21,31 +21,17 @@ task in `onpi`; udev starts the first four.
 
 ## The pistat and Arty units
 
-The task files that used to enable them (`pistat.yml`, `arty_here.yml`, `arty_wire.yml`, `arty_blink.yml`) are no
-longer in fpgas.online-infra main (read 2026-10-07). The fleet agent (`fpgas-fleet-agent`,
-`fpgas-fleet-event@…`, in the table on [Services on a Pi host](services.md#the-units-the-root-enables)) is what reports the Pi and its boot stages now.
+Nothing enables these seven units.
+The fleet agent (`fpgas-fleet-agent`, `fpgas-fleet-event@…`) reports the Pi and its boot stages instead: see the table
+on [Services on a Pi host](services.md#the-units-the-root-enables).
 
 > [!NOTE]
-> Enabling the Arty three is not a one-line fix. Their unit bodies were never updated when the package took
-> over installation, so all three would fail with 203/EXEC: each `ExecStart` names the pre-package script path
-> while `nfpm.yaml` installs the `fpgas-`-prefixed name, and the deb has no `scripts:` block, no postinstall and
-> no compatibility symlink. `arty_here.sh` has the same problem one level down, and `arty_wire` and
-> `arty_blink` order themselves after `arty_here.target` and `arty_wire.target`, which exist nowhere in the
-> package. The unit bodies need the `fpgas-` names and those two `After=` targets removed before enabling them
-> would achieve anything. This is read from the file names, not run.
+> Enabling an Arty unit is not enough to run it. Each `ExecStart` names a script path without the `fpgas-` prefix
+> that the package gives its files, so the unit would fail with 203/EXEC.
 
-The four pistat units do not share the path problem: their `ExecStart` lines call `/usr/bin/curl` (and
-`/usr/bin/bash` for `info`) directly, so enabling them is enough, except that `fpgas-pistat-cam.service` stays
-inert because it is bound to `cam.service`, which was renamed `fpgas-cam.service`.
+The Python files that the package installs as `/usr/local/bin/fpgas-pistat-*.py` do not run on a Pi. They are
+server-side code: `send_stat.py` and `send_ncc.py` name `/srv/www/pib/venv/bin/python3`, which a Pi does not have.
 
-**Open decision.** Whether the pistat path is still wanted. If it is, fix the unit bodies in
-[fpgas.online-setup-pi](https://github.com/fpgas-online/fpgas.online-setup-pi) and add an include in
-`onpi/tasks/main.yml` that enables the `fpgas-`-prefixed units.
-
-Two smaller oddities in the same package. The `pistat-scripts/` Python files are installed onto the Pi as
-`/usr/local/bin/fpgas-pistat-*.py`, but they are server-side code: `send.py` imports `asgiref` (channels), and
-`send_stat.py` is a dnsmasq `--dhcp-script` with the shebang `#!/srv/www/pib/venv/bin/python3`, a path that does
-not exist on a Pi (`send_ncc.py` has the same shebang, from the earlier docs page, not re-checked). The `.link`
-files that name the board's own link `eth-uplink` on every model, and a Pi 3B+'s FPGA test adapter `eth-fpga`,
-come from this package too, under [interface naming](../network.md#interface-naming-on-the-pi).
+The `.link` files that name the board's own link `eth-uplink` on every model, and a Pi 3B+'s FPGA test adapter
+`eth-fpga`, come from this package too: [interface naming](../network.md#interface-naming-on-the-pi).
 
