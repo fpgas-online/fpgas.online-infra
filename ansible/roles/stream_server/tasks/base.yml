@@ -5,15 +5,9 @@
       - nginx-extras
       - libnginx-mod-rtmp
       - libnginx-mod-http-fancyindex
-  notify: Restart nginx
-
-- name: Create nginx rtmp socket directory
-  ansible.builtin.file:
-    path: /var/lib/nginx/rtmp
-    state: directory
-    owner: www-data
-    group: root
-    mode: "0700"
+  notify:
+    - Restart nginx
+    - Restart nginx-rtmp
 
 - name: Create nginx rtmp config directory
   ansible.builtin.file:
@@ -21,25 +15,61 @@
     state: directory
     mode: "0775"
 
-- name: Install basic nginx rtmp configuration
-  ansible.builtin.template:
-    src: nginx-rtmp.conf.j2
-    dest: /etc/nginx/nginx-rtmp.conf
-    mode: "0644"
-  notify: Reload nginx
-
-- name: Patch nginx.conf to include the rtmp configuration
+# The RTMP server moved out of the web nginx into nginx-rtmp.service
+# (rtmp-server.conf.j2 says why, infra issue 203). The web nginx must drop
+# it with a RESTART, here and now rather than in a handler: a reload would
+# leave the Pis' publishers on its old worker, and port 1935 must be free
+# before nginx-rtmp.service starts below.
+- name: Remove the RTMP server from the web nginx
   ansible.builtin.lineinfile:
     dest: /etc/nginx/nginx.conf
     line: include /etc/nginx/nginx-rtmp.conf;
-    state: present
-  notify: Reload nginx
+    state: absent
 
-- name: Patch nginx.conf to use 1 worker
-  # https://github.com/arut/nginx-rtmp-module/issues/849
-  ansible.builtin.lineinfile:
-    dest: /etc/nginx/nginx.conf
-    line: worker_processes 1;
-    regexp: ^worker_processes
-    state: present
-  notify: Reload nginx
+- name: Remove the web nginx's old RTMP configuration
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/nginx/nginx-rtmp.conf
+    # Only rtmp_auto_push used it, between the web nginx's workers.
+    - /var/lib/nginx/rtmp
+
+- name: Read the web nginx's main process
+  # Name only: reads the unit's properties and changes nothing.
+  ansible.builtin.systemd:
+    name: nginx
+  register: stream_server_web_nginx
+  check_mode: false
+
+- name: Read who listens on the RTMP port
+  ansible.builtin.command: ss -Hltnp sport = :{{ stream_server_rtmp_port }}
+  register: stream_server_rtmp_port_owner
+  changed_when: false
+  check_mode: false
+
+# Whenever the web nginx still holds the RTMP port: right after the include
+# went, and also on a later run if one failed between the two. A task, not a
+# handler: the port must be free before nginx-rtmp.service starts (back.yml),
+# and handlers run after that. A restart, not a reload: a reload would leave
+# the Pis' publishers on its old worker.
+- name: Restart the web nginx without the RTMP server
+  ansible.builtin.systemd:
+    name: nginx
+    state: restarted
+  when: ("pid=" ~ stream_server_web_nginx.status.MainPID ~ ",") in stream_server_rtmp_port_owner.stdout
+
+- name: Install the RTMP server's configuration
+  ansible.builtin.template:
+    src: rtmp-server.conf.j2
+    dest: /etc/nginx/rtmp-server.conf
+    mode: "0644"
+  notify: Restart nginx-rtmp
+
+- name: Install the RTMP server's unit
+  ansible.builtin.template:
+    src: nginx-rtmp.service.j2
+    dest: /etc/systemd/system/nginx-rtmp.service
+    mode: "0644"
+  register: stream_server_rtmp_unit_file
+  notify: Restart nginx-rtmp

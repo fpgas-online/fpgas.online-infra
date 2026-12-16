@@ -32,8 +32,8 @@ apt_cache_dir: /var/cache/apt-cacher-ng
 # so it follows site_certbot (false there).
 apt_cache_certbot: "{{ site_certbot | default(true) }}"
 
-# Every repository the Pi NFS root uses. acng will not CONNECT-tunnel HTTPS,
-# so a repo that is not listed here cannot be cached: add it here BEFORE
+# Every repository the Pi NFS root uses. The cache fetches only through a
+# remap, so a repo that is not listed here cannot be fetched: add it here BEFORE
 # pointing a client at {{ apt_cache_url }}/<path>/.
 #   name:    Remap-<name>; also the cache directory name under apt_cache_dir.
 #   path:    the URL prefix clients use.
@@ -107,13 +107,97 @@ apt_cache_retired_remaps:
   - rp1jtag
 
 # Stock acng.conf remaps the NFS root also uses (Remap-debrep, for fixpi's
-# Debian armmp kernel source; Remap-secdeb). Not configured here: the paths
-# are exposed through nginx, and the probes are fetched by verify.
+# Debian armmp kernel source; Remap-secdeb). Their Remap- lines are the
+# package's: the paths are exposed through nginx, and the probes are fetched
+# by verify. Remap-secdeb names its backends in acng.conf itself;
+# Remap-debrep reads them from backends_debian, which this role writes
+# (apt_cache_debian_backend), so the backend does not depend on what the
+# package's install scripts found in the gateway's own sources.list.
 apt_cache_stock_paths:
   - /debian
   - /debian-security
 apt_cache_stock_probes:
   - /debian/dists/bookworm/Release
+  - /debian-security/dists/bookworm-security/Release
+apt_cache_debian_backend: http://deb.debian.org/debian/
+
+# The cache keeps an entry only under a remap with a backend: acng stores a
+# remapped file under <apt_cache_dir>/<remap name>/<path>, and refetches it
+# from that remap's backend. These names, and acng's own `_*` directories,
+# are all the cache directory may hold; tasks/server.yml removes anything
+# else and verify asserts it is gone. The stock names are the package's
+# remaps that something here uses: Debian and Debian security. tasks/server.yml
+# diverts the package's acng.conf and installs templates/acng.conf.j2, which
+# names no other (not Ubuntu, Kali, Gentoo, nor those that have no backend),
+# so a request under their paths is refused as one that no remap names.
+apt_cache_stock_remap_names:
+  - debrep
+  - secdeb
+apt_cache_kept_entries: "{{ apt_cache_remaps | map(attribute='name') | list + apt_cache_stock_remap_names }}"
+
+# The cache fetches only from a backend that a remap names (ForceManaged in
+# zzz_override.conf.j2): a request for any other host is answered with this
+# status and reason, without a connection to that host. verify asks for each
+# of these and expects that answer. `proxy` sends the URL as a proxy request
+# (an absolute URL) instead of a path under the cache.
+apt_cache_refused_status: 403
+apt_cache_refused_reason: Forbidden file type or location
+apt_cache_refused_probes:
+  - {url: "/example.invalid/debian/dists/bookworm/Release", proxy: false}
+  - {url: "http://example.invalid/debian/dists/bookworm/Release", proxy: true}
+  # The package's Ubuntu, Kali and Gentoo remaps, removed: by path, and
+  # Ubuntu's archive by name.
+  - {url: "/ubuntu/dists/noble/Release", proxy: false}
+  - {url: "/kali/dists/kali-rolling/Release", proxy: false}
+  - {url: "/gentoo/distfiles/acng-probe-1.0.tar.xz", proxy: false}
+  - {url: "http://archive.ubuntu.com/ubuntu/dists/noble/Release", proxy: true}
+# The report page's actions need AdminAuth's credentials. The credentials
+# are made on the gateway at the first converge and kept in this file, which
+# only root and acng's own user can read (acng reads its whole configuration
+# directory as that user and compares the password in clear). Nothing else
+# holds them: not the repository, the vault, a command line or a log. The
+# package's daily cron job (acngtool maint) reads them from the same
+# directory and sends them over acng's local socket.
+apt_cache_admin_auth_file: /etc/apt-cacher-ng/admin_auth.conf
+apt_cache_admin_user: acng-admin
+# acng's own group (the package's), which reads the credentials file.
+apt_cache_group: apt-cacher-ng
+# Where the package keeps its configuration, logs, local socket and tool,
+# as its daily cron job (/etc/cron.daily/apt-cacher-ng) uses them.
+apt_cache_conf_dir: /etc/apt-cacher-ng
+apt_cache_log_dir: /var/log/apt-cacher-ng
+apt_cache_socket: /var/run/apt-cacher-ng/socket
+apt_cache_acngtool: /usr/lib/apt-cacher-ng/acngtool
+# Where dpkg puts the package's acng.conf once it is diverted (dpkg-divert's
+# default name for a diverted file: <file>.distrib).
+apt_cache_package_conf_diverted: "{{ apt_cache_conf_dir }}/acng.conf.distrib"
+# sha256 of the package's acng.conf that templates/acng.conf.j2 was made from
+# (apt-cacher-ng 3.7.5-1, Debian 13). verify fails when the diverted file
+# differs: the package changed its settings, and the template must be updated
+# from the new file and this hash with it.
+apt_cache_package_conf_sha256: c98e20a5efe790022db0a893a42637534b7a5b19647b68a8b28b0f415fdb7214
+apt_cache_cron_job: /etc/cron.daily/apt-cacher-ng
+apt_cache_report_page: acng-report.html
+# The settings verify reads back with acngtool printvar (zzz_override.conf.j2;
+# ReportPage is the package's own).
+apt_cache_settings:
+  ForceManaged: 1
+  RedirMax: 0
+  PassThroughPattern: "$.^"
+  ReportPage: "{{ apt_cache_report_page }}"
+# Every action of the report page needs the credentials (acng 3.7.5,
+# src/maintenance.cc, DispatchMaintWork: any query string goes through
+# CheckAdminAuth before the action is chosen). verify and the VM test ask for
+# the one that changes nothing and fetches nothing, the count, and expect
+# this status and reason without the credentials.
+apt_cache_admin_refused_status: 401
+apt_cache_admin_refused_reason: Not Authorized
+apt_cache_report_check: doCount=1
+
+# A CONNECT tunnel is refused too (PassThroughPattern). This target is one
+# that acng's stock pattern lets through, so the check fails if the setting
+# goes missing.
+apt_cache_refused_connect: bugs.debian.org:443
 
 # Stock Debian archives the pulled NFS root image may name (fixpi's armmp
 # source): acng serves them under its built-in debrep/secdeb remaps, i.e. the

@@ -44,7 +44,7 @@ the pre-provisioned NFS root.
 
 The infra repo does NOT embed application source code. Instead, roles install packages
 from other repos:
-- `site` role: `pip install fpgas-online-site fpgas-online-poe[cli]`
+- `site` role: `fpgas-online-site`, and the packages in its `gateway-requirements.txt`, `fpgas-online-poe` among them (role `site_venv`)
 - `onpi` role: `apt install fpgas-online-setup-pi` (baked into the CI image)
 - `cam_pi` role: `apt install fpgas-online-cam` (baked into the CI image)
 - `fpgas_apt` role: Adds the fpgas.online apt repository (baked into the CI image)
