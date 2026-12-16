@@ -125,6 +125,7 @@ switches:
   - index: 1
     model: s3300
     mgmt_host: 127.0.0.1
+    mgmt_host6: "2001:db8:a137:105::5"
     access_ports: 2
     gateway_trunk_port: 49
     downstream_trunk_ports: []
@@ -133,6 +134,8 @@ switches:
     # (no SNMP agent answers at 127.0.0.1, so the poller logs the switch as not answering and keeps polling)
     snmp_rw_community: test-community
 switches_manage: false
+# Made up: a management network beyond the uplink in each family (roles/firewall refuses the boards all of it)
+switch_management_networks: [10.1.5.0/24, "2001:db8:a137:105::/64"]
 setup_port: 2
 
 # The pi user's PLAINTEXT shared password. roles/fixpi hashes it into the NFS

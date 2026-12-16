@@ -33,6 +33,14 @@
     state: directory
     mode: "0755"
 
+# The broker lets an anonymous client publish only Pi records (roles/mqtt, site issue 258): the publishers log in, with
+# the options file mosquitto_pub reads (roles/mqtt_credentials). This play runs before the broker's own role.
+- name: The gateway services' broker login
+  ansible.builtin.include_role:
+    name: mqtt_credentials
+    # its defaults (the login's user and directory) are used by the tasks after this one
+    public: true
+
 - name: Where the lease records go
   ansible.builtin.copy:
     dest: /etc/fpgas/lease-events.conf
