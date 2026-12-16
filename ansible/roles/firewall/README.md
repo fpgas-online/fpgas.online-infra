@@ -47,9 +47,12 @@ A connection that was open when the rules were loaded counts as existing, and st
 Tim's rule (16 Dec 2026): the boards may not reach the switches in any way, may not send mail, and may not reach
 public IRC servers; http, https and ssh stay open. It is a block list: what is not on it passes as before. The chain
 `boards_blocked` takes every packet the boards send through the gateway, whatever its output interface, IPv4 and IPv6,
-right after the two chains above and before every accept. Each kind is logged at most `firewall_board_log_rate`, with
-the prefix `fpgas-board-switch `, `fpgas-board-smtp ` or `fpgas-board-irc `, and refused at once with a counter: TCP
-with a reset, anything else (to a switch) with ICMP port unreachable.
+right after the two chains above: after the replies of existing connections, before every other accept. Each kind
+is logged at most `firewall_board_log_rate`, with the prefix `fpgas-board-switch `, `fpgas-board-smtp ` or
+`fpgas-board-irc `, and refused at once with a counter: TCP with a reset, anything else (to a switch) with ICMP port
+unreachable. A connection already open when the rules are loaded, to a switch or a mail or IRC server, carries on
+until it ends; an operator who wants such connections cut at once may clear them with `conntrack -D` (for example
+`conntrack -D -d 10.1.5.0/24`, and the same for the IPv6 network).
 
 Every refusal of a private destination or a switch goes to the chain `boards_refuse` (`goto`, after its own counter):
 TCP gets a reset, anything else a plain `reject`. A TCP connection refused by an ICMPv6 error ended only at its second
@@ -57,7 +60,7 @@ SYN, a second later; a reset ends it at once.
 
 | Refused | What |
 |---|---|
-| the fleet's switches, any protocol, any port | every address the inventory names for one, in both families (`switches[].mgmt_host` and `mgmt_host6`, `switch.host`), and the whole of their management networks (`switch_management_networks`): the sets `fleet_switches4` and `fleet_switches6` |
+| the fleet's switches, any protocol, any port | every address the inventory names for one, in both families (`switches[].mgmt_host` and `mgmt_host6`, `switch.host`), and the whole of their management networks (`switch_management_networks`): the sets `fleet_switches4` and `fleet_switches6`, which leave out an address a listed network already covers |
 | mail, tcp 25, 465, 587, 2525 | SMTP relay (RFC 5321), submission over TLS (RFC 8314), submission (RFC 6409), a common alternative submission port |
 | IRC, tcp 194, 994, 6660-6669, 6697, 7000 | irc and ircs (IANA), ircu 6665-6669 (IANA; 6667 the usual plain-text port, RFC 7194), ircs-u 6697 (RFC 7194, IRC over TLS), 6660-6664 and 7000 (common, not registered for IRC) |
 
