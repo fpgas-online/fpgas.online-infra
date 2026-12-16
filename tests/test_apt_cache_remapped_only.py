@@ -17,6 +17,9 @@ tunnels. These tests fail if:
     stops failing on a Remap- line for another remap or on AdminAuth set in
     a file other than ours (run here with ansible-playbook on a scratch
     configuration directory),
+  - verify stops listing a symlinked *.conf, stops failing when the package's
+    acng.conf is no longer the one the template was made from, or stops
+    failing when unattended-upgrades is installed without --force-confold,
   - the credentials stop being made once, root's and acng's group's only,
     atomically and out of every log (run here with ansible-playbook),
   - the converge stops removing cache entries that no kept remap stores
@@ -27,6 +30,7 @@ tunnels. These tests fail if:
     its probe script misreports an answer (run here against a local server).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -564,3 +568,59 @@ def test_verify_fails_on_adminauth_in_another_file_without_printing_it(tmp_path,
     p = _conf_run(tmp_path, conf, CONF_CHECKS)
     assert p.returncode != 0 and "security.conf" in p.stdout, p.stdout + p.stderr
     assert "theirs" not in p.stdout + p.stderr and "our-secret" not in p.stdout + p.stderr
+
+
+def test_verify_reads_a_symlinked_conf_as_acng_does(tmp_path):
+    # acng's glob of *.conf follows a symlink; verify's listing must include it.
+    conf = _confdir(tmp_path)
+    (tmp_path / "elsewhere.txt").write_text("AdminAuth: other:theirs\n")
+    (conf / "zz_link.conf").symlink_to(tmp_path / "elsewhere.txt")
+    p = _conf_run(tmp_path, conf, CONF_CHECKS)
+    assert p.returncode != 0 and "zz_link.conf" in p.stdout, p.stdout + p.stderr
+    assert "theirs" not in p.stdout + p.stderr
+
+
+PKG_CONF = ["Check the package's acng.conf", "Assert the package's acng.conf is the one the role's template was made from"]
+
+
+def test_the_package_conf_hash_is_recorded():
+    assert re.fullmatch(r"[0-9a-f]{64}", DEFAULTS["apt_cache_package_conf_sha256"])
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_verify_fails_when_the_packages_acng_conf_changed(tmp_path, matches):
+    distrib = tmp_path / "acng.conf.distrib"
+    distrib.write_text(STOCK_ACNG_CONF)
+    want = hashlib.sha256(distrib.read_bytes()).hexdigest() if matches else DEFAULTS["apt_cache_package_conf_sha256"]
+    p = _run_tasks(tmp_path, ROLE / "tasks/verify/main.yml", PKG_CONF, tmp_path / "cache",
+                   apt_cache_package_conf_diverted=str(distrib), apt_cache_package_conf_sha256=want)
+    if matches:
+        assert p.returncode == 0, p.stdout + p.stderr
+    else:
+        assert p.returncode != 0 and "Update the template from the new file" in p.stdout, p.stdout + p.stderr
+
+
+UU_ASSERT = ["Assert unattended-upgrades does not hold apt-cacher-ng's upgrades back"]
+
+
+@pytest.mark.parametrize("status, dump, passes", [
+    ("", [], True),  # not installed
+    ("deinstall ok config-files", [], True),
+    ("install ok installed", ['APT::Architecture "amd64";'], False),
+    ("install ok installed", ['DPkg::Options "";', 'DPkg::Options:: "--force-confdef";'], False),
+    ("install ok installed", ['DPkg::Options "";', 'DPkg::Options:: "--force-confold";'], True),
+    ("install ok installed", ['Dpkg::Options:: "--force-confold";'], True),
+])
+def test_verify_on_unattended_upgrades_and_force_confold(tmp_path, status, dump, passes):
+    p = _run_tasks(tmp_path, ROLE / "tasks/verify/main.yml", UU_ASSERT, tmp_path / "cache",
+                   apt_cache_v_uu={"stdout": status}, apt_cache_v_aptconfig={"stdout_lines": dump})
+    if passes:
+        assert p.returncode == 0, p.stdout + p.stderr
+    else:
+        assert p.returncode != 0 and "would hold back every apt-cacher-ng upgrade" in p.stdout, p.stdout + p.stderr
+
+
+def test_verify_reads_apt_config_with_apt_config_dump():
+    block = _verify_block()
+    task = next(t for t in block if t["name"] == "Read apt's configuration")
+    assert task["ansible.builtin.command"]["argv"] == ["apt-config", "dump"]
