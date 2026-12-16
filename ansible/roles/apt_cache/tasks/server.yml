@@ -6,13 +6,23 @@
 
 # acng adds up every Remap- line it reads, and no later line or file can
 # take one away (acng 3.7.5 src/acfg.cc "Remap-", src/remotedb.cc
-# AddRemapInfo), so the package's remaps that are not used here are removed
-# from its acng.conf itself. The rest of the file stays the package's.
-- name: Keep only the package's remaps that are used
-  ansible.builtin.lineinfile:
+# AddRemapInfo). So the package's acng.conf, which names remaps not used
+# here, is diverted (dpkg installs the package's versions of it under the
+# diverted name, which acng does not read: it is not *.conf), and the role
+# installs its own: the package's settings with Debian's two remaps only.
+- name: Divert the package's acng.conf
+  community.general.dpkg_divert:
     path: "{{ apt_cache_conf_dir }}/acng.conf"
-    regexp: "^\\s*Remap-(?!({{ apt_cache_stock_remap_names | join('|') }})\\s*[:=])"
-    state: absent
+    divert: "{{ apt_cache_package_conf_diverted }}"
+    rename: true
+
+- name: Install the role's acng.conf
+  ansible.builtin.template:
+    src: acng.conf.j2
+    dest: "{{ apt_cache_conf_dir }}/acng.conf"
+    owner: root
+    group: root
+    mode: "0644"
   notify: Restart apt-cacher-ng (apt-cache)
 
 - name: Configure apt-cacher-ng (port, upstream proxy, remaps)

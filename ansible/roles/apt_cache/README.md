@@ -15,11 +15,12 @@ Runs in the `nbp` play of `site.yml`, after `img` and before `fixpi`.
 1. Installs apt-cacher-ng and writes `/etc/apt-cacher-ng/zzz_override.conf`
    (port, optional `BindAddress`, optional upstream `Proxy`, one `Remap-` per
    entry in `apt_cache_remaps`) plus one `backends_<name>` file per remap.
-   Of the package's own `acng.conf`, only the `Remap-` lines other than
-   `debrep` and `secdeb` are removed (acng cannot take a remap away in
-   another file); it supplies the stock `/debian` and `/debian-security`
-   remaps, and a request under any other stock path (`/ubuntu`, `/kali`,
-   `/gentoo`, ...) is refused. The role writes the `/debian`
+   The package's own `acng.conf` is diverted (`dpkg-divert --local
+   --rename`, to `apt_cache_package_conf_diverted`, where package upgrades
+   then install theirs) and replaced by `templates/acng.conf.j2`: the
+   package's settings with only the stock `/debian` and `/debian-security`
+   remaps (acng cannot take a remap away in another file). A request under
+   any other stock path (`/ubuntu`, `/kali`, `/gentoo`, ...) is refused. The role writes the `/debian`
    remap's backend (`backends_debian`, from `apt_cache_debian_backend`).
    The report page's actions need `AdminAuth` credentials, which the first
    converge makes on the gateway (`apt_cache_admin_auth_file`, readable by
@@ -65,7 +66,8 @@ all**. To add one:
 `verify/main.yml` fetches every remap's probe through the cache, asks for the
 hosts in `apt_cache_refused_probes` and for a CONNECT tunnel and expects each
 to be refused, and fails if any `deb` or `URIs:` line in the NFS root does not
-start with `apt_cache_url`. It checks that no configuration file but
+start with `apt_cache_url`. It checks that the package's `acng.conf` is diverted, that no
+configuration file but
 `apt_cache_admin_auth_file` sets `AdminAuth` and that none names a remap
 that is not kept (file and remap names only, never a value), reads acng's
 settings back (`acngtool printvar`), asks for the report page's count (`apt_cache_report_check`, which

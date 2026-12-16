@@ -127,9 +127,9 @@ apt_cache_debian_backend: http://deb.debian.org/debian/
 # are all the cache directory may hold; tasks/server.yml removes anything
 # else and verify asserts it is gone. The stock names are the package's
 # remaps that something here uses: Debian and Debian security. tasks/server.yml
-# removes every other Remap- line from the package's acng.conf (Ubuntu, Kali,
-# Gentoo, and those that have no backend), so a request under their paths is
-# refused as one that no remap names.
+# diverts the package's acng.conf and installs templates/acng.conf.j2, which
+# names no other (not Ubuntu, Kali, Gentoo, nor those that have no backend),
+# so a request under their paths is refused as one that no remap names.
 apt_cache_stock_remap_names:
   - debrep
   - secdeb
@@ -168,6 +168,9 @@ apt_cache_conf_dir: /etc/apt-cacher-ng
 apt_cache_log_dir: /var/log/apt-cacher-ng
 apt_cache_socket: /var/run/apt-cacher-ng/socket
 apt_cache_acngtool: /usr/lib/apt-cacher-ng/acngtool
+# Where dpkg puts the package's acng.conf once it is diverted (dpkg-divert's
+# default name for a diverted file: <file>.distrib).
+apt_cache_package_conf_diverted: "{{ apt_cache_conf_dir }}/acng.conf.distrib"
 apt_cache_cron_job: /etc/cron.daily/apt-cacher-ng
 apt_cache_report_page: acng-report.html
 # The settings verify reads back with acngtool printvar (zzz_override.conf.j2;
