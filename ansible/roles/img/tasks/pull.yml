@@ -70,6 +70,15 @@
       # Transient: the always: below unmounts it (and reports no change).
       changed_when: false
 
+    # From here until the last task of this block the root is neither image.
+    # With the old stamp in place, a run pinned back to the old image after a
+    # copy that died would copy nothing, succeed, and let every Pi reboot into
+    # the half-copied root (#370).
+    - name: Forget the extraction stamp until the copy is complete
+      ansible.builtin.file:
+        path: "{{ nfs_root }}/.image-digest"
+        state: absent
+
     # root/etc/nfsroot-watchdog/ holds the server-side protocol files of
     # fpgas-online/nfsroot-watchdog (update.lock, generation, inhibit). They
     # are never in the image and must survive a pull: deleting generation

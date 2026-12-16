@@ -3,8 +3,6 @@
 **You operate the fleet and want to deploy fpgas.online-infra's `main` to welland's gateway, tweed, and check
 that it worked.** A deploy that changes the NFS root reboots every Pi ([Updating the NFS
 root](../netboot/update-root.md)); visitors use the boards at any time, so say beforehand when you deploy.
-Everything here is fpgas.online-infra main, read 2026-10-07 (`README.md`, `ansible.cfg`, `ansible/ssh.cfg`,
-the playbooks and roles named).
 
 ## What you need
 
@@ -32,9 +30,14 @@ $ # the NFS root image the gateway serves now
 $ ssh <you>@gw.welland.fpgas.online cat /srv/nfs/rpi/bookworm/.image-digest
 ```
 
-Pin that same digest in step 3 to keep the image the Pis run. The Pis still reboot if any file in the root
-changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`), and the
-`fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
+If that file does not exist, a root is being copied at this moment, or the last copy did not finish. Ask whoever
+deploys, or run `pgrep -a rsync` on the gateway. If a copy is running, wait for that run to end: do not start a
+second one. If none is, stop here and follow
+["If the run fails part-way"](../netboot/update-root.md#if-the-run-fails-part-way).
+
+If the file is there, pin that same digest in step 3 below to keep the image the Pis run. The Pis still reboot if any file
+in the root changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`),
+and the `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
 every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, its last
 task, "Show what changed in the Pi NFS root", says whether the generation was bumped and why. If the Pis must
 not reboot (someone is using a board), set `-e nfsroot_generation_bump=never` and power-cycle later
@@ -49,7 +52,7 @@ The `firewall` role (`roles/firewall/tasks/main.yml`):
 - writes `/etc/nftables.conf` only if `nft -c -f` accepts it (`validate`), so a file that does not parse stops
   the converge there and the running rules stay up;
 - keeps `nftables.service` enabled and started, and never restarts it. Debian's unit stops with
-  `nft flush ruleset` (`ExecStop`, Debian 13's nftables 1.1.3-1, read 2026-10-07), so a restart leaves the
+  `nft flush ruleset` (`ExecStop`), so a restart leaves the
   gateway with no filter and no NAT until the start;
 - when the file changed, reloads the unit straight after writing it (`ExecReload=/usr/sbin/nft -f
   /etc/nftables.conf`). The template begins with `flush ruleset`, so the flush and the new rules are one atomic
@@ -68,8 +71,7 @@ SSH surviving tells you nothing: both templates accept it unconditionally on the
 ## 3. Deploy: the whole playbook
 
 A deploy runs the whole playbook, scoped only with `--limit` (which host) and `-e` (a pinned value); never
-`--tags` or `--skip-tags`. fpgas.online-infra issue #157 removed the tags on 2026-10-02, after a deploy that
-used them left tweed out of step with `main`; an older recipe with `--tags` now runs nothing it names.
+`--tags` or `--skip-tags`. The playbooks carry no tags, so a run with `--tags` runs none of the roles.
 
 ```console
 $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
@@ -92,8 +94,7 @@ production settings, is created once and never overwritten.
 A new wheel means new code and templates that the running `gunicorn`, `daphne` and `uvicorn` keep serving the old
 versions of until they are restarted, so the install task notifies a `restart django services` handler that
 restarts all three. The way back is to pip an older `fpgas-online-site` reference into the Django venv by hand and
-restart the three; `local_settings.py` survives both directions (from the earlier docs page, not re-checked; its
-`--tags django` route is gone with the tags).
+restart the three; `local_settings.py` survives both directions.
 
 ## 4. Check
 
@@ -132,26 +133,31 @@ The VM test runs `verify-pi.yml` this way as well, through its virtual gateway (
 
 `verify-server.yml` has three plays, one per group. The `nbp` play runs each server role's own `verify/` tasks
 (`apt_client`, `automation_user`, `operators`, `jump`, `sshd`, `lldp`, `firewall`, `nfs`, `img`, `fixpi`, `nspawn_pi`,
-`apt_cache`, `pxe`; `verify-server.yml` on main), then asserts the
+`pxe`, `netconsole`, `apt_cache`), then asserts the
 per-port state on hosts with `switches:` (a `v*` interface in `networkctl list`, `dnsmasq --test` clean, the
 `forward` chain at `policy drop`, `ports.conf` present) and finally that the NFS root really contains what the Pis
-need. The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `site`, then `ttsite`
-where `tt_boards` is defined, then `wssh` and `cam/stream-server` (from the earlier docs page, not re-checked).
+need. The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `server_user`, `site`, then `ttsite`
+where `tt_boards` is defined, then `wssh`, `stream_server` and, where it is switched on, `webrtc`.
 
-Three roles have no verify tasks at all: `netif`, `vlan_ports` and `switch_vlans` ship no `tasks/verify/` directory
-(checked on main, 2026-10-07). The per-port network is covered only by the inline assertions in the `nbp` play, and
+Some of the server's roles have no `tasks/verify/` directory: `netif`, `vlan_ports`, `switch_vlans`, `mqtt`,
+`nfsroot_generation` and `ssh_key_fetch`. The per-port network is covered only by the inline assertions in the `nbp` play, and
 nothing checks the NIC naming or the switch converge directly.
 
 **A reinstalled host.** `ansible/ssh.cfg` gives the automation its own `known_hosts` with
 `StrictHostKeyChecking accept-new` (a new host is learned, a changed key is refused) and `IdentityAgent none`
-(a hung forwarded agent would otherwise stall every connection). After a deliberate reinstall, run
-`refresh-known-hosts.yml` before the next `site.yml`: it removes the old key, scans the new one and pins it.
+(a hung forwarded agent would otherwise stall every connection). After a deliberate reinstall, run this before the
+next `site.yml`. It removes the old key, scans the new one and pins it:
+
+```console
+$ uv run ansible-playbook ansible/refresh-known-hosts.yml
+```
+
 The file is separate from the host-wide one the site's network tooling generates. The
 playbook re-scans with retries while the host finishes booting (plain `ssh-keyscan`, never `-H`, because hashed names
 break the `known_hosts` module). It runs with `become: false` on purpose: it manages the control node's own files,
-and a root-owned `known_hosts` stops the user's ssh appending anything later (rebuild record, P2-2 and P2-9). It
-keyscans from the control node, so hosts on the Pi network, reachable only by jumping through the gateway, cannot be
-rekeyed by it (from the earlier docs page, not re-checked).
+and a root-owned `known_hosts` stops the user's ssh appending anything later (rebuild record, P2-2 and P2-9). By default it
+rekeys the gateway, over IPv6. For other hosts give `rekey_hosts` and, for IPv4, `rekey_keyscan_family=-4`. The scan runs
+from the control node, so a host that is only reachable through the gateway cannot be rekeyed this way.
 
 ## Testing without hardware
 
@@ -164,7 +170,7 @@ on every pull request and every push to `main` (`.github/workflows/vm-test.yml`)
 
 The patched QEMU adds BCM2838 GENET ethernet emulation to the `raspi4b` machine; only the inventory differs from
 production. A full run takes roughly two hours under TCG, less when `/dev/kvm` is available, and CI uploads the
-serial logs as an artifact whether it passed or failed (from the earlier docs page, not re-checked).
+serial logs as an artifact whether it passed or failed.
 
 > [!NOTE]
 > The 2026-04-04 QEMU testing design and plan
@@ -173,4 +179,4 @@ serial logs as an artifact whether it passed or failed (from the earlier docs pa
 > describe a different arrangement: a generic `qemu-system-aarch64 -machine virt` guest booting through EDK2 UEFI
 > firmware to `grubaa64.efi` and a TFTP `grub.cfg`, with the `pxe` role serving an architecture-tagged `dhcp-boot`
 > beside the real Pi path. That is not what runs. The harness emulates a real Pi and drives the real `bootcode.bin`
-> chain, so the test exercises the production boot path rather than a parallel one (from the earlier docs page, not re-checked).
+> chain, so the test exercises the production boot path rather than a parallel one.

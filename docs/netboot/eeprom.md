@@ -4,7 +4,7 @@
 
 ## What Raspberry Pi says
 
-From Raspberry Pi's `config.txt` documentation, section `eeprom_write_protect` (from the earlier docs page, not re-checked against the current text):
+From Raspberry Pi's `config.txt` documentation, section [`eeprom_write_protect`](https://www.raspberrypi.com/documentation/computers/config_txt.html#eeprom_write_protect):
 
 > This option must be used in conjunction with the EEPROM `/WP` pin which
 > controls updates to the EEPROM `Write Status Register`. Pulling `/WP` low
@@ -21,18 +21,18 @@ From Raspberry Pi's `config.txt` documentation, section `eeprom_write_protect` (
 
 On a running board, `vcgencmd bootloader_config` and `sudo rpi-eeprom-update` show the protected config and the update state; the read-only steps are on [Raspberry Pi 5: check](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5-check.html).
 
-`sudo rpi-eeprom-update -a` is expected not to reach the flash on a protected board. fpgas.online has not run it; a netboot self-update against a protected Pi 5 wrote nothing and reported nothing (from the earlier docs page; see [what was measured](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom.html)).
+A protected Pi 5 that is offered a new bootloader over the network writes nothing and reports nothing, so read the bootloader's date after any update.
 
 The service that would update the bootloader by itself at every boot (`rpi-eeprom-update.service`) is masked in the NFS root. That also covers the setup port, which boots without the write protection.
 
-The build is checked in CI too: `verify-server.yml` asserts that the built NFS-root `config.txt` contains `eeprom_write_protect=1`, and that the service is masked.
+The build is checked in CI too: `ansible/verify-server.yml` asserts that the built NFS-root `config.txt` contains `eeprom_write_protect=1`, and that the service is masked.
 
 ## Upgrading a locked Pi 4
 
-No upgrade of a locked Pi 4 has been run by fpgas.online. By Raspberry Pi's description the same recovery-card
-route as for a Pi 5 applies, with `TP5` released if it was grounded (from the earlier docs page, not
-re-checked). The bootloader EEPROM pages cover the Pi 5 and the Compute Module only.
+Raspberry Pi describes the same recovery-card route as for a Pi 5, with `TP5` released if it was grounded. The
+bootloader EEPROM pages cover the Pi 5 and the Compute Module only.
 
 ## When a change takes effect
 
-A change to the setting takes effect when a board next netboots the rebuilt image. Confirm on one board before relying on it fleet-wide.
+A change to the setting takes effect when a board next netboots, once the gateway serves the changed `config.txt`.
+Confirm on one board before relying on it fleet-wide.

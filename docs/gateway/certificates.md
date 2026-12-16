@@ -1,9 +1,7 @@
 # Certificates and the web at welland
 
 **You operate welland's gateway, tweed, and want to check, renew or add a TLS certificate there without
-breaking the site for IPv6 visitors.** You need a login with `sudo` on tweed. From fpgas.online-infra main,
-read 2026-10-07: the `site` role's `tasks/certbot.yml` and its comment, and
-`docs/superpowers/runbooks/2026-08-23-tweed-web-deploy.md`.
+breaking the site for IPv6 visitors.** You need a login with `sudo` on tweed.
 
 ## How the names reach tweed
 
@@ -36,7 +34,7 @@ while nothing else listened on `[::]:443`: IPv6 clients were refused and fell ba
 added the first `listen [::]:443 ssl` on the box on 2026-08-23, its vhost became the only, and therefore default,
 server on that socket, so every IPv6 client asking for `welland.fpgas.online` was handed the
 `tinytapeout.fpgas.online` certificate and dropped the connection. The fix, on 2026-08-30, was the webroot method with
-the vhost rendered and owned by Ansible (from the earlier docs page, not re-checked).
+the vhost rendered and owned by Ansible.
 
 ## Check
 
