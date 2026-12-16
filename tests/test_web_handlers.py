@@ -38,7 +38,7 @@ def test_each_handler_name_is_defined_once_in_the_web_play():
 
 
 def test_reload_nginx_does_not_restart_it():
-    """A restart would cut every camera stream, which nginx carries, for a changed include."""
+    """A restart would cut every web terminal and other open connection through nginx, for a changed include."""
     (reload,) = [handler for handler in handlers("site") if handler["name"] == "Reload nginx"]
     assert reload["ansible.builtin.systemd"] == {"name": "nginx", "state": "reloaded"}
 
