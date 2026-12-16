@@ -53,6 +53,8 @@ server {
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
+    # HTTP/2: see roles/site/templates/vhost.conf.j2 (infra issue 406).
+    http2 on;
     server_name {{ ttsite_domain }};
 
     ssl_certificate /etc/letsencrypt/live/{{ ttsite_domain }}/fullchain.pem;
