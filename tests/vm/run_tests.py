@@ -10,7 +10,9 @@ a diskless aarch64 Pi VM from the server, and verifies everything works.
 
 import argparse
 import concurrent.futures
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -384,6 +386,7 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
     # here, so the VM test exercises the production pull path with the
     # PR's own roles baked in.
     extra.extend(["-e", f"img_nfsroot_image={args.nfsroot_image}"])
+    extra.extend(package_overrides(args.site_ref, args.poe_ref))
 
     # The key and become come from the inventory and ansible.cfg, as in
     # production (tests/inventory/group_vars/all/controller.yml names the
@@ -853,7 +856,7 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("[pi] ===== end =====")
 
     if args.ssh_to_pi:
-        print(f"\nSSH into Pi via ProxyJump:")
+        print("\nSSH into Pi via ProxyJump:")
         print(f"  ssh -i {key_path} -o StrictHostKeyChecking=no -o ProxyJump=debian@127.0.0.1:{SSH_PORT} pi@{pi_host}")
         print("Press Ctrl+C to exit.")
         try:
@@ -873,6 +876,28 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
     return rc == 0
 
 
+SITE_GIT = "git+https://github.com/fpgas-online/fpgas.online-site.git"
+POE_GIT = "git+https://github.com/fpgas-online/fpgas.online-poe.git"
+
+
+def git_ref(value):
+    """A branch, tag or commit name, as argparse's type: nothing that could reach pip or Ansible as anything else."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", value) or ".." in value:
+        raise argparse.ArgumentTypeError(f"not a git ref: {value!r}")
+    return value
+
+
+def package_overrides(site_ref, poe_ref):
+    """Ansible extra vars that install the site and poe from those refs (roles/site defaults). JSON, because the
+    values have spaces, which key=value would split on."""
+    found = {}
+    if site_ref:
+        found["site_package"] = f"fpgas-online-site @ {SITE_GIT}@{site_ref}"
+    if poe_ref:
+        found["site_poe_package_override"] = f"fpgas-online-poe[cli] @ {POE_GIT}@{poe_ref}"
+    return ["-e", json.dumps(found)] if found else []
+
+
 def main():
     parser = argparse.ArgumentParser(description="QEMU VM integration tests for fpgas.online")
     # tweed runs Debian 13 (trixie): test the server OS production runs.
@@ -883,6 +908,12 @@ def main():
                              "(e.g. ghcr.io/fpgas-online/nfsroot:bookworm-armhf); "
                              "CI passes the image built from the same checkout")
     parser.add_argument("--keep-vm", action="store_true", help="Don't teardown on success")
+    parser.add_argument("--site-ref", type=git_ref,
+                        help="Install the site from this branch, tag or commit of fpgas.online-site instead of main: "
+                             "for a change that needs a site change not merged yet")
+    parser.add_argument("--poe-ref", type=git_ref,
+                        help="Install fpgas-online-poe from this branch, tag or commit instead of main (on top, "
+                             "as site_poe_package_override does)")
     parser.add_argument("--inventory", choices=["minimal", "production"], default="minimal")
     parser.add_argument("--vault-password-file", type=str, help="Vault password file for production inventory")
     parser.add_argument("--ssh-to-server", action="store_true", help="Drop into SSH on server after setup")

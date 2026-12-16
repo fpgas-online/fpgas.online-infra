@@ -9,6 +9,7 @@ import ipaddress
 import json
 import queue
 import socket
+import subprocess
 import threading
 import time
 import types
@@ -448,6 +449,7 @@ def test_the_script_never_waits_for_a_broker_that_hangs(gateway_ports, gateway_s
 
 FAKE_SUB = """#!/bin/sh
 echo "$@" > sub.args
+echo "$XDG_CONFIG_HOME" > sub.login
 touch broker.log
 exec tail -n +1 -f broker.log
 """
@@ -461,6 +463,9 @@ def fake_broker(gateway_socket, tmp_path, monkeypatch):
     monkeypatch.setattr(checker, "MOSQUITTO_SUB", str(tmp_path / "sub"))
     monkeypatch.setattr(checker, "SOCKET", "gw.sock")
     monkeypatch.setattr(checker, "WAIT", 4)
+    (tmp_path / "login").mkdir()
+    (tmp_path / "login" / "mosquitto_sub").write_text("-u fpgas-gateway\n-P x\n")
+    monkeypatch.setattr(checker, "BROKER_LOGIN", str(tmp_path / "login"))
     published = []
 
     def publish(site, broker, kind, record):
@@ -476,6 +481,37 @@ def test_verify_passes_when_a_record_comes_back_from_the_broker(gateway_socket, 
     assert checker.check("welland", "10.21.0.1") is None
     assert fake_broker[0] == ("welland", "10.21.0.1", "check")
     assert (tmp_path / "sub.args").read_text() == "-h 10.21.0.1 -t fpgas/welland/gw/check\n"
+    # logged in, from the options file: the password is not on the command line
+    assert (tmp_path / "sub.login").read_text() == f"{tmp_path / 'login'}\n"
+
+
+def test_verify_fails_without_the_broker_login(fake_broker, monkeypatch, tmp_path):
+    """An anonymous mosquitto_sub would be sent nothing (fpgas.online-site issue 258): say what is missing instead."""
+    monkeypatch.setattr(checker, "BROKER_LOGIN", str(tmp_path / "absent"))
+    assert checker.check("welland", "10.21.0.1") == (
+        f"no broker login at {tmp_path / 'absent'}/mosquitto_sub: roles/mqtt_credentials makes it")
+
+
+def test_the_child_leaves_the_record_as_the_real_script_does(gateway_socket, fake_broker, monkeypatch):
+    """leave_as() runs LEAVE in a child; here as this test's own user (becoming another needs root)."""
+    import getpass
+    monkeypatch.setattr(checker, "become", lambda name: None)
+    serve(gateway_socket)
+    assert checker.check("welland", "10.21.0.1", leave=checker.leave_as(getpass.getuser())) is None
+    assert fake_broker[0] == ("welland", "10.21.0.1", "check")
+
+
+def test_the_child_says_when_the_socket_is_full_or_gone(gateway_socket, fake_broker, monkeypatch):
+    import getpass
+    monkeypatch.setattr(checker, "become", lambda name: None)
+    with pytest.raises(BlockingIOError):
+        for _ in range(10000):
+            event.hand_over("lease", {})
+    with pytest.raises(BlockingIOError):
+        checker.leave_as(getpass.getuser())(b"{}")
+    monkeypatch.setattr(checker, "SOCKET", "gone.sock")
+    with pytest.raises(OSError, match="No such file"):
+        checker.leave_as(getpass.getuser())(b"{}")
 
 
 def test_verify_fails_when_the_records_do_not_reach_the_broker(gateway_socket, fake_broker, monkeypatch):
@@ -628,6 +664,48 @@ def test_a_broken_lease_events_config_does_not_stop_the_release(tmp_path, monkey
     monkeypatch.setattr(release, "log", lambda priority, message: logged.append(message))
     release.publish_record({"event": "released"})
     assert any("not published" in m for m in logged)
+
+
+def test_a_release_record_is_not_published_without_the_broker_login(tmp_path, monkeypatch):
+    """Anonymous, the broker would drop it without a word (fpgas.online-site issue 258): say so in the log instead."""
+    conf = tmp_path / "lease-events.conf"
+    conf.write_text("site=welland\nbroker=10.21.0.1\n")
+    monkeypatch.setattr(release, "EVENTS_CONF", str(conf))
+    monkeypatch.setattr(release, "BROKER_LOGIN", str(tmp_path / "absent"))
+    monkeypatch.setattr(release.subprocess, "run", lambda *a, **k: pytest.fail("ran mosquitto_pub"))
+    logged = []
+    monkeypatch.setattr(release, "log", lambda priority, message: logged.append(message))
+    release.publish_record({"event": "released"})
+    assert logged == [f"lease record not published: no broker login ({tmp_path / 'absent'}/mosquitto_pub, "
+                      "roles/mqtt_credentials)"]
+
+
+def test_a_release_record_is_published_with_the_broker_login(tmp_path, monkeypatch):
+    conf = tmp_path / "lease-events.conf"
+    conf.write_text("site=welland\nbroker=10.21.0.1\n")
+    (tmp_path / "login").mkdir()
+    (tmp_path / "login" / "mosquitto_pub").write_text("-u fpgas-gateway\n-P x\n")
+    monkeypatch.setattr(release, "EVENTS_CONF", str(conf))
+    monkeypatch.setattr(release, "BROKER_LOGIN", str(tmp_path / "login"))
+    calls = []
+    monkeypatch.setattr(release.subprocess, "run",
+                        lambda argv, **k: calls.append((argv, k)) or subprocess.CompletedProcess(argv, 0))
+    release.publish_record({"event": "released"})
+    (argv, kwargs), = calls
+    assert "-P" not in argv and "-u" not in argv  # the password is not on a command line
+    assert kwargs["env"] == {**release.CHILD_ENV, "XDG_CONFIG_HOME": str(tmp_path / "login")}
+
+
+def test_the_publisher_needs_the_login_systemd_hands_over(tmp_path):
+    with pytest.raises(SystemExit, match="LoadCredential=mosquitto_pub:/etc/fpgas-mqtt/mosquitto_pub"):
+        publisher.login_env({})
+    with pytest.raises(SystemExit):
+        publisher.login_env({"CREDENTIALS_DIRECTORY": str(tmp_path)})  # handed over, but not the login
+    (tmp_path / "mosquitto_pub").write_text("-u fpgas-gateway\n-P x\n")
+    assert publisher.login_env({"CREDENTIALS_DIRECTORY": str(tmp_path)}) == {
+        **publisher.CHILD_ENV, "XDG_CONFIG_HOME": str(tmp_path)}
+    unit = (FILES / "fpgas-gateway-publish.service").read_text()
+    assert "LoadCredential=mosquitto_pub:/etc/fpgas-mqtt/mosquitto_pub\n" in unit
 
 
 def test_the_lock_waits_a_bounded_time_for_another_release(tmp_path):

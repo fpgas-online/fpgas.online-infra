@@ -131,15 +131,67 @@
   notify:
     - Restart django services
 
-# The mosquitto listener binds eth-local only (roles/mqtt), so the
-# consumer must dial that address -- 127.0.0.1 is not listening.
-- name: FLEET_MQTT broker address for the fleet consumer, the switch poller and the pages
+# The fleet consumer's MQTT client id (site issue 258). The broker keeps the
+# consumer's session under that id, and a second client that connects with it
+# takes the session over; the old fixed id was in the site's public code. So
+# each gateway makes its own once, keeps it, and gives it only to the site.
+- name: The fleet consumer's own MQTT client id, made once
+  ansible.builtin.copy:
+    dest: /etc/fpgas-online-fleet-consumer-id
+    content: "fpgas-site-{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_lowercase', 'digits']) }}\n"
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  when: fleet_broker | default(false)
+  no_log: true
+
+- name: Read the fleet consumer's MQTT client id
+  ansible.builtin.slurp:
+    src: /etc/fpgas-online-fleet-consumer-id
+  register: site_fleet_consumer_id
+  when: fleet_broker | default(false)
+  no_log: true
+
+# The broker lets anonymous clients (the Pis) publish Pi records and nothing
+# else (roles/mqtt); the consumer and the switch poller log in with the
+# gateway's login (roles/mqtt_credentials).
+- name: The gateway services' broker login
+  ansible.builtin.include_role:
+    name: mqtt_credentials
+    # its defaults (the login's user and directory) are used by the tasks after this one
+    public: true
+  when: fleet_broker | default(false)
+
+# Before they get the login: the installed consumer and poller must read it,
+# or they would run without an error and the broker would send them nothing
+# and drop their records (fpgas.online-site issue 258). This fails, naming the
+# change each needs, when site or poe main is older than the login.
+- name: The installed fleet consumer and switch poller log in to the broker
+  ansible.builtin.script:
+    cmd: >-
+      check_fleet_mqtt_keys.py
+      'fleet.management.commands.fleet_consumer=fpgas.online-site pull request 260'
+      {% if switches is defined %}'snmp_switch.management.commands.switch_poller=fpgas.online-poe pull request 40'{% endif %}
+    executable: "{{ django_dir }}/venv/bin/python"
+  changed_when: false
+  when: fleet_broker | default(false)
+
+# The mosquitto listener binds eth-local only (roles/mqtt), so the consumer
+# must dial that address -- 127.0.0.1 is not listening. local_settings.py is
+# 0640, owner the site's user, group www-data, like the other secrets in it.
+- name: FLEET_MQTT broker address, login and client id for the fleet consumer and the switch poller
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
     state: present
     regexp: '^FLEET_MQTT = '
-    line: "FLEET_MQTT = {'host': '{{ eth_local_address }}', 'port': 1883}"
+    line: >-
+      FLEET_MQTT = {'host': '{{ eth_local_address }}', 'port': 1883,
+      'username': '{{ mqtt_credentials_user }}', 'password': '{{ mqtt_credentials_password }}',
+      'client_id': '{{ site_fleet_consumer_id.content | b64decode | trim }}'}
   when: fleet_broker | default(false)
+  no_log: true
+  # the switch poller and the pages read FLEET_MQTT too: without the login the poller's records would be refused
   notify:
     - Restart django services
     - Restart switch-poller

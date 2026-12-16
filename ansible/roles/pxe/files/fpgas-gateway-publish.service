@@ -11,6 +11,9 @@ ExecStart=/usr/local/sbin/fpgas-gateway-publish
 Restart=always
 RestartSec=5
 DynamicUser=yes
+# The broker login (roles/mqtt_credentials, site issue 258), handed over as $CREDENTIALS_DIRECTORY/mosquitto_pub: the
+# options file mosquitto_pub reads from $XDG_CONFIG_HOME. The unit does not start without it.
+LoadCredential=mosquitto_pub:/etc/fpgas-mqtt/mosquitto_pub
 ProtectHome=yes
 MemoryMax=64M
 
