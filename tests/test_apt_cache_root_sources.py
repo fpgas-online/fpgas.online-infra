@@ -61,7 +61,7 @@ def _image_sources() -> dict[str, str]:
                      if t.get("name") == "Add the apt repository {{ repo_name }}")
     line = repo_task["ansible.builtin.copy"]["content"]
     repos = {"apt": "fpgas_apt_upstream_url",
-             "fpgas-online-fpga-tools": "fpgas_apt_fpga_tools_upstream_url",
+             "fpgas.online-fpga-tools": "fpgas_apt_fpga_tools_upstream_url",
              "nfsroot-watchdog": "fpgas_apt_nfsroot_watchdog_upstream_url",
              "rpi-hwid": "fpgas_apt_rpi_hwid_upstream_url"}
     out = {f"{name}.list": _jinja(line, repo_name=name, repo_url=FPGAS_APT[var], repo_suite="bookworm")
@@ -98,7 +98,7 @@ def test_every_root_source_is_under_a_path_the_cache_serves(tmp_path):
         for uri in _uris(text):
             assert uri.startswith(CACHE + "/"), f"{name}: {uri} is not on the cache"
             paths[name] = "/" + uri[len(CACHE) + 1:].split("/")[0]
-    assert paths == {"apt.list": "/fpgas-online", "fpgas-online-fpga-tools.list": "/fpgas-online-fpga-tools",
+    assert paths == {"apt.list": "/fpgas-online", "fpgas.online-fpga-tools.list": "/fpgas-online-fpga-tools",
                      "nfsroot-watchdog.list": "/nfsroot-watchdog", "rpi-hwid.list": "/rpi-hwid",
                      "debian-armmp.sources": "/debian", "sources.list": "/raspbian", "raspi.list": "/raspberrypi"}
     assert set(paths.values()) <= set(SERVED)
