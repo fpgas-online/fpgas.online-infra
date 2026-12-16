@@ -92,3 +92,53 @@
   ansible.builtin.assert:
     that: "'masquerade' in firewall_nft_ruleset.stdout"
     fail_msg: "nft ruleset missing 'masquerade'"
+
+# The web terminal's user (roles/wssh) goes to its own chain, which accepts
+# answers on loopback, refuses the gateway itself, accepts the boards' port 22
+# and refuses the rest -- in that order. nft prints the user by name or by
+# number, and the boards as one address, a network or a set.
+- name: Get the output chain
+  ansible.builtin.command: nft list chain inet filter output
+  changed_when: false
+  register: firewall_nft_output
+
+- name: Get the web terminal's user id
+  ansible.builtin.getent:
+    database: passwd
+    key: wssh
+
+- name: Assert the output chain sends the web terminal's user to its chain
+  ansible.builtin.assert:
+    that: >-
+      firewall_nft_output.stdout is search('(meta )?skuid ("?wssh"?|'
+      ~ ansible_facts.getent_passwd.wssh[1] ~ ') jump web_terminal')
+    fail_msg: "{{ firewall_nft_output.stdout }}"
+
+- name: Get the web terminal's chain
+  ansible.builtin.command: nft list chain inet filter web_terminal
+  changed_when: false
+  register: firewall_nft_web_terminal
+
+- name: Assert the web terminal's chain holds its four rules in order
+  ansible.builtin.assert:
+    that: >-
+      firewall_nft_web_terminal.stdout is search(
+      'oif "lo" ct state established counter packets \\d+ bytes \\d+ accept\\s+'
+      ~ 'oif "lo" counter packets \\d+ bytes \\d+ goto web_terminal_refuse\\s+'
+      ~ 'ip daddr [^\\n]+ tcp dport (22|ssh) counter packets \\d+ bytes \\d+ accept\\s+'
+      ~ 'counter packets \\d+ bytes \\d+ goto web_terminal_refuse\\s+}')
+    fail_msg: "{{ firewall_nft_web_terminal.stdout }}"
+
+- name: Get the web terminal's refusal chain
+  ansible.builtin.command: nft list chain inet filter web_terminal_refuse
+  changed_when: false
+  register: firewall_nft_web_terminal_refuse
+
+- name: Assert the web terminal's refusal chain resets TCP and refuses the rest
+  ansible.builtin.assert:
+    that: >-
+      firewall_nft_web_terminal_refuse.stdout is search(
+      'chain web_terminal_refuse \\{\\s+'
+      ~ 'meta l4proto tcp reject with tcp reset\\s+'
+      ~ 'reject( with icmpx (type )?port-unreachable)?\\s+}')
+    fail_msg: "{{ firewall_nft_web_terminal_refuse.stdout }}"

@@ -8,10 +8,9 @@ The hosts below are examples of what it fetches, and why.
 
 | The gateway fetches | For |
 |---|---|
-| `deb.debian.org`, `archive.raspbian.org`, `archive.raspberrypi.com` (http), and `apt.fpgas.online` | Its own packages and the package cache it runs for the fleet |
+| `deb.debian.org`, `archive.raspbian.org`, `archive.raspberrypi.com` (http), and `apt.fpgas.online`, `fpgas.online` and `mith.ro` (https) | Its own packages and the package cache it runs for the fleet |
 | `ghcr.io` | The prebuilt fleet root file system |
 | `github.com`: public ssh keys, release assets, `git+https` clones | Operators' ssh keys; the mediamtx tarball and the Tiny Tapeout commander releases; the site and PoE control packages |
-| `raw.githubusercontent.com` | One service unit file fetched while preparing the fleet root |
 | A Python package index | The site's `pip` installs |
 | Let's Encrypt | Certificates |
 | NTP servers, outbound udp 123 (the gateway runs chrony; `roles/pxe` adds only the Pi network's access to it) | Its clock, which the fleet takes from it |

@@ -1,8 +1,7 @@
 # The gateway host
 
 **You want to know what a site's gateway runs, which Ansible role puts each part there, and which page to use
-to deploy, rebuild or certify one.** Everything here is fpgas.online-infra, main, read 2026-10-07
-(`ansible/site.yml`, `ansible/web.yml`, `ansible/inventory/hosts`, the roles' `tasks/`).
+to deploy, rebuild or certify one.**
 
 Each site has one x86 gateway, and it is everything at the site that is not a Pi: it serves the boot chain,
 exports the NFS root, is the firewall for the Pi network, and runs the web tier. fpgas.online-infra deploys
@@ -20,8 +19,7 @@ switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)).
   reinstalled host's new key.
 
 <a id="the-tags-do-not-match-the-role-names"></a>
-- Tags: there are none any more. fpgas.online-infra issue #157 removed them on 2026-10-02; a recipe with
-  `--tags` from before then runs nothing it names ([Deploying to a gateway](gateway/deploy.md)).
+- Tags: the playbooks have none, and a deploy runs the whole playbook ([Deploying to a gateway](gateway/deploy.md)).
 
 <a id="rebuilding-from-scratch"></a>
 - [Rebuilding a gateway from bare metal](gateway/rebuild.md).
@@ -35,7 +33,6 @@ switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)).
 - [Services, one by one](gateway/services.md): what each role installs and which setting matters.
 
 <a id="sources"></a>
-- [Sources](gateway/sources.md): the files and records these pages come from.
 
 
 ## Hosts
@@ -50,24 +47,10 @@ Ansible names the gateways after their public names: inventory host `fpgas.onlin
 | `uhubctl` | none | USB hub power control; its only member stopped resolving in 2026-08 and was retired on 2026-09-04 |
 
 <a id="the-old-onpi-group"></a>
-The inventory used to have an `onpi` group: a host `pi`, reached as the `piroot` account on the gateway, whose
-login shell `chroot`ed into the NFS root to provision it (`ansible/inventory/hosts` before commit 7765f67). It
-was removed on 2026-09-03 by that commit (`ansible/inventory/hosts`, comment, read 2026-10-07). The
-`operators` role deletes what was left on a gateway: the account's sudoers file (a passwordless `sudo chroot`,
-that is, root), its login shell `/usr/local/bin/chroot-shell` and the account itself
-(`roles/operators/defaults/main.yml`, `operators_retired_accounts` and `operators_retired_files`; read
-2026-10-07).
+A gateway built before 2026-09-03 may still have a `piroot` account, whose login shell gave root inside the NFS root. The
+`operators` role deletes the account, its sudoers file and its shell.
 
-The group membership is what Ansible acts on. The infra README's roles table still describes `uhubctl` as a server
-role (`README.md`, main, read 2026-10-07), and `CLAUDE.md` describes `site.yml` as running `nbp`/`uhubctl`/`pig`
-against "the server"; with the group empty, the `uhubctl` role never runs on any gateway.
-
-> [!NOTE]
-> Open, in fpgas.online-infra: the README's roles table calls `uhubctl` a server role though its inventory group is
-> empty. The README describes the NFS root as provisioned by `systemd-nspawn` and `qemu-user-static` (lines 14-32 and
-> 144, read 2026-10-07). The `nfsroot-build.yml` workflow builds it instead, from `ansible/ci-nfsroot.yml`. The README's host-groups table also
-> lists a `pi` group, "nspawn chroot" (line 192), and `CLAUDE.md` names `pi` among `site.yml`'s host groups
-> (line 84); the inventory has no `pi` group.
+The group membership is what Ansible acts on. With the `uhubctl` group empty, that role runs on no gateway.
 
 ## What runs on the gateway
 

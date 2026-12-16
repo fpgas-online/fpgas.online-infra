@@ -1,27 +1,22 @@
 # Adding or moving an Orange Pi, and deploying
 
 **You want to add an Orange Pi PC to welland, move one to another port, or deploy a change to how they
-boot.** You need the fpgas.online-infra checkout and a login on the hub host. From fpgas.online-infra main,
-read 2026-10-07 (`sunxi_boards` in `host_vars/fpgas.online.yml` and its comment, `verify-pi.yml`).
+boot.** You need the fpgas.online-infra checkout and a login on the hub host.
 
 ## Add or move a board
 
-A board is a row in `sunxi_boards`: its identity (`hat_uuid`, `mac`) and where it is plugged in (`switch`,
-`port`, `usb`, `host`). `verify-pi.yml` checks that the board answering on each port carries its row's HAT
+A board is a row in `sunxi_boards` (`ansible/inventory/host_vars/fpgas.online.yml`): its identity (`hat_uuid`,
+`mac`) and where it is plugged in (`switch`, `port`, `usb`, `host`). `verify-pi.yml` checks that the board answering
+on each port carries its row's HAT
 UUID, so a board moved without its row being changed fails the check until the row is.
 
 1. Fit its Digilent Pmod HAT, cable its Ethernet to a free access port on switch 2 and its OTG cable to the
    hub host, `pi-sw2-p30`, and power it.
-2. Read where it landed: on the hub host, the new marker in `/run/fpgas-felboot/` is its USB path. The
-   inventory's own rows were read this way: PoE-cycling a port and watching which marker was rewritten.
-   `sudo sunxi-fel --list` on the hub host shows the new device with its SID, and
-   `ls -l /sys/bus/usb/devices/ | grep <busnum>-` gives its USB path (from the earlier docs page, not
-   re-checked).
-3. Read its identity once it is up: its MAC from the gateway's neighbour table for `10.21.2.<port>` (or the
-   switch's MAC table, VLAN 22xx of its port), and its
-   HAT UUID from the HAT's ID EEPROM. **The HAT UUID cannot be read on an Orange Pi today**: it needs
-   `/dev/i2c-1`, which the boards lack (fpgas.online-infra issue #200, open). How the existing rows' UUIDs were
-   read on 2026-09-04 is not recorded. Until #200 is fixed, a new board cannot be given a correct row.
+2. Read where it landed: on the hub host, the new marker in `/run/fpgas-felboot/` is its USB path. If you are not
+   sure which marker is the new one, power-cycle the board's port and see which marker is rewritten.
+3. Read its identity once it is up. Its MAC is in the gateway's neighbour table for `10.21.2.<port>`. Its HAT UUID
+   is in the HAT's ID EEPROM, at address 0x50 on the header's I²C bus (TWI1). `verify-pi.yml` reads the EEPROM and
+   compares the UUID with the board's row. If the two differ, it fails and prints the UUID that it read.
 4. Add or change its row in `sunxi_boards` with a pull request to fpgas.online-infra, then deploy. A row looks
    like this (port 21's):
 
@@ -40,12 +35,11 @@ device trees from the root to TFTP `sunxi/`. A change to the kernel itself comes
 using them; visitors use the boards at any time, so say beforehand when you deploy.
 
 A different sunxi board model needs its own U-Boot build, vendored in `fpgas.online-setup-pi/felboot/u-boot/`,
-and possibly a per-MAC `pxelinux.cfg/01-<mac>` naming its DTB: U-Boot looks for that file first. Also, from the
-earlier docs page and not re-checked: add the board to the inventory-sheet tool of `welland-ansible-rpi`
-(`tools/rpi_hardware_sheet.py`: a `FPGAS_PORT_MAC` entry and a `KNOWN_BOARDS` entry) so the RPi Hardware sheet
-names it, and to `hw_udev_files` in that repository's `inventory/host_vars/rpi5-new-13f59c.yml`, the source of
-the hub host's [udev symlinks](hub-host.md#udev-symlinks-on-the-hub-host); without an entry the board gets only
-the fallback `usb-<port>` link.
+and possibly a per-MAC `pxelinux.cfg/01-<mac>` naming its DTB: U-Boot looks for that file first.
+
+A new board gets only the fallback `usb-<port>` link on the hub host. Its other [udev
+symlinks](hub-host.md#udev-symlinks-on-the-hub-host) come from `/etc/udev/rules.d/70-fpgas-opi-ports.rules` on that
+host. No repository holds that file.
 
 Check afterwards, on the gateway:
 
@@ -63,8 +57,5 @@ ssh ([The hub host](hub-host.md)).
 > [!NOTE]
 > A board that is already up is not in FEL mode: it presents the `0525:a4a7` USB serial gadget, not
 > `1f3a:efe8`, so the felboot udev rule never matches it, nothing reboots it, and it keeps running its old copy
-> of the root until its watchdog reboots it (36 minutes after the swap on 6 October 2026, 08:21 to 08:57,
-> [Updating the NFS root](../netboot/update-root.md)) or its own port is power-cycled. Power-cycling the hub
-> host re-triggers FEL boots only for boards that are already sitting in FEL, which is the "hub host
-> unreachable" recovery: it fired for all four boards then known within the hub host's 19 s boot on 2026-08-28
-> (hardware doc).
+> of the root until its watchdog reboots it ([Updating the NFS root](../netboot/update-root.md)) or its own port is
+> power-cycled. Power-cycling the hub host re-triggers FEL boots only for boards that are already sitting in FEL.

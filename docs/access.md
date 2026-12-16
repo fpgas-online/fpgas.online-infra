@@ -6,17 +6,12 @@
 
 Who can log in to the welland gateway (tweed, inventory host `fpgas.online`)
 and to the netbooted Pi fleet, with what, and which role and variable decide
-it. Everything on these pages is what `main` configures. It was deployed to tweed
-(`main` 4de0b24) and checked live on 2026-09-29:
+it.
 
-- a password-only login to tweed gets `Permission denied (publickey)`;
-- `ansible` (automation key), and `admin` and `tim` (GitHub keys), log in and
-  get `sudo -n` to root, and `carl` holds exactly his GitHub key;
-- the jump account refuses commands, and its `authorized_keys` holds only Tim's
-  and Carl's GitHub keys (the Launchpad lines are gone);
-- through `-J pi@tweed`, `pi@` and `root@` a board work with Tim's key, and
-  `ansible@` a board works with the automation key, including `sudo`;
-- the jump account's own key logs in to `pi@` a board.
+- tweed takes public keys only: a password-only login gets `Permission denied (publickey)`.
+- `ansible`, `admin` and the operators have `sudo` without a password.
+- The jump account runs no command except `ssh` and `ssh-keyscan`, and its own key logs in to `pi@` a board.
+- Through `-J pi@tweed`, an operator's key logs in to `pi@` and `root@` a board.
 
 No secrets are recorded here. The only private material involved is the
 `fpgas.online-ansible` automation key (vaulted as
