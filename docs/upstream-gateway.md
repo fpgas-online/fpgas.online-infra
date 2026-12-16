@@ -45,23 +45,81 @@ relies on it now) or **designed** (a design needs it and no code uses it).
 - [IPv6 and DNS](upstream-gateway/ipv6-dns.md): the gateway's address, the routed prefix, and the site's names.
 
 <a id="outbound-from-the-gateway"></a>
-- [Outbound, from the gateway](upstream-gateway/outbound.md): what the gateway fetches from the internet.
+- [Outbound, from the gateway and the Pis](upstream-gateway/outbound.md): what the gateway fetches from the internet,
+  what the Pis may reach, and the one way from the gateway to the fleet switches.
+
+- [Checking the upstream network](upstream-gateway/check.md): commands to run from outside and on the gateway, before
+  the first deploy and after it.
+
+## An example site
+
+The pages use one made-up site, called `example`, behind a router that somebody else manages. Replace each address
+with your own.
+
+| Thing | Example |
+|---|---|
+| Public IPv4 address, on the router | `198.51.100.20` |
+| The uplink has fixed addresses (`eth_uplink_static`) | `true` |
+| Gateway's uplink IPv4 address (`eth_uplink_static_address`) | `192.0.2.10` |
+| Length of that network (`eth_uplink_static_netmask`) | `24` |
+| Router's IPv4 address on that network (`eth_uplink_static_gateway`) | `192.0.2.1` |
+| Gateway's uplink IPv6 address, **with its length** (`eth_uplink_static_address6`) | `2001:db8:0:1::2/64` |
+| Router's IPv6 address on that network (`eth_uplink_static_gateway6`) | `2001:db8:0:1::1` |
+| DNS server for the gateway's own lookups (`eth_uplink_dns_server`) | `192.0.2.1` |
+| IPv6 prefix routed to the gateway | `2001:db8:0:2100::/56` |
+| The same prefix in the inventory (`pib_network6_base`) | `2001:db8:0:21` |
+| Gateway's address in that prefix, used by the site's name | `2001:db8:0:2100::1` |
+| Site's name | `example.fpgas.online` |
+| Gateway's own name, for operators | `gw.example.fpgas.online` |
+| A fleet switch's management address, on the network above the gateway | `192.0.2.50` |
+
+The router then does four things:
+
+1. It forwards ports on `198.51.100.20` to `192.0.2.10` ([Inbound IPv4](upstream-gateway/ipv4.md#inbound-ipv4)).
+2. It routes `2001:db8:0:2100::/56` to `2001:db8:0:1::2` ([IPv6](upstream-gateway/ipv6-dns.md#ipv6)).
+3. It lets the gateway and the Pis out to the internet ([Outbound](upstream-gateway/outbound.md)).
+4. It lets `192.0.2.10` reach each fleet switch's management address on udp 161, and nothing else from the gateway
+   into your network ([The fleet switches](upstream-gateway/outbound.md#the-fleet-switches)).
+
+The networks that the gateway reaches through its uplink must not use any address in `10.21.0.0/16`. The site uses that
+range for its Pis, it cannot be changed today
+([infra issue 362](https://github.com/fpgas-online/fpgas.online-infra/issues/362)), and the gateway trusts it.
+
+A gateway that is directly on the internet holds `198.51.100.20` on its own uplink. Point 1 is then not needed, but any
+firewall in front of it must still let the same ports in.
+
+<a id="the-uplink-counts-as-the-internet"></a>
+## The uplink counts as the internet
+
+The gateway's uplink is a link to one router, and the gateway treats everything beyond it as the internet. Treat the
+gateway the same way: as one more host on the internet, which may not open connections into your own network. The only
+exception is the gateway's SNMP to the fleet switches (point 4 above).
+
+| Rule | State |
+|---|---|
+| No private address crosses the uplink in the Pis' traffic, as sender or as destination. "Private" means every block that IANA's special-purpose address registries mark as not globally reachable, IPv4 and IPv6: `10.0.0.0/8`, `192.168.0.0/16`, `fc00::/7` and the others | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
+| The Pis cannot reach the fleet switches in any way, send email or reach public IRC servers. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
+| The gateway's own traffic (its web site, ssh to it, its downloads, its SNMP to the switches) is not limited by these rules | designed, with the two rows above |
+
+So a machine of yours with a private address cannot reach a Pi's forwarded port over IPv4 through the gateway, unless
+your router rewrites its source to a public address first ([Clients inside the site](upstream-gateway/ipv4.md#clients-inside-the-site)).
+The web site and the camera are the gateway's own services and are not affected.
 
 ## What the upstream is never asked for
 
 - The fleet's VLANs, DHCP, TFTP or NFS. They exist only between the gateway
   and the fleet switches.
-- Access to the fleet switches' management or PoE control. The gateway does
-  that.
+- Configuring the fleet switches or their PoE. The gateway does that over SNMP. The upstream only lets that through
+  ([The fleet switches](upstream-gateway/outbound.md#the-fleet-switches)).
 - Running any fpgas.online software, or holding any fpgas.online
   credential.
 
 ## Deploying from outside the site
 
 Ansible must be able to reach the gateway's ssh as the `ansible` account
-from wherever the operator runs it: by the gateway's public name, over IPv6
-or, once built, over IPv4 on port 2223. A site must not need an operator to
-be on the upstream network to deploy.
+from wherever the operator runs it: by the gateway's public name, over IPv6,
+or over IPv4 if the upstream forwards tcp 22 to the gateway ([Inbound IPv4](upstream-gateway/ipv4.md#inbound-ipv4)).
+A site must not need an operator to be on the upstream network to deploy.
 
 At welland the inventory reaches the gateway by its public name over IPv6 (`ansible_host:
 gw.welland.fpgas.online` in `host_vars/fpgas.online.yml`).
@@ -69,10 +127,5 @@ gw.welland.fpgas.online` in `host_vars/fpgas.online.yml`).
 <a id="checking-a-site-against-this-page"></a>
 ## Checking a site against these pages
 
-From a host outside the site, for each public name: `http` and `https`
-answer with the gateway's own certificate; a board's ssh port answers with
-the fleet's host key ([Inbound IPv4](upstream-gateway/ipv4.md#inbound-ipv4)); a camera page plays over an IPv4-only
-connection (the media port) and, where the site's gateway has a global IPv6 address, over an IPv6-only one
-([IPv6](upstream-gateway/ipv6-dns.md#ipv6)). From the gateway: package updates,
-the root file system pull and certificate renewal succeed ([Outbound](upstream-gateway/outbound.md)). From inside the
-site: the site name resolves and loads ([Clients inside the site](upstream-gateway/ipv4.md#clients-inside-the-site)).
+[Checking the upstream network](upstream-gateway/check.md) has the commands, from outside and on the gateway, and what
+each one shows.
