@@ -146,8 +146,8 @@
           {{ item.item.url }}{{ ' (as a proxy request)' if item.item.proxy else '' }}
           answered {{ item.status }} ({{ item.msg | default('') }}), not
           {{ apt_cache_refused_status }} "{{ apt_cache_refused_reason }}": the
-          cache fetches from hosts no remap names. Check ForceManaged in
-          /etc/apt-cacher-ng/zzz_override.conf.
+          cache fetches from hosts no remap names, or serves its report page.
+          Check ForceManaged and ReportPage in /etc/apt-cacher-ng/zzz_override.conf.
       loop: "{{ apt_cache_v_refused.results }}"
       loop_control:
         label: "{{ item.item.url }}"
@@ -181,6 +181,35 @@
           '{{ apt_cache_v_connect.stdout }}' (curl rc {{ apt_cache_v_connect.rc }}:
           {{ apt_cache_v_connect.stderr }}), not {{ apt_cache_refused_status }}.
           Check PassThroughPattern in /etc/apt-cacher-ng/zzz_override.conf.
+
+    - name: Find the cache's top-level entries
+      ansible.builtin.find:
+        paths: "{{ apt_cache_dir }}"
+        file_type: any
+        hidden: true
+      register: apt_cache_v_top
+
+    - name: Assert the cache holds entries of kept remaps only
+      ansible.builtin.assert:
+        that: apt_cache_v_unkept | length == 0
+        fail_msg: >-
+          {{ apt_cache_dir }} holds {{ apt_cache_v_unkept | join(', ') }}, which
+          no kept remap stores (apt_cache_kept_entries). The converge removes them.
+      vars:
+        apt_cache_v_unkept: >-
+          {{ apt_cache_v_top.files | map(attribute='path') | map('basename')
+             | reject('match', '_') | difference(apt_cache_kept_entries) | sort }}
+
+    - name: Read the daily maintenance cron switch
+      ansible.builtin.command: grep -x NO_CRON_RUN=1 /etc/default/apt-cacher-ng
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_cron
+
+    - name: Assert the daily maintenance cron job is off
+      ansible.builtin.assert:
+        that: apt_cache_v_cron.rc == 0
+        fail_msg: /etc/default/apt-cacher-ng does not set NO_CRON_RUN=1.
 
     - name: Check the nginx config is valid
       ansible.builtin.command: nginx -t
