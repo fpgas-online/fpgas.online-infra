@@ -227,6 +227,21 @@
       loop_control:
         label: "{{ item.item.key }}"
 
+    - name: Read the diversion of the package's acng.conf
+      ansible.builtin.command:
+        argv: [dpkg-divert, --list, "{{ apt_cache_conf_dir }}/acng.conf"]
+      changed_when: false
+      register: apt_cache_v_divert
+
+    - name: Assert the package's acng.conf is diverted
+      ansible.builtin.assert:
+        that: >-
+          apt_cache_v_divert.stdout_lines == ['local diversion of ' ~ apt_cache_conf_dir
+          ~ '/acng.conf to ' ~ apt_cache_package_conf_diverted]
+        fail_msg: >-
+          The package's acng.conf is not diverted to {{ apt_cache_package_conf_diverted }}
+          (dpkg-divert --list: {{ apt_cache_v_divert.stdout | default('') }}).
+
     # acng reads every *.conf of its configuration directory, in sorted
     # order (src/acfg.cc ReadConfigDirectory: ExpandFilePattern(confdir +
     # "/*.conf", sorted)); keys are matched without case (GetPropPtr,
