@@ -146,8 +146,8 @@
           {{ item.item.url }}{{ ' (as a proxy request)' if item.item.proxy else '' }}
           answered {{ item.status }} ({{ item.msg | default('') }}), not
           {{ apt_cache_refused_status }} "{{ apt_cache_refused_reason }}": the
-          cache fetches from hosts no remap names, or serves its report page.
-          Check ForceManaged and ReportPage in /etc/apt-cacher-ng/zzz_override.conf.
+          cache fetches from hosts no remap names. Check ForceManaged in
+          /etc/apt-cacher-ng/zzz_override.conf.
       loop: "{{ apt_cache_v_refused.results }}"
       loop_control:
         label: "{{ item.item.url }}"
@@ -200,16 +200,130 @@
           {{ apt_cache_v_top.files | map(attribute='path') | map('basename')
              | reject('match', '_') | difference(apt_cache_kept_entries) | sort }}
 
-    - name: Read the daily maintenance cron switch
-      ansible.builtin.command: grep -x NO_CRON_RUN=1 /etc/default/apt-cacher-ng
-      changed_when: false
+    # The report page's actions: refused without the credentials, and the
+    # daily expiration runs with them. Nothing here reads the credentials
+    # file; acngtool reads it itself, as the cron job does.
+    - name: Check the credentials file
+      ansible.builtin.stat:
+        path: "{{ apt_cache_admin_auth_file }}"
+        get_checksum: false
+      register: apt_cache_v_auth
+
+    - name: Assert the credentials file is root's and readable by acng's group only
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_auth.stat.exists
+          - apt_cache_v_auth.stat.pw_name == 'root'
+          - apt_cache_v_auth.stat.gr_name == apt_cache_group
+          - apt_cache_v_auth.stat.mode == '0640'
+        fail_msg: >-
+          {{ apt_cache_admin_auth_file }} is missing or not root:{{ apt_cache_group }}
+          0640 ({{ apt_cache_v_auth.stat.pw_name | default('-') }}:{{
+          apt_cache_v_auth.stat.gr_name | default('-') }} {{ apt_cache_v_auth.stat.mode | default('-') }}).
+
+    # The count first: it changes nothing. The other actions, some of which
+    # delete, are asked only after it has been refused.
+    - name: Ask for a report action without the credentials
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ apt_cache_port }}/acng-report.html?{{ apt_cache_report_actions[0] }}"
+        return_content: false
+        timeout: 60
       failed_when: false
+      register: apt_cache_v_action0
+
+    - name: Assert the report action is refused without the credentials
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_action0.status == apt_cache_admin_refused_status
+          - apt_cache_admin_refused_reason in apt_cache_v_action0.msg | default('')
+        fail_msg: >-
+          acng-report.html?{{ apt_cache_report_actions[0] }} answered
+          {{ apt_cache_v_action0.status }} ({{ apt_cache_v_action0.msg | default('') }}),
+          not {{ apt_cache_admin_refused_status }}: AdminAuth is not in force.
+
+    - name: Ask for every report action without the credentials, and one with wrong ones
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ apt_cache_port }}/acng-report.html?{{ item.action }}"
+        url_username: "{{ item.user | default(omit) }}"
+        url_password: "{{ item.password | default(omit) }}"
+        force_basic_auth: "{{ item.user is defined }}"
+        return_content: false
+        timeout: 60
+      failed_when: false
+      register: apt_cache_v_actions
+      loop: >-
+        {{ apt_cache_report_actions | map('community.general.dict_kv', 'action') | list
+           + [{'action': 'doExpire=Start', 'user': apt_cache_admin_user, 'password': 'not-the-password'}] }}
+      loop_control:
+        label: "{{ item.action }}{{ ' (wrong credentials)' if item.user is defined else '' }}"
+
+    - name: Assert every report action is refused
+      ansible.builtin.assert:
+        that:
+          - item.status == apt_cache_admin_refused_status
+          - apt_cache_admin_refused_reason in item.msg | default('')
+        fail_msg: >-
+          acng-report.html?{{ item.item.action }} answered {{ item.status }}
+          ({{ item.msg | default('') }}), not {{ apt_cache_admin_refused_status }}.
+      loop: "{{ apt_cache_v_actions.results }}"
+      loop_control:
+        label: "{{ item.item.action }}"
+
+    - name: Read the daily maintenance cron switch
+      ansible.builtin.command: grep -E '^[[:space:]]*NO_CRON_RUN=' /etc/default/apt-cacher-ng
+      changed_when: false
+      failed_when: apt_cache_v_cron.rc > 1
       register: apt_cache_v_cron
 
-    - name: Assert the daily maintenance cron job is off
+    - name: Assert the daily maintenance cron job is on
       ansible.builtin.assert:
-        that: apt_cache_v_cron.rc == 0
-        fail_msg: /etc/default/apt-cacher-ng does not set NO_CRON_RUN=1.
+        that: apt_cache_v_cron.rc == 1
+        fail_msg: "/etc/default/apt-cacher-ng sets {{ apt_cache_v_cron.stdout }}: the daily expiration does not run."
+
+    # The cron job's own command (/etc/cron.daily/apt-cacher-ng), with the
+    # cost check that may skip a daily run turned off, so expiration runs in
+    # full. acngtool reads the credentials from the configuration directory.
+    - name: Run expiration as the daily cron job does
+      ansible.builtin.command:
+        argv:
+          - "{{ apt_cache_acngtool }}"
+          - maint
+          - -c
+          - "{{ apt_cache_conf_dir }}"
+          - "SocketPath={{ apt_cache_socket }}"
+      environment:
+        ACNGREQ: "?doExpire=Start+Expiration&abortOnErrors=aOe&ignoreTradeOff=iTO"
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_expire
+
+    - name: Find the expiration's report
+      ansible.builtin.find:
+        paths: "{{ apt_cache_log_dir }}"
+        patterns: "maint_*.log.html"
+      register: apt_cache_v_maintlogs
+
+    - name: Read the expiration's report
+      ansible.builtin.slurp:
+        src: "{{ (apt_cache_v_maintlogs.files | sort(attribute='mtime') | last).path }}"
+      register: apt_cache_v_maintlog
+      when: apt_cache_v_maintlogs.files | length > 0
+
+    - name: Assert expiration ran to the end
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_expire.rc == 0
+          - apt_cache_v_maintlogs.files | length > 0
+          - "'Expiration' in apt_cache_v_report"
+          - "'Done.' in apt_cache_v_report"
+          - "'class=\"ERROR\"' not in apt_cache_v_report"
+        fail_msg: >-
+          acngtool maint (rc {{ apt_cache_v_expire.rc }}: {{ apt_cache_v_expire.stderr }})
+          did not run expiration to the end. Report:
+          {{ apt_cache_v_report | regex_replace('<[^>]*>', ' ') | truncate(3000) }}
+      vars:
+        apt_cache_v_report: >-
+          {{ (apt_cache_v_maintlog.content | b64decode) if apt_cache_v_maintlog.content is defined else '' }}
 
     - name: Check the nginx config is valid
       ansible.builtin.command: nginx -t
