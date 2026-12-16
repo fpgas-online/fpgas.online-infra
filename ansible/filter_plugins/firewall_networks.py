@@ -28,8 +28,9 @@ def firewall_with_ipv4_forms(networks):
 def firewall_switch_addresses(switches, switch, family, networks=()):
     """Every address and network of one family (4 or 6) that the inventory names for the fleet's switches: the
     management networks, then `mgmt_host` and `mgmt_host6` of each entry of `switches` and `host` of the older
-    `switch` block, in order, once each. A name that is not an address fails: the set must hold addresses, and a
-    name would be resolved once, at load."""
+    `switch` block, in order, once each, leaving out what another of them already covers (the set does not rely on
+    nft's auto-merge of overlapping elements). A name that is not an address fails: the set must hold addresses,
+    and a name would be resolved once, at load."""
     found = []
     for text in list(networks) + [e.get(k) for e in switches for k in ("mgmt_host", "mgmt_host6")] + [switch.get("host")]:
         if text is None:
@@ -41,7 +42,9 @@ def firewall_switch_addresses(switches, switch, family, networks=()):
         shown = str(network.network_address) if network.num_addresses == 1 else str(network)
         if network.version == int(family) and shown not in found:
             found.append(shown)
-    return found
+    networks = [ipaddress.ip_network(text) for text in found]
+    return [text for text, network in zip(found, networks)
+            if not any(other != network and network.subnet_of(other) for other in networks)]
 
 
 _RULE = re.compile(r"(?:(?P<family>ip6?) (?P<field>[sd])addr (?P<not>!= )?(?P<network>\S+)|meta nfproto (?P<proto>ipv[46]))"

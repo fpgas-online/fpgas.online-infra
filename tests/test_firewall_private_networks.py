@@ -706,8 +706,9 @@ def test_welland_as_its_host_vars_say():
                     assert _verdict(text, iif=iif, oif=uplink, saddr=board, daddr=public, dport=dport) == "reject"
 
 
-WELLAND4 = ["10.1.5.0/24", "10.1.5.23", "10.1.5.11", "10.21.0.200"]
-WELLAND6 = ["2404:e80:a137:105::/64", "2404:e80:a137:105::23", "2404:e80:a137:105::11"]
+# The switches' own addresses at welland are inside the management networks, so the sets hold the networks only.
+WELLAND4 = ["10.1.5.0/24", "10.21.0.200"]
+WELLAND6 = ["2404:e80:a137:105::/64"]
 
 
 @pytest.mark.parametrize("host_vars, form, switches4, switches6", [
