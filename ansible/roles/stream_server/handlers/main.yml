@@ -4,6 +4,13 @@
     name: nginx
     state: restarted
 
+- name: Restart nginx-rtmp
+  # Never reloaded (rtmp-server.conf.j2): the Pis connect again within seconds.
+  ansible.builtin.systemd:
+    name: nginx-rtmp
+    state: restarted
+    daemon_reload: true
+
 - name: Reload-systemd
   ansible.builtin.systemd:
     daemon_reload: true

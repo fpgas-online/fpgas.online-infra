@@ -53,13 +53,19 @@
     src: templates/pib.conf.j2
     dest: /etc/nginx/rtmp/pib.conf
     mode: "0644"
-  # A reload only gives NEW workers the new config: publishers stay attached
-  # to the old worker (and its old application settings) until they
-  # reconnect. See the WebRTC runbook's deploy ordering.
-  notify: Reload nginx
+  # A restart, never a reload: a reload would leave the publishers on the old
+  # worker, out of reach of mediamtx's pulls (rtmp-server.conf.j2).
+  notify: Restart nginx-rtmp
 
 - name: Install nginx streaming front configuration
   ansible.builtin.template:
     src: templates/live-hls.conf.j2
     dest: "/etc/nginx/includes/{{ conference_name }}-live-hls.conf"
     mode: "0644"
+
+- name: Run the RTMP server
+  ansible.builtin.systemd:
+    name: nginx-rtmp
+    enabled: true
+    state: started
+    daemon_reload: true

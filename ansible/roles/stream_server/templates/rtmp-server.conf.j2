@@ -1,0 +1,48 @@
+# {{ ansible_managed }}
+#
+# The RTMP server for the camera streams, as an nginx instance of its own
+# (nginx-rtmp.service), apart from the web nginx (infra issue 203).
+#
+# Why not in the web nginx: a reload starts new workers and leaves every
+# connection that is open on the old worker, which keeps running ("worker
+# process is shutting down") for as long as one is open. An RTMP publisher
+# never closes, so after a reload each Pi that was publishing stays on the
+# old worker, while every new connection, mediamtx's on-demand pull for
+# WebRTC included, goes to the new one. There the stream does not exist:
+# the pull gets no data and mediamtx gives up after
+# sourceOnDemandStartTimeout ("source of path 'cam/<host>' has timed out"),
+# so the board page falls back to HLS, which the old worker still writes.
+# Only Pis that reconnect after the reload can be watched over WebRTC. The
+# web nginx is reloaded by every certificate renewal and by deploys, so
+# that state was the normal one.
+#
+# This instance is never reloaded: nginx-rtmp.service has no ExecReload,
+# and a change of its configuration restarts it. The Pis' publishers
+# (fpgas-cam.service, Restart=always) connect again within seconds, to the
+# one worker that then serves every pull.
+
+user www-data;
+# One worker: with more, a pull served by a worker other than the
+# publisher's gets no data and no error (rtmp_auto_push's relays between
+# workers time out in their handshake, nginx-rtmp-module issue 849;
+# measured 2026-09-20 with 4 workers).
+worker_processes 1;
+pid /run/nginx-rtmp.pid;
+# To the journal of nginx-rtmp.service.
+error_log stderr;
+
+load_module modules/ngx_rtmp_module.so;
+
+events {
+    worker_connections 1024;
+}
+
+rtmp {
+  deny publish all;
+
+  server {
+    listen [::]:{{ stream_server_rtmp_port }};
+
+    include rtmp/*.conf;
+  }
+}
