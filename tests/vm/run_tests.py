@@ -21,7 +21,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import pi_network
+from tests.vm import apt_cache_check, pi_network
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.ssh_command import run_command
@@ -815,6 +815,10 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("ERROR: the pi user's password login failed -- the web terminal cannot log in.")
         rc = rc or 1
     pool.shutdown()
+    # The gateway's apt cache asked as a board asks it (tests/vm/apt_cache_check.py): every
+    # source the root uses fetches, a host no remap names and a CONNECT tunnel are refused.
+    if rc == 0 and not apt_cache_check.run(pi_shell(pi, pi_host, key_path, proxy)):
+        rc = 1
     # What only a test can provoke (tests/vm/pi_network.py): renewals, a
     # networkd restart, the gateway's DHCP down past the lease, the cable out.
     first_boot = None
