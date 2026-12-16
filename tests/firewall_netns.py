@@ -10,7 +10,8 @@ what each case saw. The other modes run inside one namespace, started by `run` t
 The gateway's interfaces carry the names the template expects. The uplink side stands for the router and
 everything beyond it: the internet (test-only stand-ins: 203.0.114.0/24 and 2a0f:fff0::/32, outside every
 special-purpose block), private networks, and the switches' management addresses, all as addresses of its own, with
-listeners on tcp 22, 25, 80, 443 and 6667. The local side holds a switch address on eth-local's side.
+listeners on tcp 22, 25, 80, 443 and 6667 and a UDP echo on port 5353. The local side holds a switch address on
+eth-local's side.
 """
 
 import json
@@ -23,6 +24,7 @@ import time
 from pathlib import Path
 
 PORTS = [22, 25, 80, 443, 6667]
+UDP_PORT = 5353
 NFT = os.environ.get("FIREWALL_NETNS_NFT", "nft")
 
 
@@ -118,6 +120,17 @@ def listen(ports: list[int], record: str) -> None:
         s.listen(64)
         s.setblocking(False)
         socks.append(s)
+    # UDP echoes, one per family, answering from the address each datagram came to (pktinfo): a connected client
+    # takes no answer from another of the uplink side's addresses
+    echo4 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    echo4.setsockopt(socket.IPPROTO_IP, socket.IP_PKTINFO, 1)
+    echo4.bind(("0.0.0.0", UDP_PORT))
+    echo6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    echo6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    echo6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
+    echo6.bind(("::", UDP_PORT))
+    for echo in (echo4, echo6):
+        echo.setblocking(False)
     print("ready", flush=True)
     held = []
     while True:
@@ -129,7 +142,33 @@ def listen(ports: list[int], record: str) -> None:
             held.append(conn)
             with open(record, "a") as f:
                 f.write(json.dumps([s.getsockname()[1], peer[0].removeprefix("::ffff:"), peer[1]]) + "\n")
+        for echo, level, kind in ((echo4, socket.IPPROTO_IP, socket.IP_PKTINFO),
+                                  (echo6, socket.IPPROTO_IPV6, socket.IPV6_PKTINFO)):
+            try:
+                data, ancillary, _, peer = echo.recvmsg(512, 256)
+            except BlockingIOError:
+                continue
+            echo.sendmsg([data], [(level, kind, info) for lvl, typ, info in ancillary if (lvl, typ) == (level, kind)],
+                         0, peer)
         time.sleep(0.01)
+
+
+def udp(host: str, port: int) -> None:
+    """Send a datagram and wait 3 s for the echo: answered, refused (an ICMP port unreachable came back) or timeout."""
+    family, _, _, _, target = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)[0]
+    s = socket.socket(family, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    s.connect(target)
+    start = time.monotonic()
+    try:
+        s.send(b"ping")
+        s.recv(512)
+        outcome = "answered"
+    except ConnectionRefusedError:
+        outcome = "refused"
+    except (TimeoutError, socket.timeout):
+        outcome = "timeout"
+    print(json.dumps({"outcome": outcome, "ms": round((time.monotonic() - start) * 1000)}), flush=True)
 
 
 def connect(host: str, port: int, source: str, hold: float) -> None:
@@ -211,8 +250,10 @@ def catch(family: str, source: str, seconds: float) -> None:
 
 
 def try_tcp(ns: str, host: str, port: int, source: str = "") -> dict:
+    """A TCP connection, or with source "udp" a UDP datagram, from `ns`; what came of it and which counters rose."""
     before = counters()
-    out = subprocess.run(me(ns, "connect", host, str(port), source, "0"), capture_output=True, text=True)
+    mode = ["udp", host, str(port)] if source == "udp" else ["connect", host, str(port), source, "0"]
+    out = subprocess.run(me(ns, *mode), capture_output=True, text=True)
     if out.returncode:
         raise SystemExit(f"connect in {ns} failed: {out.stdout}{out.stderr}")
     result = json.loads(out.stdout.splitlines()[-1])
@@ -285,6 +326,8 @@ if __name__ == "__main__":
         run(args[0])
     elif mode == "listen":
         listen([int(p) for p in args[1:]], args[0])
+    elif mode == "udp":
+        udp(args[0], int(args[1]))
     elif mode == "connect":
         connect(args[0], int(args[1]), args[2], float(args[3]))
     elif mode in ("icmp4", "icmp6"):

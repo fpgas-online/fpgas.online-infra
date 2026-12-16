@@ -13,7 +13,8 @@ These tests fail if, with welland's host_vars or the test inventory's, in either
   - a board cannot reach tcp 22, 80 or 443 of the internet, or a forwarded port is not reached from a public source;
   - a board reaches mail or IRC ports, a fleet switch (a listed address, any other address of the management
     networks, or a switch on eth-local's side), a unique-local or 10.x address beyond the uplink, or the router's
-    private link address; or such a refusal is slow or not counted;
+    private link address; or such a refusal is not at once (within a second) or not counted; a refused UDP
+    datagram is not answered by an ICMP error, or a board's UDP to the internet is not answered;
   - a private source beyond the uplink reaches a board's forwarded port;
   - the gateway's own connections to a private or a switch address stop working;
   - an ICMP error (IPv4 fragmentation needed, ICMPv6 packet too big) from the router's private link address about a
@@ -124,6 +125,10 @@ def _setup(site: str, tmp_path: Path) -> tuple[dict, dict]:
         (f"IPv4: a board to a 10.x address beyond the uplink {TEN}", "board", TEN, 22, ""),
         (f"IPv4: a board to the router's private link address {router4}", "board", router4, 22, ""),
         (f"IPv6: a board to a unique-local address beyond the uplink {ULA}", "board", ULA, 22, ""),
+        (f"IPv4: a board's UDP to a 10.x address beyond the uplink {TEN}", "board", TEN, 5353, "udp"),
+        (f"IPv6: a board's UDP to a unique-local address beyond the uplink {ULA}", "board", ULA, 5353, "udp"),
+        (f"IPv4: a board's UDP to the internet", "board", PUBLIC4, 5353, "udp"),
+        (f"IPv6: a board's UDP to the internet", "board", PUBLIC6, 5353, "udp"),
         ("IPv6: a board to a link-local address of the uplink side", "board", f"{LINK_LOCAL}%eth0", 22, ""),
         (f"IPv4: a private source {router4} to a board's forwarded port", "uplink", uplink4, int(forwarded), router4),
         (f"IPv6: a private source {ROUTER_ULA} to a board's forwarded port", "uplink", gateway6, int(forwarded),
@@ -161,6 +166,11 @@ def _setup(site: str, tmp_path: Path) -> tuple[dict, dict]:
 
 def _expected(name: str) -> tuple[str, str, str]:
     """(outcome with the rules, the counter that must rise or '', outcome of the control) for a case name."""
+    if "UDP to the internet" in name:
+        return "answered", "", "answered"
+    if "UDP to" in name:
+        # not TCP, so no reset: the ICMP error of a plain reject
+        return "refused", "boards_to_uplink:", "answered"
     if "to the internet, tcp 25" in name:
         return "refused", "boards_blocked: tcp dport { 25,", "connected"
     if "to the internet, tcp 6667" in name:
@@ -197,11 +207,7 @@ def test_real_packets_through_the_rules(tmp_path, site):
         ctl_outcome = "not forwarded" if ctl["outcome"] != "connected" and "link-local" in name else ctl["outcome"]
         if outcome != want:
             problems.append(f"{name}: {got} with the rules, wanted {want}")
-        # A refusal by TCP reset comes at once. One by ICMPv6 error (port unreachable) reaches the connecting
-        # program only about a second later, at TCP's second SYN: measured 1000-1035 ms for each such case, the
-        # same with the gateway's net.ipv6.icmp.ratelimit at 0. The cause is not known yet.
-        late = 1500 if name.startswith("IPv6") and "tcp 25" not in name and "tcp 6667" not in name else 1000
-        if want == "refused" and got["ms"] > late:
+        if want == "refused" and got["ms"] > 1000:
             problems.append(f"{name}: refused only after {got['ms']} ms")
         if want in ("refused", "timeout") and "link-local" not in name and not got["counted"]:
             problems.append(f"{name}: no counter of the boards' chains rose")
