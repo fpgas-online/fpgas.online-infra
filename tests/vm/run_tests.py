@@ -911,11 +911,11 @@ def git_ref(value):
 
 
 def package_overrides(site_ref, poe_ref):
-    """Ansible extra vars that install the site and poe from those refs (roles/site defaults). JSON, because the
-    values have spaces, which key=value would split on."""
+    """Ansible extra vars that install the site and poe from those refs (roles/site defaults, roles/site_venv). JSON,
+    because the poe value has spaces, which key=value would split on."""
     found = {}
     if site_ref:
-        found["site_package"] = f"fpgas-online-site @ {SITE_GIT}@{site_ref}"
+        found["site_version"] = site_ref
     if poe_ref:
         found["site_poe_package_override"] = f"fpgas-online-poe[cli] @ {POE_GIT}@{poe_ref}"
     return ["-e", json.dumps(found)] if found else []
@@ -932,8 +932,9 @@ def main():
                              "CI passes the image built from the same checkout")
     parser.add_argument("--keep-vm", action="store_true", help="Don't teardown on success")
     parser.add_argument("--site-ref", type=git_ref,
-                        help="Install the site from this branch, tag or commit of fpgas.online-site instead of main: "
-                             "for a change that needs a site change not merged yet")
+                        help="Install the site, and the packages its gateway-requirements.txt names, from this "
+                             "branch, tag or commit of fpgas.online-site instead of main (site_version): for a change "
+                             "that needs a site change not merged yet")
     parser.add_argument("--poe-ref", type=git_ref,
                         help="Install fpgas-online-poe from this branch, tag or commit instead of main (on top, "
                              "as site_poe_package_override does)")

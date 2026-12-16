@@ -20,15 +20,15 @@ site_place: ""
 site_place_short: ""
 site_contact_emails: []
 
-# pip requirement specs for the site and the PoE/switch package.  Override
-# site_package with `... .git@my-branch` to deploy a site branch for testing.
-site_package: "fpgas-online-site @ git+https://github.com/fpgas-online/fpgas.online-site.git"
-site_poe_package: "fpgas-online-poe[cli] @ git+https://github.com/fpgas-online/fpgas.online-poe.git"
-# The site package pins fpgas-online-poe to its main branch, so a poe branch
-# cannot be resolved alongside it.  To test one, set this to its spec; it is
-# installed on top afterwards with --no-deps (its dependencies must already
-# be satisfied by main's).  Undefined in production.
-# site_poe_package_override: "fpgas-online-poe[cli] @ git+https://github.com/fpgas-online/fpgas.online-poe.git@my-branch"
+# What of fpgas.online-site to install: a branch, a tag or a whole commit hash. Its gateway-requirements.txt names every other
+# package, each at the version that the site's tests ran with (roles/site_venv). Undefined in production, which is main.
+# site_version: my-branch
+# To test a branch of fpgas.online-poe in place of the commit in that file, for the site and the switch CLI alike, set this.
+# The packages that it needs must be in the file already, or the run stops at `pip check`. Undefined in production.
+# site_poe_package_override: "fpgas-online-poe @ git+https://github.com/fpgas-online/fpgas.online-poe.git@my-branch"
+
+# There from the beginning of a run of web.yml to its end (tasks/fpgas-online-site.yml).
+site_unfinished_file: /var/lib/fpgas-site-web-run-unfinished
 
 # Largest request body nginx accepts on the board-page upload endpoint
 # (/pibup/, the pibup Django app, which SFTPs the file into ~/Uploads on the

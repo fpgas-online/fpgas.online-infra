@@ -119,6 +119,8 @@
     state: present
     regexp: '^PI_PW = '
     line: "PI_PW = '{{ pi_pw | b64encode }}'"
+  notify:
+    - Restart django services
 
 - name: Sites's domain name
   ansible.builtin.lineinfile:
@@ -126,6 +128,8 @@
     state: present
     regexp: '^DOMAIN_NAME = '
     line: "DOMAIN_NAME = '{{ domain_name }}'"
+  notify:
+    - Restart django services
 
 # The fleet consumer's MQTT client id (site issue 258). The broker keeps the
 # consumer's session under that id, and a second client that connects with it
@@ -187,10 +191,11 @@
       'client_id': '{{ site_fleet_consumer_id.content | b64decode | trim }}'}
   when: fleet_broker | default(false)
   no_log: true
-  # the switch poller reads FLEET_MQTT too: without the login its records would be refused
+  # the switch poller and the pages read FLEET_MQTT too: without the login the poller's records would be refused
   notify:
-    - Restart fleet-consumer
+    - Restart django services
     - Restart switch-poller
+    - Restart fleet-consumer
 
 # The switch poller's topic site name, and the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
 # rule exist on per-port hosts only: roles/pxe, lease_events.yml).
@@ -335,6 +340,8 @@
     state: present
     regexp: '^STATIC_ROOT = '
     line: "STATIC_ROOT = '{{ static_dir }}'"
+  notify:
+    - Restart django services
 
 - name: Manage.py
   ansible.builtin.copy:
