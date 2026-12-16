@@ -11,11 +11,11 @@ the USB gadget log captured on their hub host.
 ## 1. Did it get an address?
 
 dnsmasq logs every DHCP exchange (`log-dhcp`) to the gateway's journal, and its lease file is
-`/var/lib/misc/dnsmasq.leases` (`roles/pxe/templates/dnsmasq-base.conf.j2`, fpgas.online-infra main). On the
+`/var/lib/misc/dnsmasq.leases` (`roles/pxe/templates/dnsmasq-base.conf.j2`). On the
 gateway, for the Pi on welland's switch 2, port 46:
 
 ```console
-$ # by the Pi's MAC (from Hosts and boards at welland): a Pi with no address has only its MAC
+$ # by the Pi's MAC (on its page under welland.fpgas.online/fleet/): a Pi with no address has only its MAC
 $ sudo journalctl -u dnsmasq --since -15min | grep -i dhcp | grep -i 88:a2:9e:45:85:77
 $ # or every DHCP line on the port's own interface (switch 2, port 46 is VLAN 2246, v2246)
 $ sudo journalctl -u dnsmasq --since -15min | grep -i dhcp | grep v2246
@@ -38,10 +38,8 @@ $ sudo journalctl -u dnsmasq --since -15min | grep -i tftp | grep 10.21.2.46
 
 A Pi 4 or 5 asks for `<serial>/start4.elf` and then, finding nothing, the same names without the prefix
 ([Where TFTP serves from](../netboot.md#where-tftp-serves-from)); those "not found" lines are normal. A Pi 5 (and a CM5)
-also asks for `kernel_2712.img` and, not finding it, fetches `kernel8.img`: that is what the ps1 gateway's log
-showed for a CM5 on 5 October 2026. The same files fetched again every two minutes or
-so means the Pi is rebooting in a loop: the kernel starts and something later fails. That was seen at ps1 on
-5 October 2026 ([The ps1 gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)).
+also asks for `kernel_2712.img` and, not finding it, fetches `kernel8.img`. The same files fetched again every two
+minutes or so means the Pi is rebooting in a loop: the kernel starts and something later fails.
 
 ## 3. The kernel's own log, over the network
 

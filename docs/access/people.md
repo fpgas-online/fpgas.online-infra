@@ -15,17 +15,17 @@ All the lists are in
 
 `operators` and `jump` only ever add keys, which is why the revoked lists
 exist. Keep an entry in a revoked list until every host has converged without
-the key. Imported lines carry a `# ssh-import-id <id>` comment (the format the
-old `ssh-import-id` runs used), and that comment is how `ssh_imports_revoked`
-finds an id's lines to delete. `fixpi` uses only `gh:` ids, so give operators
+the key. Imported lines carry a `# ssh-import-id <id>` comment. `ssh_imports_revoked`
+finds an id's lines to delete by that comment. `fixpi` uses only `gh:` ids, so give operators
 `gh:` ids.
+
 ## Converging the change
 
 Converge from any controller that reaches `gw.welland.fpgas.online` over IPv6: it is the inventory's
 `ansible_host` ([tweed](tweed.md)). tweed's host_vars hold vaulted values, so give Ansible
 the vault password as the README's Deploy section does
 (`ANSIBLE_VAULT_PASSWORD_FILE`, or `--vault-password-file`). Always the
-whole playbook, never a `--tags` subset (issue #157):
+whole playbook, never a `--tags` subset:
 
 ```bash
 export ANSIBLE_VAULT_PASSWORD_FILE=~/.config/fpgas-online/vault-pass
