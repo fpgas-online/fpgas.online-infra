@@ -12,7 +12,7 @@ lines 6 and 25).
 reads the `switches:` list from `/etc/fpgas/switches.yml` on the gateway, reads the switch's state over SNMP,
 and writes only the difference: it creates the VLANs, sets the trunk ports' memberships, sets each access
 port's VLAN, takes the access ports out of every other VLAN, and deletes per-port VLANs that are no longer wanted.
-Four rules bound what it can break (fpgas.online-poe `README.md`):
+Four rules bound what it can break:
 
 - It creates and deletes only VLANs **2101 to 2348**. In any other VLAN it only takes access ports out.
 - Taking a port out rewrites that VLAN's whole port list, trunk and uplink ports included, so it compares those
@@ -27,31 +27,29 @@ Four rules bound what it can break (fpgas.online-poe `README.md`):
 | 1 | Netgear GSM7252PS | 10.1.5.23 | 1 to 40 | port 47 to tweed's `eth-local`; port 50 to switch 2 |
 | 2 | Netgear S3300-52X-PoE+ | 10.1.5.11 | 1 to 48 | port 51 (`1/xg51`) to switch 1 |
 
-(`ansible/inventory/host_vars/fpgas.online.yml` in fpgas.online-infra, main, read 2026-10-07; cabling
-confirmed from the switches' own LLDP on 2026-08-22.)
+The inventory that the converge follows is `ansible/inventory/host_vars/fpgas.online.yml`. The
+cabling in the table was confirmed from the switches' own LLDP on 2026-08-22.
 
 Both are 52-port units. Both are managed over the house network's VLAN 5. On 9 October 2026 switch 2
 got it tagged over the trunk from switch 1 (its port 51) and its house uplink, port 52, had no link; while that is so,
 a fault on the trunk also cuts off switch 2's management. Which
 board is on which port is on the [Welland page](https://docs.fpgas.online/en/latest/sites/welland.html).
 
-The trunk ports differ from the design spec of 2026-08-14, which reserves ports 49-52 for trunks and sketches
-`gateway_trunk_port: 49`. The real cabling, confirmed from the switches' own LLDP on 2026-08-22, is tweed's `eth-local`
-into GSM 1/0/47 and GSM 1/0/50 into S3300 1/xg51. The spec's `access_ports: 48` on both switches is also not what
-shipped: switch 1 carries 40 access ports, switch 2 carries 48 (`host_vars/fpgas.online.yml`, main, read 2026-10-07).
+The design spec's example numbers (trunk port 49, 48 access ports on both switches) are not what is cabled. Use the
+table above.
 
 ## The normal way: the whole playbook
 
 The `switch_vlans` role of fpgas.online-infra installs the tool into `/opt/fpgas-switch/venv`, renders
 `/etc/fpgas/switches.yml` and runs the converge once per switch, with each switch's write community from the
 vault. It runs as part of a deploy of the welland gateway, which is always the whole playbook, scoped only
-with `--limit` (fpgas.online-infra issue #157 removed the tags on 2 October 2026):
+with `--limit`:
 
 ```console
 $ uv run ansible-playbook ansible/site.yml --limit fpgas.online
 ```
 
-[Deploying to a gateway](https://docs.fpgas.online/en/latest/setup/gateway.html#deploying) has the whole procedure (vault password, pinned root, what
+[Deploying to a gateway](../gateway/deploy.md) has the whole procedure (vault password, pinned root, what
 to check after).
 
 ## By hand, on the gateway
@@ -97,11 +95,12 @@ If switch 2 stops answering on 10.1.5.11 during a converge, suspect first that V
 trunk. The boards are in other VLANs on the same trunk, so they can keep working. Setting it right then needs a way into
 the switch that does not use VLAN 5 on that trunk.
 
-Two things look like faults and are not (the prototype runbook in fpgas.online-infra,
-`docs/superpowers/specs/2026-08-14-vlan-per-port-prototype-runbook.md`): the switches sometimes answer a VLAN
-write with `Error in packet` or `commitFailed` although it applied (the tool reads the switch and goes on when the
-write took effect), and a first converge is slow: each SNMP operation takes about two seconds, and the tool reads all VLANs again after
-every membership write. It prints each action once it is done.
+Two things look like faults and are not:
+
+- The switches sometimes answer a VLAN write with `Error in packet` or `commitFailed` although it applied. The tool
+  reads the switch and goes on when the write took effect.
+- A first converge is slow. Each SNMP operation takes about two seconds, and the tool reads all VLANs again after every
+  membership write. It prints each action once it is done.
 
 ## Afterwards
 

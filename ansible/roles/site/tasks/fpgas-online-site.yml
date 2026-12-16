@@ -1,43 +1,45 @@
 ---
-# Install the fpgas.online Django site and PoE switch management packages.
-# Replaces the per-app pip installs from the old carlfk/pici monorepo.
+# Install the fpgas.online Django site and the packages that its tests ran with (roles/site_venv). gunicorn, uvicorn and
+# channels-redis are among them, so they are here before the unit files in gunicorn.yml/uvicorn.yml/daphne.yml, and the first
+# start of gunicorn (uvicorn worker class) does not race the uvicorn install.
 
-- name: Install fpgas.online Django site
-  ansible.builtin.pip:
-    name:
-      - "{{ site_package }}"
-      - "{{ site_poe_package }}"
-    virtualenv: "{{ django_dir }}/venv"
-    state: forcereinstall
-  # a new wheel means new templates/code: the running gunicorn/daphne keep
-  # serving the old ones until restarted (fleet-consumer runs from the same
-  # venv; its handler no-ops on hosts without fleet_broker)
+# Restarts come at the end of the play. A run that fails before them leaves new packages or settings in files and the old ones
+# in the running services, and the next run finds nothing to change. So each run leaves this file until it is through
+# (web.yml's post_tasks remove it), and a run that finds it restarts the services.
+- name: Look for a run of the web tier that did not finish
+  ansible.builtin.stat:
+    path: "{{ site_unfinished_file }}"
+  register: site_unfinished
+
+- name: Note that this run has begun
+  ansible.builtin.copy:
+    content: "web.yml began here and has not finished: its next run restarts the site's services\n"
+    dest: "{{ site_unfinished_file }}"
+    mode: "0644"
+  changed_when: false
+
+- name: Install the fpgas.online Django site
+  ansible.builtin.include_role:
+    name: site_venv
+  vars:
+    site_venv_path: "{{ django_dir }}/venv"
+
+# A package that changed means new templates/code: the running gunicorn/daphne keep serving the old ones until restarted
+# (fleet-consumer and switch-poller run from the same venv; their handlers no-op on hosts without them).
+- name: Restart what runs from the site's virtualenv when a package changed, or the last run did not finish
+  ansible.builtin.debug:
+    msg: >-
+      packages: {{ site_venv_result.stdout_lines | default(['not run in check mode']) | last }};
+      last run: {{ 'not finished' if site_unfinished.stat.exists else 'finished' }}
+  changed_when: site_venv_result is changed or site_unfinished.stat.exists
   notify:
     - Restart django services
     - Restart fleet-consumer
     - Restart switch-poller
 
-- name: Install a PoE package branch on top (testing only, see defaults)
-  ansible.builtin.pip:
-    name: "{{ site_poe_package_override }}"
-    virtualenv: "{{ django_dir }}/venv"
-    state: forcereinstall
-    extra_args: --no-deps
-  when: site_poe_package_override is defined
-  notify:
-    - Restart django services
-    - Restart fleet-consumer
-    - Restart switch-poller
-
-# Servers + the Channels redis layer (pib.settings uses channels_redis, which
-# the site package does not declare). Installed here, before the unit files
-# in gunicorn.yml/uvicorn.yml/daphne.yml, so the first start of gunicorn
-# (uvicorn worker class) does not race the uvicorn install.
-- name: Install the app servers and channels-redis
-  ansible.builtin.pip:
-    name:
-      - gunicorn
-      - uvicorn
-      - daphne
-      - channels-redis
-    virtualenv: "{{ django_dir }}/venv"
+# site.yml installed it before the switches were set up; after web.yml alone it would keep an older fpgas.online-poe.
+- name: Keep the switch CLI at the site's commit of fpgas.online-poe
+  ansible.builtin.include_role:
+    name: switch_vlans
+    tasks_from: install_cli.yml
+  when: switches is defined

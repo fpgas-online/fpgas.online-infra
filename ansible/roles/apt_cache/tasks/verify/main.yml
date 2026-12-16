@@ -120,6 +120,354 @@
       loop_control:
         label: "{{ item.item }}"
 
+    # The other half: the cache fetches from nothing but those backends. A
+    # host that no remap names is refused before any connection to it, as a
+    # path under the cache and as a proxy request alike.
+    - name: Ask the cache for a host that no remap names
+      ansible.builtin.uri:
+        url: "{{ item.url if item.proxy else 'http://127.0.0.1:' ~ apt_cache_port ~ item.url }}"
+        return_content: false
+        timeout: 60
+      environment:
+        http_proxy: "{{ ('http://127.0.0.1:' ~ apt_cache_port) if item.proxy else '' }}"
+        no_proxy: ""
+      failed_when: false
+      register: apt_cache_v_refused
+      loop: "{{ apt_cache_refused_probes }}"
+      loop_control:
+        label: "{{ item.url }}"
+
+    - name: Assert the cache refuses every host that no remap names
+      ansible.builtin.assert:
+        that:
+          - item.status == apt_cache_refused_status
+          - apt_cache_refused_reason in item.msg | default('')
+        fail_msg: >-
+          {{ item.item.url }}{{ ' (as a proxy request)' if item.item.proxy else '' }}
+          answered {{ item.status }} ({{ item.msg | default('') }}), not
+          {{ apt_cache_refused_status }} "{{ apt_cache_refused_reason }}": the
+          cache fetches from hosts no remap names. Check ForceManaged in
+          /etc/apt-cacher-ng/zzz_override.conf.
+      loop: "{{ apt_cache_v_refused.results }}"
+      loop_control:
+        label: "{{ item.item.url }}"
+
+    # curl reports the proxy's answer to its CONNECT in %{http_connect}.
+    # (noqa: command-instead-of-module: uri cannot show the CONNECT answer.)
+    - name: Ask the cache for a CONNECT tunnel  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -m
+          - "60"
+          - -w
+          - "%{http_connect}"
+          - --proxytunnel
+          - -x
+          - "http://127.0.0.1:{{ apt_cache_port }}"
+          - "https://{{ apt_cache_refused_connect }}/"
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_connect
+
+    - name: Assert the cache refuses CONNECT tunnels
+      ansible.builtin.assert:
+        that: apt_cache_v_connect.stdout == apt_cache_refused_status | string
+        fail_msg: >-
+          CONNECT {{ apt_cache_refused_connect }} through the cache answered
+          '{{ apt_cache_v_connect.stdout }}' (curl rc {{ apt_cache_v_connect.rc }}:
+          {{ apt_cache_v_connect.stderr }}), not {{ apt_cache_refused_status }}.
+          Check PassThroughPattern in /etc/apt-cacher-ng/zzz_override.conf.
+
+    - name: Find the cache's top-level entries
+      ansible.builtin.find:
+        paths: "{{ apt_cache_dir }}"
+        file_type: any
+        hidden: true
+      register: apt_cache_v_top
+
+    - name: Assert the cache holds entries of kept remaps only
+      ansible.builtin.assert:
+        that: apt_cache_v_unkept | length == 0
+        fail_msg: >-
+          {{ apt_cache_dir }} holds {{ apt_cache_v_unkept | join(', ') }}, which
+          no kept remap stores (apt_cache_kept_entries). The converge removes them.
+      vars:
+        apt_cache_v_unkept: >-
+          {{ apt_cache_v_top.files | map(attribute='path') | map('basename')
+             | reject('match', '_') | difference(apt_cache_kept_entries) | sort }}
+
+    # The settings as acng parses them from its configuration directory:
+    # acngtool uses acng's own parser on the files the daemon reads. The
+    # daemon itself shows none of them on any page; the refusals above and
+    # the answers below are what it does with them.
+    - name: Read acng's settings
+      ansible.builtin.command:
+        argv:
+          - "{{ apt_cache_acngtool }}"
+          - -c
+          - "{{ apt_cache_conf_dir }}"
+          - printvar
+          - "{{ item.key }}"
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_settings
+      loop: "{{ apt_cache_settings | dict2items }}"
+
+    - name: Assert acng's settings
+      ansible.builtin.assert:
+        that: item.rc == 0 and item.stdout == item.item.value | string
+        fail_msg: >-
+          acng's {{ item.item.key }} is "{{ item.stdout }}" (rc {{ item.rc }}), not
+          "{{ item.item.value }}".
+      loop: "{{ apt_cache_v_settings.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+
+    - name: Read the diversion of the package's acng.conf
+      ansible.builtin.command:
+        argv: [dpkg-divert, --list, "{{ apt_cache_conf_dir }}/acng.conf"]
+      changed_when: false
+      register: apt_cache_v_divert
+
+    - name: Assert the package's acng.conf is diverted
+      ansible.builtin.assert:
+        that: >-
+          apt_cache_v_divert.stdout_lines == ['local diversion of ' ~ apt_cache_conf_dir
+          ~ '/acng.conf to ' ~ apt_cache_package_conf_diverted]
+        fail_msg: >-
+          The package's acng.conf is not diverted to {{ apt_cache_package_conf_diverted }}
+          (dpkg-divert --list: {{ apt_cache_v_divert.stdout | default('') }}).
+
+    - name: Check the package's acng.conf
+      ansible.builtin.stat:
+        path: "{{ apt_cache_package_conf_diverted }}"
+        checksum_algorithm: sha256
+      register: apt_cache_v_pkgconf
+
+    - name: Assert the package's acng.conf is the one the role's template was made from
+      ansible.builtin.assert:
+        that: apt_cache_v_pkgconf.stat.checksum | default('') == apt_cache_package_conf_sha256
+        fail_msg: >-
+          The package's acng.conf ({{ apt_cache_package_conf_diverted }}, sha256
+          {{ apt_cache_v_pkgconf.stat.checksum | default('missing') }}) is not the one
+          templates/acng.conf.j2 was made from (sha256 {{ apt_cache_package_conf_sha256 }}):
+          the package changed its settings. Update the template from the new file, and
+          apt_cache_package_conf_sha256 with it.
+
+    # unattended-upgrades holds back an upgrade that changes a conffile whose
+    # file on disk differs from dpkg's record, and it does not follow
+    # diversions: /etc/apt-cacher-ng/acng.conf is the role's file. Only
+    # DPkg::Options --force-confold (or --force-confnew) makes it skip that
+    # check. That option applies to every package, so the role does not set
+    # it; verify says so instead.
+    - name: Check whether unattended-upgrades is installed
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, "-f=${Status}", unattended-upgrades]
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_uu
+
+    # Only the DPkg::Options subtree: a full dump could show a proxy's credentials in -v output.
+    - name: Read apt's configuration
+      ansible.builtin.command:
+        argv: [apt-config, dump, DPkg::Options]
+      changed_when: false
+      register: apt_cache_v_aptconfig
+      when: apt_cache_v_uu.stdout == 'install ok installed'
+
+    - name: Assert unattended-upgrades does not hold apt-cacher-ng's upgrades back
+      ansible.builtin.assert:
+        that: >-
+          apt_cache_v_aptconfig.stdout_lines
+          | select('match', '(?i)^dpkg::options:: "--force-conf(old|new)";$') | list | length > 0
+        fail_msg: >-
+          unattended-upgrades is installed and apt's DPkg::Options have no --force-confold:
+          because the package's acng.conf is diverted and the role's file is in its place,
+          unattended-upgrades would hold back every apt-cacher-ng upgrade that changes
+          acng.conf, security updates included. Add --force-confold to DPkg::Options or
+          remove unattended-upgrades.
+      when: apt_cache_v_uu.stdout == 'install ok installed'
+
+    # acng reads every *.conf of its configuration directory, in sorted
+    # order (src/acfg.cc ReadConfigDirectory: ExpandFilePattern(confdir +
+    # "/*.conf", sorted)); keys are matched without case (GetPropPtr,
+    # strcasecmp) and end at the first ':' or '=' (ParseOptionLine); text
+    # after '#' is a comment. A later AdminAuth line would replace ours, and
+    # a Remap- line anywhere adds a remap. grep prints file names and
+    # remap names only, never a value.
+    - name: Find acng's configuration files
+      ansible.builtin.find:
+        paths: "{{ apt_cache_conf_dir }}"
+        patterns: "*.conf"
+        # acng's glob reads a symlinked *.conf too.
+        file_type: any
+      register: apt_cache_v_conffiles
+
+    - name: Find the configuration files that set AdminAuth
+      ansible.builtin.command:
+        argv: "{{ ['grep', '-l', '-i', '-E', '^[[:space:]]*AdminAuth[[:space:]]*[:=]']
+                  + (apt_cache_v_conffiles.files | map(attribute='path') | sort) }}"
+      changed_when: false
+      failed_when: apt_cache_v_adminauth.rc > 1
+      register: apt_cache_v_adminauth
+
+    - name: Assert only the credentials file sets AdminAuth
+      ansible.builtin.assert:
+        that: apt_cache_v_adminauth.stdout_lines == [apt_cache_admin_auth_file]
+        fail_msg: >-
+          AdminAuth is set in {{ apt_cache_v_adminauth.stdout_lines | join(', ') or 'no file' }};
+          only {{ apt_cache_admin_auth_file }} may set it.
+
+    - name: Find the remaps acng's configuration names
+      ansible.builtin.command:
+        argv: "{{ ['grep', '-h', '-o', '-i', '-E', '^[[:space:]]*Remap-[^:=[:space:]]+']
+                  + (apt_cache_v_conffiles.files | map(attribute='path') | sort) }}"
+      changed_when: false
+      register: apt_cache_v_remaplines
+
+    - name: Assert acng's configuration names only the kept remaps
+      ansible.builtin.assert:
+        that: apt_cache_v_remapnames | difference(apt_cache_kept_entries) | length == 0
+        fail_msg: >-
+          acng's configuration names the remaps {{ apt_cache_v_remapnames | difference(apt_cache_kept_entries)
+          | join(', ') }}, which are not kept ({{ apt_cache_kept_entries | join(', ') }}).
+      vars:
+        apt_cache_v_remapnames: >-
+          {{ apt_cache_v_remaplines.stdout_lines | map('trim') | map('regex_replace', '^remap-', '', ignorecase=True) | unique | list }}
+
+    - name: Check the credentials file
+      ansible.builtin.stat:
+        path: "{{ apt_cache_admin_auth_file }}"
+        get_checksum: false
+      register: apt_cache_v_auth
+
+    - name: Assert the credentials file is root's and readable by acng's group only
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_auth.stat.exists
+          - apt_cache_v_auth.stat.pw_name == 'root'
+          - apt_cache_v_auth.stat.gr_name == apt_cache_group
+          - apt_cache_v_auth.stat.mode == '0640'
+        fail_msg: >-
+          {{ apt_cache_admin_auth_file }} is missing or not root:{{ apt_cache_group }}
+          0640 ({{ apt_cache_v_auth.stat.pw_name | default('-') }}:{{
+          apt_cache_v_auth.stat.gr_name | default('-') }} {{ apt_cache_v_auth.stat.mode | default('-') }}).
+
+    # The count of the report page (apt_cache_report_check) changes nothing
+    # and fetches nothing: it reads acng's own logs.
+    - name: Ask for the report page's count without the credentials
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ apt_cache_port }}/acng-report.html?{{ apt_cache_report_check }}"
+        return_content: false
+        timeout: 60
+      failed_when: false
+      register: apt_cache_v_count
+
+    - name: Assert the count is refused without the credentials
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_count.status == apt_cache_admin_refused_status
+          - apt_cache_admin_refused_reason in apt_cache_v_count.msg | default('')
+        fail_msg: >-
+          acng-report.html?{{ apt_cache_report_check }} answered
+          {{ apt_cache_v_count.status }} ({{ apt_cache_v_count.msg | default('') }}),
+          not {{ apt_cache_admin_refused_status }}: AdminAuth is not in force.
+
+    # The same count with the credentials, sent the way the daily cron job
+    # sends its request: acngtool reads them from the configuration directory
+    # and succeeds only on a 200 answer. Nothing here reads the file.
+    - name: Ask for the report page's count with the credentials
+      ansible.builtin.command:
+        argv:
+          - "{{ apt_cache_acngtool }}"
+          - maint
+          - -c
+          - "{{ apt_cache_conf_dir }}"
+          - "SocketPath={{ apt_cache_socket }}"
+      environment:
+        ACNGREQ: "?{{ apt_cache_report_check }}"
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_authcount
+
+    - name: Assert the count answers with the credentials
+      ansible.builtin.assert:
+        that: apt_cache_v_authcount.rc == 0
+        fail_msg: >-
+          acngtool's count with the credentials failed (rc {{ apt_cache_v_authcount.rc }}:
+          {{ apt_cache_v_authcount.stderr }}): the daily expiration cannot run either.
+
+    - name: Check the daily maintenance cron job
+      ansible.builtin.stat:
+        path: "{{ apt_cache_cron_job }}"
+        get_checksum: false
+      register: apt_cache_v_cronjob
+
+    - name: Read the daily maintenance cron switch
+      ansible.builtin.command: grep -E '^[[:space:]]*NO_CRON_RUN=' /etc/default/apt-cacher-ng
+      changed_when: false
+      failed_when: apt_cache_v_cron.rc > 1
+      register: apt_cache_v_cron
+
+    - name: Assert the daily maintenance cron job is on
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_cronjob.stat.exists and apt_cache_v_cronjob.stat.executable
+          - apt_cache_v_cron.rc == 1
+        fail_msg: >-
+          {{ apt_cache_cron_job }} is missing or not executable, or
+          /etc/default/apt-cacher-ng sets {{ apt_cache_v_cron.stdout }}: the daily expiration does not run.
+
+    # acng writes each maintenance run's report to <LogDir>/maint_<time>.log.html,
+    # and expiration deletes the older ones. Only a run since the credentials
+    # were made is judged: earlier runs predate this configuration. A fresh
+    # gateway has none yet; that passes, with a note.
+    - name: Find the last maintenance run's report
+      ansible.builtin.find:
+        paths: "{{ apt_cache_log_dir }}"
+        patterns: "maint_*.log.html"
+      register: apt_cache_v_maintlogs
+
+    - name: Read the last maintenance run's report
+      ansible.builtin.slurp:
+        src: "{{ apt_cache_v_lastlog.path }}"
+      register: apt_cache_v_maintlog
+      when: apt_cache_v_lastlog.mtime | default(0) > apt_cache_v_auth.stat.mtime
+      vars:
+        apt_cache_v_lastlog: "{{ apt_cache_v_maintlogs.files | sort(attribute='mtime') | last | default({}) }}"
+
+    - name: Note that no maintenance run has happened since the credentials were made
+      ansible.builtin.debug:
+        msg: >-
+          No maintenance report in {{ apt_cache_log_dir }} is newer than the
+          credentials file: the daily cron job has not run since. Nothing to judge.
+      when: apt_cache_v_maintlog.content is not defined
+
+    # The report names the cache files the run fetched or failed on, by
+    # their path in the cache (<remap>/...), and a URL only when it fetched
+    # from a stored or guessed address instead of a remap's backend.
+    - name: Assert the last maintenance run fetched only through kept remaps
+      ansible.builtin.assert:
+        that:
+          - apt_cache_v_paths | map('split', '/') | map('first') | difference(apt_cache_kept_entries) | length == 0
+          - apt_cache_v_urls | length == 0
+        fail_msg: >-
+          The last maintenance run ({{ (apt_cache_v_maintlogs.files | sort(attribute='mtime') | last).path }})
+          named cache paths {{ apt_cache_v_paths | unique | join(', ') }} and addresses
+          {{ apt_cache_v_urls | join(', ') }}; only paths under kept remaps ({{ apt_cache_kept_entries | join(', ') }})
+          and no addresses are expected.
+      when: apt_cache_v_maintlog.content is defined
+      vars:
+        apt_cache_v_text: "{{ apt_cache_v_maintlog.content | b64decode | regex_replace('<[^>]*>', ' ') }}"
+        apt_cache_v_paths: >-
+          {{ apt_cache_v_text | regex_findall('(?:Checking/Updating|Downloading|Error downloading|Checking) ([^\s/]+/\S+?)(?::|\.\.\.|\s)') }}
+        apt_cache_v_urls: >-
+          {{ apt_cache_v_text | regex_findall('https?://\S+') | reject('search', '/' ~ apt_cache_report_page ~ '$') | list }}
+
     - name: Check the nginx config is valid
       ansible.builtin.command: nginx -t
       changed_when: false
@@ -194,3 +542,19 @@
         apt_cache_v_bypass: >-
           {{ apt_cache_v_sources.stdout | regex_findall('[a-z][a-z0-9+.-]*://[^\s\]]+')
              | reject('match', (apt_cache_url | regex_escape) ~ '/') | list }}
+
+    # The cache answers only the paths of its remaps: a source under any
+    # other path fails `apt-get update` on every board.
+    - name: Assert every NFS root source is under a path the cache serves
+      ansible.builtin.assert:
+        that: apt_cache_v_unserved | length == 0
+        fail_msg: >-
+          These apt sources in {{ nfs_root }}/root name paths under
+          {{ apt_cache_url }} that no remap serves, so `apt-get update` on a
+          board fails for them: {{ apt_cache_v_unserved | join(', ') }}. Add
+          a remap (apt_cache_remaps) for each.
+      vars:
+        apt_cache_v_served: "{{ (apt_cache_remaps | map(attribute='path') | list) + apt_cache_stock_paths }}"
+        apt_cache_v_unserved: >-
+          {{ apt_cache_v_sources.stdout | regex_findall((apt_cache_url | regex_escape) ~ '(/[^\s/\]]*)')
+             | reject('in', apt_cache_v_served) | unique | list }}

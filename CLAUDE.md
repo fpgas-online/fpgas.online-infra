@@ -44,7 +44,7 @@ the pre-provisioned NFS root.
 
 The infra repo does NOT embed application source code. Instead, roles install packages
 from other repos:
-- `site` role: `pip install fpgas-online-site fpgas-online-poe[cli]`
+- `site` role: `fpgas-online-site`, and the packages in its `gateway-requirements.txt`, `fpgas-online-poe` among them (role `site_venv`)
 - `onpi` role: `apt install fpgas-online-setup-pi` (baked into the CI image)
 - `cam_pi` role: `apt install fpgas-online-cam` (baked into the CI image)
 - `fpgas_apt` role: Adds the fpgas.online apt repository (baked into the CI image)
@@ -57,13 +57,13 @@ from other repos:
    The schedule asks for hourly but GitHub starts it about every 4-6 hours;
    the first scheduled run once the base stage is a day old rebuilds from
    the RasPiOS download
-2. `site.yml` runs `nbp`/`uhubctl`/`pig` plays against the server via SSH;
+2. `site.yml` runs the `nbp` and `pig` plays against the server via SSH;
    the `img` role pulls+extracts the image and `fixpi` applies the site layer
 3. `verify-server.yml` checks the x86 setup (TFTP, NFS, dnsmasq, NFS root packages/config)
 4. Pis PXE boot from the fully-provisioned server
 5. `verify-pi.yml` checks running Pis (NFS mount, overlayfs, services, packages)
 
-**Deploys run whole playbooks** (issue #157):
+**Deploys run whole playbooks**:
 
 - A deploy or a verification runs the whole playbook -- `site.yml` (or
   `web.yml`), `verify-server.yml`, `verify-pi.yml` -- never with `--tags`
@@ -81,7 +81,7 @@ from other repos:
 
 ### Key Files
 
-- `ansible/site.yml` -- Main playbook with host groups: nbp (server), uhubctl, pig (web), pi
+- `ansible/site.yml` -- Main playbook with host groups: nbp (server), uhubctl (no host), pig (web)
 - `ansible/web.yml` -- Web tier play (site, wssh, stream_server, ttsite); imported by site.yml, runnable alone
 - `ansible/verify-server.yml` -- Server-side verification (TFTP, NFS, packages, config)
 - `ansible/verify-pi.yml` -- Pi-side verification (boot, overlayfs, services) — same for test and production

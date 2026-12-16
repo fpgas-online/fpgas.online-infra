@@ -3,6 +3,88 @@
 
 flush ruleset
 
+{# The boards' side of the rule of issue #371, the same in both forms. #}
+{% macro board_chains(boards4, boards6, management) %}
+  # Refusing at once: TCP with a reset, anything else with ICMP port
+  # unreachable. A TCP connection refused by an ICMPv6 error ended only at
+  # its second SYN, a second later (tests/test_firewall_netns.py); a reset
+  # ends it at once. Reached with goto from each refusal, which keeps its
+  # own counter.
+  chain boards_refuse {
+    meta l4proto tcp reject with tcp reset;
+    reject;
+  }
+
+  # The uplink counts as the internet (issue #371, README.md): no private
+  # address crosses it in the boards' traffic, neither as sender nor as
+  # destination. Only in the forward path: the gateway's own traffic (input,
+  # output) is not affected. Checked before masquerade, on the boards' own
+  # addresses. A private destination is refused at once (boards_refuse), so
+  # a program does not wait; anything else is dropped.
+  chain boards_to_uplink {
+    ip saddr != {{ boards4 }} counter drop;
+{% if boards6 %}
+    ip6 saddr != {{ boards6 }} counter drop;
+{% endif %}
+{% if not boards6 %}
+    meta nfproto ipv6 counter drop;
+{% endif %}
+{% for network in firewall_private_exceptions | firewall_with_ipv4_forms %}
+    {{ 'ip6' if ':' in network else 'ip' }} daddr {{ network }} return;
+{% endfor %}
+{% for network in firewall_private_networks | firewall_with_ipv4_forms %}
+    {{ 'ip6' if ':' in network else 'ip' }} daddr {{ network }} counter goto boards_refuse;
+{% endfor %}
+  }
+
+  # The other way, after DNAT: only to a board's own address, and never from
+  # a private source.
+  chain uplink_to_boards {
+    ip daddr != {{ boards4 }} counter drop;
+{% if boards6 %}
+    ip6 daddr != {{ boards6 }} counter drop;
+{% endif %}
+{% if not boards6 %}
+    meta nfproto ipv6 counter drop;
+{% endif %}
+{% for network in firewall_private_exceptions | firewall_with_ipv4_forms %}
+    {{ 'ip6' if ':' in network else 'ip' }} saddr {{ network }} return;
+{% endfor %}
+{% for network in firewall_private_networks | firewall_with_ipv4_forms %}
+    {{ 'ip6' if ':' in network else 'ip' }} saddr {{ network }} counter drop;
+{% endfor %}
+  }
+
+  # Tim's block list (README.md): from the boards' networks, whatever the
+  # output interface, nothing to a fleet switch, no mail, no IRC. Each kind is
+  # logged at most {{ firewall_board_log_rate }} and refused at once with a counter.
+  # The switches: every address the inventory names for one, both families,
+  # and the whole of their management networks (switch_management_networks).
+  # That is the one network above the gateway the rules name, on Tim's
+  # explicit word for the switches; it sits beside the principle that the
+  # gateway does not list the site's networks. Do not remove it.
+{% for family, type in (('4', 'ipv4_addr'), ('6', 'ipv6_addr')) %}
+  set fleet_switches{{ family }} {
+    type {{ type }};
+    flags interval;
+    auto-merge;
+{% set addresses = (switches | default([])) | firewall_switch_addresses(switch | default({}), family | int, management) %}
+{% if addresses %}
+    elements = { {{ addresses | join(', ') }} };
+{% endif %}
+  }
+{% endfor %}
+  chain boards_blocked {
+    ip daddr @fleet_switches4 limit rate {{ firewall_board_log_rate }} log prefix "fpgas-board-switch ";
+    ip daddr @fleet_switches4 counter goto boards_refuse;
+    ip6 daddr @fleet_switches6 limit rate {{ firewall_board_log_rate }} log prefix "fpgas-board-switch ";
+    ip6 daddr @fleet_switches6 counter goto boards_refuse;
+{% for block in firewall_board_blocked_ports %}
+    tcp dport { {{ block.ports | join(', ') }} } limit rate {{ firewall_board_log_rate }} log prefix "fpgas-board-{{ block.kind }} ";
+    tcp dport { {{ block.ports | join(', ') }} } counter reject with tcp reset;
+{% endfor %}
+  }
+{% endmacro %}
 {% if switches is defined %}
 # --- Per-port VLAN model (Task 10): hosts with `switches:` defined get
 # forward-default-drop with v* <-> v* (Pi to Pi) isolation, per-port DNAT
@@ -60,9 +142,19 @@ table inet filter {
   chain custom_rules {
       }
 
+{# switch_management_networks is required here: an undefined one fails the render (tasks/main.yml says why) #}
+{{ board_chains(pib_network ~ '.0.0/16', (pib_network6_base ~ '00::/56') if pib_network6_base is defined else '',
+                switch_management_networks) }}
   chain forward {
     type filter hook forward priority 0; policy drop;
     ct state established,related counter accept;
+    # Right after the replies of existing connections: those, and the ICMP
+    # errors about them (related), pass whatever their address, so an error
+    # from the router's private link address still reaches a board. Before
+    # every other accept, `ct status dnat` included.
+    iifname { "{{ eth_local }}", "v*" } oifname "{{ eth_uplink }}" jump boards_to_uplink;
+    iifname "{{ eth_uplink }}" oifname { "{{ eth_local }}", "v*" } jump uplink_to_boards;
+    iifname { "{{ eth_local }}", "v*" } jump boards_blocked;
     ct status dnat counter accept;
     iifname "v*" oifname "{{ eth_uplink }}" counter accept;
     iifname "{{ eth_local }}" oifname "{{ eth_uplink }}" counter accept;
@@ -71,6 +163,25 @@ table inet filter {
 
   chain output {
     type filter hook output priority 0;
+    meta skuid {{ firewall_web_terminal_user.uid }} jump web_terminal;
+  }
+
+  # The web terminal's service (roles/wssh, user wssh, created by this role,
+  # by its uid):
+  # answers to nginx on loopback, the boards' ssh port, and nothing else.
+  chain web_terminal {
+    oif "lo" ct state established counter accept;
+    oif "lo" counter goto web_terminal_refuse;
+    # The boards by address, from the same map as the DNAT below and roles/pxe's per-port ranges.
+    ip daddr { {% for e in switches | port_vlan_map(pib_network, pib_network6_base) %}{{ e.ip4 }}{{ ", " if not loop.last }}{% endfor %} } tcp dport 22 counter accept;
+    counter goto web_terminal_refuse;
+  }
+
+  # A refused connection ends at once: TCP gets a reset, in both families (an ICMPv6 error
+  # ends a TCP connect only at its second SYN, about a second later); anything else an ICMP error.
+  chain web_terminal_refuse {
+    meta l4proto tcp reject with tcp reset;
+    reject;
   }
 
 }
@@ -156,13 +267,41 @@ table inet filter {
   chain custom_rules {
       }
 
+{{ board_chains(eth_local_address ~ '/' ~ eth_local_netmask, '', switch_management_networks | default([])) }}
   chain forward {
     type filter hook forward priority 0; policy accept;
+    ct state established,related counter accept;
+    # As in the per-port form, right after the replies.
+    iifname "{{ eth_local }}" oifname "{{ eth_uplink }}" jump boards_to_uplink;
+    iifname "{{ eth_uplink }}" oifname "{{ eth_local }}" jump uplink_to_boards;
+    iifname "{{ eth_local }}" jump boards_blocked;
+    # The rest, the boards' way to the internet included, is the policy's.
         # tcp dport { 1234, 4321 } log prefix "forward " accept;
   }
 
   chain output {
     type filter hook output priority 0;
+    meta skuid {{ firewall_web_terminal_user.uid }} jump web_terminal;
+  }
+
+  # The web terminal's service (roles/wssh, user wssh, created by this role,
+  # by its uid):
+  # answers to nginx on loopback, the boards' ssh port, and nothing else.
+  chain web_terminal {
+    oif "lo" ct state established counter accept;
+    oif "lo" counter goto web_terminal_refuse;
+    # The boards by address, as the DNAT below and roles/pxe's dhcp-host lines give them.
+{% if switch.nos %}
+    ip daddr { {% for pi in switch.nos %}{{ pib_network }}.{{ 100 + pi.port }}{{ ", " if not loop.last }}{% endfor %} } tcp dport 22 counter accept;
+{% endif %}
+    counter goto web_terminal_refuse;
+  }
+
+  # A refused connection ends at once: TCP gets a reset, in both families (an ICMPv6 error
+  # ends a TCP connect only at its second SYN, about a second later); anything else an ICMP error.
+  chain web_terminal_refuse {
+    meta l4proto tcp reject with tcp reset;
+    reject;
   }
 
 }
@@ -176,10 +315,6 @@ table ip nat {
 
       chain prerouting {
             type nat hook prerouting priority -100; policy accept;
-
-            # Netgear PoE switch:
-            ip daddr {{ eth_uplink_static_address }} tcp dport { 20080 } dnat to {{ pib_network }}.200:80
-            ip daddr {{ eth_uplink_static_address }} tcp dport { 10162 } dnat to {{ pib_network }}.200:10162
 
 # pattern:  x.y.z.o port p: op
 # # 10.21.0.171:80 gets 171 80

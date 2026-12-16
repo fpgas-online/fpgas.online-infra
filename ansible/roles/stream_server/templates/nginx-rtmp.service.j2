@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+#
+# The RTMP server for the camera streams: an nginx instance of its own, apart
+# from the web nginx (rtmp-server.conf explains why, infra issue 203). No
+# ExecReload on purpose: a reload would leave every connected camera on the
+# old worker, where mediamtx's pulls cannot reach it. Restart it instead; the
+# Pis connect again within seconds.
+
+[Unit]
+Description=nginx RTMP server for the camera streams
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/nginx/rtmp-server.conf -g "daemon off;"
+ExecStart=/usr/sbin/nginx -c /etc/nginx/rtmp-server.conf -g "daemon off;"
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

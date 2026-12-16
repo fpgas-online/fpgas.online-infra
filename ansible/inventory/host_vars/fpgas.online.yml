@@ -100,6 +100,7 @@ switches:
   - index: 1                      # GSM7252PS-s2 — HEAD (tweed eth-local trunks here)
     model: gsm7252ps
     mgmt_host: "10.1.5.23"
+    mgmt_host6: "2404:e80:a137:105::23"   # reserved; the whole /64 is refused
     access_ports: 40              # 1/0/1-40 only; 41+ reserved for special items
     gateway_trunk_port: 47        # tweed eth-local
     downstream_trunk_ports: [50]  # -> S3300 (GSM 1/0/50 <-> S3300 1/xg51)
@@ -109,12 +110,16 @@ switches:
   - index: 2                      # S3300 (gsm7228ps) — downstream
     model: s3300
     mgmt_host: "10.1.5.11"
+    mgmt_host6: "2404:e80:a137:105::11"
     access_ports: 48              # kept at 48 for now (Pis on 42-47); recable to 1-40 later
     gateway_trunk_port: 51        # 1/xg51 -> GSM 1/0/50
     downstream_trunk_ports: []
     house_uplink_port: 52
     management_vlan: 5            # arrives tagged on port 51, the trunk to switch 1
     snmp_rw_community: "{{ vault_switch2_snmp_rw_community }}"
+
+# The fleet switches' management network (Tim: boards may not reach the switches in any way)
+switch_management_networks: [10.1.5.0/24, "2404:e80:a137:105::/64"]
 
 # Per-switch SNMP RW (v2c) communities, referenced by the switches block above.
 # Netgear convention: public = read-only, these = read-write. Rotate off these
@@ -260,7 +265,7 @@ tt_boards:
   - {slug: tt03p5, kind: asic, shuttle: tt03p5, title: "Tiny Tapeout 3.5",
      blurb: "TT03p5 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
      description: "TT 3.5 chip on the last demo-board firmware that supports this shuttle,
-       driven by the legacy Commander build: project selection, clock control and the REPL all work.
+       driven by an older build of the Commander, which can select a project, set the clock and open the REPL.
        Firmware updates are deliberately unavailable -- newer firmware does not support this chip."}
   - {slug: tt04, kind: asic, shuttle: tt04, title: "Tiny Tapeout 4",
      blurb: "TT04 (sky130) on a demo board", pcb: "TT demo board (RP2040)",
@@ -342,19 +347,19 @@ tt_boards:
   - {slug: fpga-1, usb_serial: "4df39a7a6856f86f", kind: fpga, title: "TT FPGA emulation board 1", sort_order: 30,
      description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
-     blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
+     blurb: "Runs designs on an iCE40UP5K FPGA, on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
   - {slug: fpga-2, usb_serial: "fd1a167bd863a198", kind: fpga, title: "TT FPGA emulation board 2", sort_order: 31,
      description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
-     blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
+     blurb: "Runs designs on an iCE40UP5K FPGA, on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
   - {slug: fpga-3, usb_serial: "8c46329b33590ecb", kind: fpga, title: "TT FPGA emulation board 3", sort_order: 32,
      description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
-     blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
+     blurb: "Runs designs on an iCE40UP5K FPGA, on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
   - {slug: fpga-4, usb_serial: "a2961e5cac65b25f", kind: fpga, title: "TT FPGA emulation board 4", sort_order: 33,
      description: "TT demo board v3 (RP2350) with the FabricFox FPGA breakout.
        Run one of the bundled demo designs or upload your own iCE40UP5K bitstream from this page; the Commander follows the loaded design.",
-     blurb: "iCE40UP5K ASIC simulator on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
+     blurb: "Runs designs on an iCE40UP5K FPGA, on a demo board", pcb: "TT FPGA breakout (iCE40UP5K) on TT demo board"}
 
 # Commander embed bundle pin (fpgas-online/tt-commander-app release embed-v<ver>).
 tt_commander_embed_version: "0.6.0"

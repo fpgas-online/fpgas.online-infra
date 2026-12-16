@@ -10,18 +10,21 @@ a diskless aarch64 Pi VM from the server, and verifies everything works.
 
 import argparse
 import concurrent.futures
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import pi_network
+from tests.vm import apt_cache_check, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.ssh_command import run_command
@@ -47,6 +50,8 @@ TEST_INVENTORY = REPO_ROOT / "tests" / "inventory" / "test-hosts"
 SERVER_USER_CHECK = Path(__file__).parent / "server_user_check.yml"
 
 SSH_PORT = 2222
+# The runner's port QEMU forwards to the gateway's per-board ssh port of switch 1 port 1 (tests/vm/uplink_rule.py).
+BOARD_SSH_FWD_PORT = uplink_rule.free_port()
 # Switch 1, port 1: 2000 + 100*1 + 1 (see ansible/filter_plugins/port_vlans.py).
 # Must match tests/inventory/host_vars/test-vm.yml's `switches:` entry.
 VLAN = 2101
@@ -338,7 +343,8 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 
     # Boot server
     server = VMManager("server", workdir)
-    server.boot_server(overlay, seed_iso, ssh_port=SSH_PORT, trunk_port=switch.trunk_port)
+    server.boot_server(overlay, seed_iso, ssh_port=SSH_PORT, trunk_port=switch.trunk_port,
+                       board_ssh_fwd=(BOARD_SSH_FWD_PORT, uplink_rule.BOARD_SSH_PORT))
 
     # SSH, then cloud-init's first boot finished (its runcmd sets up DNS and
     # the trunk NIC) before any role runs.
@@ -384,6 +390,7 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
     # here, so the VM test exercises the production pull path with the
     # PR's own roles baked in.
     extra.extend(["-e", f"img_nfsroot_image={args.nfsroot_image}"])
+    extra.extend(package_overrides(args.site_ref, args.poe_ref))
 
     # The key and become come from the inventory and ansible.cfg, as in
     # production (tests/inventory/group_vars/all/controller.yml names the
@@ -729,7 +736,8 @@ def netconsole_log_arrived(server: VMManager, key_path: Path, pi_address: str, t
         time.sleep(5)
 
 
-def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
+def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
+             server_quiet: Callable[[], object] = lambda: None) -> bool:
     """Run the Pi phase: boot QEMU raspi4b with PXE from server.
 
     Uses qemu-rpi (patched QEMU with GENET ethernet) and qemu-rpi-pxeboot
@@ -789,6 +797,16 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         pi.shutdown()
         return False
 
+    # What the web terminal's service connects to (tests/vm/web_terminal_reach.py): as its own user on the
+    # gateway, the Pi's ssh and nothing else; and through nginx's /wssh/, a login to the Pi works while one to
+    # the uplink side's host is refused.
+    domain = yaml.safe_load((TEST_INVENTORY.parent / "host_vars/test-vm.yml").read_text())["streaming_frontend_hostname"]
+    if not web_terminal_reach.check(lambda cmd: server_run(server, key_path, cmd, timeout=300), domain,
+                                    pi_password_from_inventory(), SSH_PORT):
+        print("ERROR: the web terminal's service does not connect to the Pi's ssh only")
+        pi.shutdown()
+        return False
+
     # The web terminal's login path (password, no key; see the docstring),
     # checked alongside verify-pi: both only read, and each SSH handshake
     # with the emulated Pi takes tens of seconds.
@@ -815,6 +833,24 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("ERROR: the pi user's password login failed -- the web terminal cannot log in.")
         rc = rc or 1
     pool.shutdown()
+    # The gateway's apt cache asked as a board asks it (tests/vm/apt_cache_check.py): every
+    # source the root uses fetches, a host no remap names and a CONNECT tunnel are refused.
+    if rc == 0 and not apt_cache_check.run(pi_shell(pi, pi_host, key_path, proxy)):
+        rc = 1
+    # The uplink counts as the internet for the boards' traffic (tests/vm/uplink_rule.py). Before pi_network,
+    # whose last step leaves the Pi unreachable.
+    if rc == 0 and not uplink_rule.run(pi_shell(pi, pi_host, key_path, proxy),
+                                       lambda cmd: server_run(server, key_path, cmd, timeout=180),
+                                       BOARD_SSH_FWD_PORT):
+        rc = 1
+    # A camera publisher survives a reload of the web nginx and a restart of the RTMP server, and comes back
+    # by itself without a reboot of the Pi (tests/vm/rtmp_reconnect.py, issue 203).
+    # It reloads and restarts services on the server: wait for anything still reading it (verify-server).
+    if rc == 0:
+        server_quiet()
+    if rc == 0 and not rtmp_reconnect.check(pi_shell(pi, pi_host, key_path, proxy),
+                                            lambda cmd: server_run(server, key_path, cmd, timeout=180), PI_ADDRESS):
+        rc = 1
     # What only a test can provoke (tests/vm/pi_network.py): renewals, a
     # networkd restart, the gateway's DHCP down past the lease, the cable out.
     first_boot = None
@@ -843,7 +879,7 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("[pi] ===== end =====")
 
     if args.ssh_to_pi:
-        print(f"\nSSH into Pi via ProxyJump:")
+        print("\nSSH into Pi via ProxyJump:")
         print(f"  ssh -i {key_path} -o StrictHostKeyChecking=no -o ProxyJump=debian@127.0.0.1:{SSH_PORT} pi@{pi_host}")
         print("Press Ctrl+C to exit.")
         try:
@@ -863,6 +899,28 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
     return rc == 0
 
 
+SITE_GIT = "git+https://github.com/fpgas-online/fpgas.online-site.git"
+POE_GIT = "git+https://github.com/fpgas-online/fpgas.online-poe.git"
+
+
+def git_ref(value):
+    """A branch, tag or commit name, as argparse's type: nothing that could reach pip or Ansible as anything else."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", value) or ".." in value:
+        raise argparse.ArgumentTypeError(f"not a git ref: {value!r}")
+    return value
+
+
+def package_overrides(site_ref, poe_ref):
+    """Ansible extra vars that install the site and poe from those refs (roles/site defaults, roles/site_venv). JSON,
+    because the poe value has spaces, which key=value would split on."""
+    found = {}
+    if site_ref:
+        found["site_version"] = site_ref
+    if poe_ref:
+        found["site_poe_package_override"] = f"fpgas-online-poe[cli] @ {POE_GIT}@{poe_ref}"
+    return ["-e", json.dumps(found)] if found else []
+
+
 def main():
     parser = argparse.ArgumentParser(description="QEMU VM integration tests for fpgas.online")
     # tweed runs Debian 13 (trixie): test the server OS production runs.
@@ -873,6 +931,13 @@ def main():
                              "(e.g. ghcr.io/fpgas-online/nfsroot:bookworm-armhf); "
                              "CI passes the image built from the same checkout")
     parser.add_argument("--keep-vm", action="store_true", help="Don't teardown on success")
+    parser.add_argument("--site-ref", type=git_ref,
+                        help="Install the site, and the packages its gateway-requirements.txt names, from this "
+                             "branch, tag or commit of fpgas.online-site instead of main (site_version): for a change "
+                             "that needs a site change not merged yet")
+    parser.add_argument("--poe-ref", type=git_ref,
+                        help="Install fpgas-online-poe from this branch, tag or commit instead of main (on top, "
+                             "as site_poe_package_override does)")
     parser.add_argument("--inventory", choices=["minimal", "production"], default="minimal")
     parser.add_argument("--vault-password-file", type=str, help="Vault password file for production inventory")
     parser.add_argument("--ssh-to-server", action="store_true", help="Drop into SSH on server after setup")
@@ -908,7 +973,8 @@ def main():
             # which a real deploy's boards are PoE-cycled -- and verify both
             # sides at once. verify-server only reads, so it runs in the
             # background (output printed when it ends) while the Pi netboots
-            # and verify-pi runs against it.
+            # and verify-pi runs against it. The Pi phase waits for it before
+            # the RTMP check, which reloads and restarts services on the server.
             pi = start_pi(workdir, switch)
             if pi is None:
                 print("\nPI PHASE FAILED")
@@ -916,7 +982,7 @@ def main():
             server_log = workdir / "verify-server.log"
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 server_ok = pool.submit(verify_server, args, server, server_log)
-                pi_ok = phase_pi(args, workdir, server, pi)
+                pi_ok = phase_pi(args, workdir, server, pi, server_quiet=server_ok.result)
                 server_passed = server_ok.result()
             print(f"\n{'=' * 60}\nverify-server.yml output (ran alongside the Pi phase)\n{'=' * 60}")
             print(server_log.read_text(errors="replace"))
