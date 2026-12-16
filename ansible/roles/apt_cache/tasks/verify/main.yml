@@ -242,6 +242,55 @@
           The package's acng.conf is not diverted to {{ apt_cache_package_conf_diverted }}
           (dpkg-divert --list: {{ apt_cache_v_divert.stdout | default('') }}).
 
+    - name: Check the package's acng.conf
+      ansible.builtin.stat:
+        path: "{{ apt_cache_package_conf_diverted }}"
+        checksum_algorithm: sha256
+      register: apt_cache_v_pkgconf
+
+    - name: Assert the package's acng.conf is the one the role's template was made from
+      ansible.builtin.assert:
+        that: apt_cache_v_pkgconf.stat.checksum | default('') == apt_cache_package_conf_sha256
+        fail_msg: >-
+          The package's acng.conf ({{ apt_cache_package_conf_diverted }}, sha256
+          {{ apt_cache_v_pkgconf.stat.checksum | default('missing') }}) is not the one
+          templates/acng.conf.j2 was made from (sha256 {{ apt_cache_package_conf_sha256 }}):
+          the package changed its settings. Update the template from the new file, and
+          apt_cache_package_conf_sha256 with it.
+
+    # unattended-upgrades holds back an upgrade that changes a conffile whose
+    # file on disk differs from dpkg's record, and it does not follow
+    # diversions: /etc/apt-cacher-ng/acng.conf is the role's file. Only
+    # DPkg::Options --force-confold (or --force-confnew) makes it skip that
+    # check. That option applies to every package, so the role does not set
+    # it; verify says so instead.
+    - name: Check whether unattended-upgrades is installed
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, "-f=${Status}", unattended-upgrades]
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_uu
+
+    - name: Read apt's configuration
+      ansible.builtin.command:
+        argv: [apt-config, dump]
+      changed_when: false
+      register: apt_cache_v_aptconfig
+      when: apt_cache_v_uu.stdout == 'install ok installed'
+
+    - name: Assert unattended-upgrades does not hold apt-cacher-ng's upgrades back
+      ansible.builtin.assert:
+        that: >-
+          apt_cache_v_aptconfig.stdout_lines
+          | select('match', '(?i)^dpkg::options:: "--force-conf(old|new)";$') | list | length > 0
+        fail_msg: >-
+          unattended-upgrades is installed and apt's DPkg::Options have no --force-confold:
+          because the package's acng.conf is diverted and the role's file is in its place,
+          unattended-upgrades would hold back every apt-cacher-ng upgrade that changes
+          acng.conf, security updates included. Add --force-confold to DPkg::Options or
+          remove unattended-upgrades.
+      when: apt_cache_v_uu.stdout == 'install ok installed'
+
     # acng reads every *.conf of its configuration directory, in sorted
     # order (src/acfg.cc ReadConfigDirectory: ExpandFilePattern(confdir +
     # "/*.conf", sorted)); keys are matched without case (GetPropPtr,
@@ -253,6 +302,8 @@
       ansible.builtin.find:
         paths: "{{ apt_cache_conf_dir }}"
         patterns: "*.conf"
+        # acng's glob reads a symlinked *.conf too.
+        file_type: any
       register: apt_cache_v_conffiles
 
     - name: Find the configuration files that set AdminAuth

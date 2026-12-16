@@ -171,6 +171,11 @@ apt_cache_acngtool: /usr/lib/apt-cacher-ng/acngtool
 # Where dpkg puts the package's acng.conf once it is diverted (dpkg-divert's
 # default name for a diverted file: <file>.distrib).
 apt_cache_package_conf_diverted: "{{ apt_cache_conf_dir }}/acng.conf.distrib"
+# sha256 of the package's acng.conf that templates/acng.conf.j2 was made from
+# (apt-cacher-ng 3.7.5-1, Debian 13). verify fails when the diverted file
+# differs: the package changed its settings, and the template must be updated
+# from the new file and this hash with it.
+apt_cache_package_conf_sha256: c98e20a5efe790022db0a893a42637534b7a5b19647b68a8b28b0f415fdb7214
 apt_cache_cron_job: /etc/cron.daily/apt-cacher-ng
 apt_cache_report_page: acng-report.html
 # The settings verify reads back with acngtool printvar (zzz_override.conf.j2;

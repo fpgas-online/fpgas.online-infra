@@ -66,8 +66,12 @@ all**. To add one:
 `verify/main.yml` fetches every remap's probe through the cache, asks for the
 hosts in `apt_cache_refused_probes` and for a CONNECT tunnel and expects each
 to be refused, and fails if any `deb` or `URIs:` line in the NFS root does not
-start with `apt_cache_url`. It checks that the package's `acng.conf` is diverted, that no
-configuration file but
+start with `apt_cache_url`. It checks that the package's `acng.conf` is diverted and is the one
+the template was made from (`apt_cache_package_conf_sha256`; when the package
+changes it, update the template and the hash), that unattended-upgrades, if
+installed, runs with `--force-confold` in `DPkg::Options` (otherwise it would
+hold back apt-cacher-ng upgrades that change `acng.conf`; the role does not set
+this option, which applies to every package), that no configuration file but
 `apt_cache_admin_auth_file` sets `AdminAuth` and that none names a remap
 that is not kept (file and remap names only, never a value), reads acng's
 settings back (`acngtool printvar`), asks for the report page's count (`apt_cache_report_check`, which
