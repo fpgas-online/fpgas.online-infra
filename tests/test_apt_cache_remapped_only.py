@@ -12,6 +12,10 @@ tunnels. These tests fail if:
     it; verify stops reading the settings back, asking for the count with
     and without the credentials, or judging the last maintenance run (run
     here with ansible-playbook on scratch reports), or starts an expiration,
+  - the package's acng.conf keeps a remap other than Debian's two, or verify
+    stops failing on a Remap- line for another remap or on AdminAuth set in
+    a file other than ours (run here with ansible-playbook on a scratch
+    configuration directory),
   - the credentials stop being made once, root's and acng's group's only,
     atomically and out of every log (run here with ansible-playbook),
   - the converge stops removing cache entries that no kept remap stores
@@ -79,7 +83,7 @@ def test_the_cache_fetches_only_through_remaps():
 
 def test_the_daily_maintenance_cron_job_is_on():
     tasks = yaml.safe_load((ROLE / "tasks/server.yml").read_text())
-    task = next(t for t in tasks if "ansible.builtin.lineinfile" in t)["ansible.builtin.lineinfile"]
+    task = next(t for t in tasks if t["name"] == "Keep the daily maintenance cron job on")["ansible.builtin.lineinfile"]
     assert task["path"] == "/etc/default/apt-cacher-ng"
     assert task["state"] == "absent" and re.match(task["regexp"], "NO_CRON_RUN=1")
     verify = (ROLE / "tasks/verify/main.yml").read_text()
@@ -244,7 +248,7 @@ class _FakeCache:
 
             def do_GET(self):
                 asked.append(self.path)
-                if self.path.startswith(("http://", "/example.invalid/")):
+                if self.path.startswith(("http://", "/example.invalid/", "/ubuntu/", "/kali/", "/gentoo/")):
                     self._answer(403, REFUSED)
                 elif self.path.startswith("/acng-report.html?") and admin_auth:
                     self._answer(401, NOT_AUTHORIZED)
@@ -361,7 +365,7 @@ def test_the_converge_keeps_only_kept_remaps_and_acngs_own_entries(tmp_path):
     p = _run_tasks(tmp_path, ROLE / "tasks/server.yml", CLEANUP, cache)
     assert p.returncode == 0, p.stdout + p.stderr
     assert sorted(x.name for x in cache.iterdir()) == [
-        "_expending_dat", "_xstore", "debrep", "raspberrypi", "raspbian", "secdeb", "uburep"]
+        "_expending_dat", "_xstore", "debrep", "raspberrypi", "raspbian", "secdeb"]
     assert (cache / "_xstore/rsnap").is_dir()
     # A second run finds nothing to remove.
     p = _run_tasks(tmp_path, ROLE / "tasks/server.yml", CLEANUP, cache)
@@ -381,7 +385,7 @@ def test_every_remap_name_is_kept():
     kept = jinja2.Environment().from_string(DEFAULTS["apt_cache_kept_entries"]).render(**DEFAULTS)
     for r in DEFAULTS["apt_cache_remaps"]:
         assert r["name"] in kept
-    assert DEFAULTS["apt_cache_stock_remap_names"] == ["debrep", "secdeb", "uburep", "klxrep", "gentoo"]
+    assert DEFAULTS["apt_cache_stock_remap_names"] == ["debrep", "secdeb"]
 
 
 CREDENTIALS = ["Find leftover temporary credential files", "Remove leftover temporary credential files",
@@ -459,3 +463,79 @@ def test_verify_notes_no_run_since_the_credentials_and_passes(tmp_path, report, 
     # A fresh gateway, or only a run from before this configuration.
     p = _last_run(tmp_path, report, older)
     assert p.returncode == 0 and "the daily cron job has not run since" in p.stdout, p.stdout + p.stderr
+
+
+# The Remap- lines of apt-cacher-ng 3.7.5-1's acng.conf (Debian 13), and lines around them.
+STOCK_ACNG_CONF = """# Repository remapping. See manual for details.
+# In this example, some backends files might be generated during package
+# installation using information collected on the system.
+# Examples:
+Remap-debrep: file:deb_mirror*.gz /debian ; file:backends_debian # Debian Archives
+Remap-uburep: file:ubuntu_mirrors /ubuntu ; file:backends_ubuntu # Ubuntu Archives
+Remap-klxrep: file:kali_mirrors /kali ; file:backends_kali # Kali Linux Archives
+Remap-cygwin: file:cygwin_mirrors /cygwin # ; file:backends_cygwin # incomplete, please create this file or specify preferred mirrors here
+Remap-sfnet:  file:sfnet_mirrors # ; file:backends_sfnet # incomplete, please create this file or specify preferred mirrors here
+Remap-alxrep: file:archlx_mirrors /archlinux # ; file:backend_archlx # Arch Linux
+Remap-fedora: file:fedora_mirrors # Fedora Linux
+Remap-epel:   file:epel_mirrors # Fedora EPEL
+Remap-slrep:  file:sl_mirrors # Scientific Linux
+Remap-gentoo: file:gentoo_mirrors.gz /gentoo ; file:backends_gentoo # Gentoo Archives
+Remap-secdeb: security.debian.org security.debian.org/debian-security deb.debian.org/debian-security /debian-security cdn-fastly.deb.debian.org/debian-security ; deb.debian.org/debian-security security.debian.org cdn-fastly.deb.debian.org/debian-security
+# repository names (see Remap-...) it is administrator's job to avoid conflicts
+ReportPage: acng-report.html
+"""
+SECURITY_CONF = "# This file contains confidental data and should be read-protected.\n#AdminAuth: mooma:moopa\n"
+CONF_CHECKS = ["Find acng's configuration files", "Find the configuration files that set AdminAuth",
+               "Assert only the credentials file sets AdminAuth", "Find the remaps acng's configuration names",
+               "Assert acng's configuration names only the kept remaps"]
+KEEP = ["Keep only the package's remaps that are used"]
+
+
+def _confdir(tmp_path) -> Path:
+    conf = tmp_path / "etc"
+    conf.mkdir()
+    (conf / "acng.conf").write_text(STOCK_ACNG_CONF)
+    (conf / "security.conf").write_text(SECURITY_CONF)
+    (conf / "admin_auth.conf").write_text("AdminAuth: acng-admin:our-secret\n")
+    (conf / "zzz_override.conf").write_text(_render())
+    (conf / "backends_ubuntu.default").write_text("http://archive.ubuntu.com/ubuntu/\n")
+    return conf
+
+
+def _conf_run(tmp_path, conf, names):
+    return _run_tasks(tmp_path, ROLE / ("tasks/server.yml" if names == KEEP else "tasks/verify/main.yml"), names,
+                      tmp_path / "cache", apt_cache_conf_dir=str(conf),
+                      apt_cache_admin_auth_file=str(conf / "admin_auth.conf"))
+
+
+def test_the_package_keeps_only_the_debian_remaps(tmp_path):
+    conf = _confdir(tmp_path)
+    p = _conf_run(tmp_path, conf, CONF_CHECKS)
+    assert p.returncode != 0 and "uburep" in p.stdout and "gentoo" in p.stdout, p.stdout + p.stderr
+    p = _conf_run(tmp_path, conf, KEEP)
+    assert p.returncode == 0, p.stdout + p.stderr
+    text = (conf / "acng.conf").read_text()
+    assert [l.split(":")[0] for l in text.splitlines() if l.startswith("Remap-")] == ["Remap-debrep", "Remap-secdeb"]
+    # Only Remap- lines go; comments that mention them and the rest stay.
+    assert "# repository names (see Remap-...)" in text and "ReportPage: acng-report.html" in text
+    assert _conf_run(tmp_path, conf, KEEP).stdout.count("changed=0") == 1
+    p = _conf_run(tmp_path, conf, CONF_CHECKS)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_verify_fails_on_a_remap_put_back(tmp_path):
+    conf = _confdir(tmp_path)
+    _conf_run(tmp_path, conf, KEEP)
+    (conf / "zz_local.conf").write_text("  remap-klxrep = file:kali_mirrors /kali ; file:backends_kali\n")
+    p = _conf_run(tmp_path, conf, CONF_CHECKS)
+    assert p.returncode != 0 and "names the remaps klxrep" in p.stdout, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("line", ["AdminAuth: other:theirs", "  adminauth=other:theirs"])
+def test_verify_fails_on_adminauth_in_another_file_without_printing_it(tmp_path, line):
+    conf = _confdir(tmp_path)
+    _conf_run(tmp_path, conf, KEEP)
+    (conf / "security.conf").write_text(SECURITY_CONF + line + "\n")
+    p = _conf_run(tmp_path, conf, CONF_CHECKS)
+    assert p.returncode != 0 and "security.conf" in p.stdout, p.stdout + p.stderr
+    assert "theirs" not in p.stdout + p.stderr and "our-secret" not in p.stdout + p.stderr
