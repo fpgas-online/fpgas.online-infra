@@ -21,7 +21,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import pi_network, web_terminal_reach
+from tests.vm import pi_network, rtmp_reconnect, web_terminal_reach
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.ssh_command import run_command
@@ -825,6 +825,11 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("ERROR: the pi user's password login failed -- the web terminal cannot log in.")
         rc = rc or 1
     pool.shutdown()
+    # A camera publisher survives a reload of the web nginx and a restart of the RTMP server, and comes back
+    # by itself without a reboot of the Pi (tests/vm/rtmp_reconnect.py, issue 203).
+    if rc == 0 and not rtmp_reconnect.check(pi_shell(pi, pi_host, key_path, proxy),
+                                            lambda cmd: server_run(server, key_path, cmd, timeout=180), PI_ADDRESS):
+        rc = 1
     # What only a test can provoke (tests/vm/pi_network.py): renewals, a
     # networkd restart, the gateway's DHCP down past the lease, the cable out.
     first_boot = None
