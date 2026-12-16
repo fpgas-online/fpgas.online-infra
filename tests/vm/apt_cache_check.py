@@ -7,7 +7,8 @@ sources.list names:
 1. every source the root uses still fetches: each remap's probe and the
    stock Debian ones (roles/apt_cache/defaults/main.yml), answered 200;
 2. a host that no remap names is refused, as a path under the cache and as
-   a proxy request, with the role's refusal status and reason;
+   a proxy request, and so is the report page and its actions, with the
+   role's refusal status and reason;
 3. a CONNECT tunnel is refused.
 
 The requests are made by a short Python script on the Pi (python3 is in
