@@ -38,6 +38,13 @@ def _port_vlan_map():
     return mod.FilterModule().filters()["port_vlan_map"]
 
 
+def _firewall_filters():
+    spec = importlib.util.spec_from_file_location("firewall_networks", ANSIBLE / "filter_plugins/firewall_networks.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.FilterModule().filters()
+
+
 class _HostVarsLoader(yaml.SafeLoader):
     """Host variables as Ansible reads them, with vaulted values kept as their (unused) cipher text."""
 
@@ -52,10 +59,13 @@ def _host_vars(path: Path) -> dict:
 def _render(host_vars: Path, **more) -> str:
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
     env.filters["port_vlan_map"] = _port_vlan_map()
+    env.filters.update(_firewall_filters())
     template = env.from_string((FIREWALL / "templates/nftables.conf.j2").read_text())
     group_vars = _host_vars(host_vars.parent.parent / "group_vars/all/all.yml")
     registered = {"firewall_web_terminal_user": {"name": USER, "uid": UID}}
-    return template.render(ansible_managed="managed", **(group_vars | _host_vars(host_vars) | registered | more))
+    defaults = yaml.safe_load((FIREWALL / "defaults/main.yml").read_text())
+    return template.render(ansible_managed="managed",
+                           **(defaults | group_vars | _host_vars(host_vars) | registered | more))
 
 
 PER_PORT = REPO / "tests/inventory/host_vars/test-vm.yml"

@@ -23,7 +23,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import pi_network, web_terminal_reach
+from tests.vm import pi_network, uplink_rule, web_terminal_reach
 from tests.vm.network import proxy_jump_string
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.ssh_command import run_command
@@ -49,6 +49,8 @@ TEST_INVENTORY = REPO_ROOT / "tests" / "inventory" / "test-hosts"
 SERVER_USER_CHECK = Path(__file__).parent / "server_user_check.yml"
 
 SSH_PORT = 2222
+# The runner's port QEMU forwards to the gateway's per-board ssh port of switch 1 port 1 (tests/vm/uplink_rule.py).
+BOARD_SSH_FWD_PORT = uplink_rule.free_port()
 # Switch 1, port 1: 2000 + 100*1 + 1 (see ansible/filter_plugins/port_vlans.py).
 # Must match tests/inventory/host_vars/test-vm.yml's `switches:` entry.
 VLAN = 2101
@@ -340,7 +342,8 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 
     # Boot server
     server = VMManager("server", workdir)
-    server.boot_server(overlay, seed_iso, ssh_port=SSH_PORT, trunk_port=switch.trunk_port)
+    server.boot_server(overlay, seed_iso, ssh_port=SSH_PORT, trunk_port=switch.trunk_port,
+                       board_ssh_fwd=(BOARD_SSH_FWD_PORT, uplink_rule.BOARD_SSH_PORT))
 
     # SSH, then cloud-init's first boot finished (its runcmd sets up DNS and
     # the trunk NIC) before any role runs.
@@ -828,6 +831,12 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("ERROR: the pi user's password login failed -- the web terminal cannot log in.")
         rc = rc or 1
     pool.shutdown()
+    # The uplink counts as the internet for the boards' traffic (tests/vm/uplink_rule.py). Before pi_network,
+    # whose last step leaves the Pi unreachable.
+    if rc == 0 and not uplink_rule.run(pi_shell(pi, pi_host, key_path, proxy),
+                                       lambda cmd: server_run(server, key_path, cmd, timeout=180),
+                                       BOARD_SSH_FWD_PORT):
+        rc = 1
     # What only a test can provoke (tests/vm/pi_network.py): renewals, a
     # networkd restart, the gateway's DHCP down past the lease, the cable out.
     first_boot = None
