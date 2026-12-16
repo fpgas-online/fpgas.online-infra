@@ -60,8 +60,9 @@ by other programs too, and are refused on purpose.
 The fleet switches' management addresses stay on your network above the gateway for now. Give the switches a
 management network of their own (`203.0.113.0/24` and `2001:db8:0:5::/64` in the example), an address each in it, and
 a cable or VLAN from that network to the switches, apart from the Pis' ports. The inventory lists each switch's
-addresses (`mgmt_host`, `mgmt_host6`) and the whole network (`switch_management_networks`); the gateway refuses the
-Pis' traffic to all of them. The gateway sets the
+addresses (`mgmt_host`, `mgmt_host6`) and the whole network (`switch_management_networks`); once the rule of infra
+issue 371 is deployed, the gateway refuses the Pis' traffic to all of them (designed,
+[infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)). The gateway sets the
 switches' VLANs and turns the Pis' power on and off over SNMP, so the router needs one exception to the rule that the
 uplink counts as the internet:
 

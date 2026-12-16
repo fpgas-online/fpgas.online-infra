@@ -33,10 +33,10 @@ $ sudo tcpdump -ni eth-uplink 'tcp port 80 or tcp port 443 or port 8189 or tcp p
 | Check | Outside, run | A good result on the gateway |
 |---|---|---|
 | tcp 80 forwarded | `nc -4 -vz -w 3 198.51.100.20 80` | a line for a connection attempt to port 80 of `192.0.2.10`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
-| tcp 443 forwarded | `nc -4 -vz -w 3 198.51.100.20 443` | the same, to `.443`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
-| tcp 8189 forwarded | `nc -4 -vz -w 3 198.51.100.20 8189` | the same, to `.8189`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
-| udp 8189 forwarded | `echo x \| nc -4 -u -w 1 198.51.100.20 8189` | a line for a `UDP` packet to `192.0.2.10.8189`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
-| A per-Pi port forwarded | `nc -4 -vz -w 3 198.51.100.20 20722` | as for tcp 80, to `.20722`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
+| tcp 443 forwarded | `nc -4 -vz -w 3 198.51.100.20 443` | a line for a connection attempt to port 443 of `192.0.2.10`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
+| tcp 8189 forwarded | `nc -4 -vz -w 3 198.51.100.20 8189` | a line for a connection attempt to port 8189 of `192.0.2.10`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
+| udp 8189 forwarded | `echo x \| nc -4 -u -w 1 198.51.100.20 8189` | a line for a udp packet to port 8189 of `192.0.2.10`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
+| A per-Pi port forwarded | `nc -4 -vz -w 3 198.51.100.20 20722` | a line for a connection attempt to port 20722 of `192.0.2.10`. Not seen yet ([396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)) |
 | tcp 443 over IPv6 (the same for 80 and one per-Pi port) | `nc -6 -vz -w 3 2001:db8:0:2100::1 443` | a line for a connection attempt to port 443 of `2001:db8:0:2100::1`. Not seen yet ([387](https://github.com/fpgas-online/fpgas.online-infra/issues/387)) |
 | /56 routed to the gateway | `ping -6 -c 1 2001:db8:0:2102::7` | a line for a ping (an echo request) to `2001:db8:0:2102::7`. Not seen yet ([387](https://github.com/fpgas-online/fpgas.online-infra/issues/387)) |
 

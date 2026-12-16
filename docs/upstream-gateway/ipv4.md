@@ -93,8 +93,9 @@ Otherwise choose one:
   ([DNS](ipv6-dns.md#dns)). Web pages and the camera then work without the router. For the low-delay camera, list
   `192.0.2.10` in `webrtc_additional_hosts` too, beside the public addresses. At Welland the gateway offers its uplink
   address as a WebRTC candidate for this reason.
-- **The router does hairpin.** It must then rewrite the source address as well, for these connections only. Otherwise
-  the gateway answers the computer directly, from an address that the computer did not call.
+- **The router does hairpin.** With the gateway on a network of its own, rewriting the destination is enough: the
+  answers go back through the router, which is the gateway's default route. Do not rewrite the source as well: the
+  gateway's logs then show the router, and the per-Pi ports stop working once the rule of infra issue 371 is deployed.
 
 Either way the computer reaches the gateway from a private address. Once the rule of infra issue 371 is deployed,
 **a Pi's per-Pi port does not work over IPv4 from inside** unless the router rewrites the source to its public address. Over IPv6 it works: the computer has a
