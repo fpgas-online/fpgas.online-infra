@@ -124,4 +124,4 @@ fails rather than passing. Compare with the results from step 1: a board that fa
 
 Run step 3 again with the digest you wrote down in step 1. The run copies that image's files over the root and bumps
 the generation, so the Pis reboot onto it the same way. Check them with `verify-pi.yml` from the same commit as in
-step 1.
+step 1. Going back has not been done at welland yet: every update so far went forward.
