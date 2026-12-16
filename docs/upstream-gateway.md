@@ -99,7 +99,7 @@ exception is the gateway's SNMP to the fleet switches (point 4 above).
 |---|---|
 | No private address crosses the uplink in the Pis' traffic, as sender or as destination. "Private" means every block that IANA's special-purpose address registries mark as not globally reachable, IPv4 and IPv6: `10.0.0.0/8`, `192.168.0.0/16`, `fc00::/7` and the others | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
 | The Pis cannot reach the fleet switches in any way, send email or reach public IRC servers. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
-| The gateway's own traffic (its web site, ssh to it, its downloads, its SNMP to the switches) is not limited by these rules | designed, with the two rows above |
+| The gateway's own services keep working: its web site, ssh to it, its downloads and its SNMP to the switches | designed, with the two rows above |
 
 So a machine of yours with a private address cannot reach a Pi's forwarded port over IPv4 through the gateway, unless
 your router rewrites its source to a public address first ([Clients inside the site](upstream-gateway/ipv4.md#clients-inside-the-site)).
