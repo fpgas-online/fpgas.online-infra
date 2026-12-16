@@ -18,7 +18,8 @@
 {% macro app_locations() %}
     root {{ static_dir }};
 
-    access_log /var/log/nginx/{{ conference_name }}-access.log;
+    # "timed" (templates/timed-log.conf.j2): combined, plus how long nginx and the upstream took (infra issue 406).
+    access_log /var/log/nginx/{{ conference_name }}-access.log timed;
     error_log /var/log/nginx/{{ conference_name }}-error.log;
 
     # collectstatic output (STATIC_ROOT = static_dir, STATIC_URL = /static/).
