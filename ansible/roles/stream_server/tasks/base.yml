@@ -36,7 +36,9 @@
     # Only rtmp_auto_push used it, between the web nginx's workers.
     - /var/lib/nginx/rtmp
 
-- name: Restart the web nginx without the RTMP server
+- name: Restart the web nginx without the RTMP server  # noqa: no-handler
+  # A task, not a handler: port 1935 must be free before nginx-rtmp.service
+  # starts (back.yml), and handlers would run after that.
   ansible.builtin.systemd:
     name: nginx
     state: restarted

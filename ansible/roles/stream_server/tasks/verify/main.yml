@@ -42,17 +42,20 @@
 # rtmp-server.conf.j2). These checks fail on the state that issue was: the
 # publishers on a worker that is shutting down, where no pull reaches them.
 - name: Read the RTMP server's service state
-  ansible.builtin.command: systemctl show nginx-rtmp --property=ActiveState,UnitFileState,MainPID
+  # Name only: reads the unit's properties and changes nothing.
+  ansible.builtin.systemd:
+    name: nginx-rtmp
   register: stream_server_rtmp_unit
-  changed_when: false
   check_mode: false
 
 - name: Assert the RTMP server runs as nginx-rtmp.service
   ansible.builtin.assert:
     that:
-      - "'ActiveState=active' in stream_server_rtmp_unit.stdout_lines"
-      - "'UnitFileState=enabled' in stream_server_rtmp_unit.stdout_lines"
-    fail_msg: "nginx-rtmp.service is not active and enabled: {{ stream_server_rtmp_unit.stdout_lines }}"
+      - stream_server_rtmp_unit.status.ActiveState == "active"
+      - stream_server_rtmp_unit.status.UnitFileState == "enabled"
+    fail_msg: >-
+      nginx-rtmp.service is {{ stream_server_rtmp_unit.status.ActiveState }} and
+      {{ stream_server_rtmp_unit.status.UnitFileState }}, not active and enabled.
 
 - name: Read who listens on the RTMP port
   ansible.builtin.command: ss -Hltnp sport = :{{ stream_server_rtmp_port }}
@@ -61,14 +64,14 @@
   check_mode: false
 
 - name: Read the RTMP server's workers
-  ansible.builtin.command: ps --ppid {{ stream_server_rtmp_unit.stdout_lines | select('match', '^MainPID=') | first | split('=') | last }} -o args=
+  ansible.builtin.command: ps --ppid {{ stream_server_rtmp_unit.status.MainPID }} -o args=
   register: stream_server_rtmp_workers
   changed_when: false
   check_mode: false
 
 - name: Assert the RTMP port is nginx-rtmp's and it has one live worker
   vars:
-    stream_server_rtmp_pid: "{{ stream_server_rtmp_unit.stdout_lines | select('match', '^MainPID=') | first | split('=') | last }}"
+    stream_server_rtmp_pid: "{{ stream_server_rtmp_unit.status.MainPID }}"
   ansible.builtin.assert:
     that:
       - ("pid=" ~ stream_server_rtmp_pid ~ ",") in stream_server_rtmp_listen.stdout
