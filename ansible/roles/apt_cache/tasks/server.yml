@@ -41,13 +41,57 @@
   loop: "{{ apt_cache_retired_remaps }}"
   notify: Restart apt-cacher-ng (apt-cache)
 
-# The report page is off (zzz_override.conf.j2), so the package's daily
-# cron job, which runs expiration through it, is turned off with it.
-- name: Turn off the daily maintenance cron job
+# The package's daily cron job runs expiration through the report page,
+# with the credentials below.
+- name: Keep the daily maintenance cron job on
   ansible.builtin.lineinfile:
     path: /etc/default/apt-cacher-ng
-    regexp: '^#?\s*NO_CRON_RUN='
-    line: NO_CRON_RUN=1
+    regexp: '^\s*NO_CRON_RUN='
+    state: absent
+
+# The report page's credentials (defaults/main.yml): made once, here, from
+# the kernel's random source. Written to a root-only temporary file in the
+# same directory (its name does not end in .conf, so acng never reads it),
+# given acng's group and moved into place in one rename. The password is in
+# no argument list: printf is a shell builtin. A temporary file left by an
+# interrupted run is root-only and removed by the next one.
+- name: Find leftover temporary credential files
+  ansible.builtin.find:
+    paths: "{{ apt_cache_admin_auth_file | dirname }}"
+    patterns: ".{{ apt_cache_admin_auth_file | basename }}.*"
+    hidden: true
+  register: apt_cache_admin_tmp
+
+- name: Remove leftover temporary credential files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ apt_cache_admin_tmp.files | map(attribute='path') | list }}"
+
+- name: Make the report page's credentials
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    tmp=$(mktemp "{{ apt_cache_admin_auth_file | dirname }}/.{{ apt_cache_admin_auth_file | basename }}.XXXXXXXX")
+    pw=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 40 || true)
+    [[ "$pw" =~ ^[A-Za-z0-9]{40}$ ]]
+    printf 'AdminAuth: %s:%s\n' '{{ apt_cache_admin_user }}' "$pw" > "$tmp"
+    chgrp {{ apt_cache_group }} "$tmp"
+    chmod 0640 "$tmp"
+    mv -T "$tmp" "{{ apt_cache_admin_auth_file }}"
+  args:
+    executable: /bin/bash
+    creates: "{{ apt_cache_admin_auth_file }}"
+  no_log: true
+  notify: Restart apt-cacher-ng (apt-cache)
+
+- name: The credentials file is root's, readable by acng's group only
+  ansible.builtin.file:
+    path: "{{ apt_cache_admin_auth_file }}"
+    owner: root
+    group: "{{ apt_cache_group }}"
+    mode: "0640"
+  notify: Restart apt-cacher-ng (apt-cache)
 
 - name: Find the cache's top-level entries
   ansible.builtin.find:

@@ -18,9 +18,10 @@ Runs in the `nbp` play of `site.yml`, after `img` and before `fixpi`.
    The package's own `acng.conf` is left alone; it supplies the stock
    `/debian` and `/debian-security` remaps. The role writes the `/debian`
    remap's backend (`backends_debian`, from `apt_cache_debian_backend`).
-   acng's report and maintenance page is off (`ReportPage:` empty), and so is
-   the package's daily cron job that runs expiration through it
-   (`NO_CRON_RUN=1`). The cache directory keeps only the entries of the
+   The report page's actions need `AdminAuth` credentials, which the first
+   converge makes on the gateway (`apt_cache_admin_auth_file`, readable by
+   root and acng's group only); the package's daily cron job uses them to run
+   expiration. The cache directory keeps only the entries of the
    remaps in `apt_cache_kept_entries` and acng's own `_*` entries; the
    converge removes anything else.
 2. Installs nginx and renders `/etc/nginx/sites-enabled/<apt_cache_host>.conf`:

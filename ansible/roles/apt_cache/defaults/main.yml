@@ -138,9 +138,8 @@ apt_cache_stock_remap_names:
 apt_cache_kept_entries: "{{ apt_cache_remaps | map(attribute='name') | list + apt_cache_stock_remap_names }}"
 
 # The cache fetches only from a backend that a remap names (ForceManaged in
-# zzz_override.conf.j2), and serves no report page (ReportPage): a request
-# for any other host, or for the page, is answered with this status and
-# reason, without a connection to that host. verify asks for each
+# zzz_override.conf.j2): a request for any other host is answered with this
+# status and reason, without a connection to that host. verify asks for each
 # of these and expects that answer. `proxy` sends the URL as a proxy request
 # (an absolute URL) instead of a path under the cache.
 apt_cache_refused_status: 403
@@ -148,9 +147,46 @@ apt_cache_refused_reason: Forbidden file type or location
 apt_cache_refused_probes:
   - {url: "/example.invalid/debian/dists/bookworm/Release", proxy: false}
   - {url: "http://example.invalid/debian/dists/bookworm/Release", proxy: true}
-  # The report and maintenance page, and one of its actions: no page at all.
-  - {url: "/acng-report.html", proxy: false}
-  - {url: "/acng-report.html?doCount=1", proxy: false}
+# The report page's actions need AdminAuth's credentials. The credentials
+# are made on the gateway at the first converge and kept in this file, which
+# only root and acng's own user can read (acng reads its whole configuration
+# directory as that user and compares the password in clear). Nothing else
+# holds them: not the repository, the vault, a command line or a log. The
+# package's daily cron job (acngtool maint) reads them from the same
+# directory and sends them over acng's local socket.
+apt_cache_admin_auth_file: /etc/apt-cacher-ng/admin_auth.conf
+apt_cache_admin_user: acng-admin
+# acng's own group (the package's), which reads the credentials file.
+apt_cache_group: apt-cacher-ng
+# Where the package keeps its configuration, logs, local socket and tool,
+# as its daily cron job (/etc/cron.daily/apt-cacher-ng) uses them.
+apt_cache_conf_dir: /etc/apt-cacher-ng
+apt_cache_log_dir: /var/log/apt-cacher-ng
+apt_cache_socket: /var/run/apt-cacher-ng/socket
+apt_cache_acngtool: /usr/lib/apt-cacher-ng/acngtool
+# Every action of the report page in acng 3.7.5 (src/maintenance.cc,
+# DispatchMaintWork). Without the credentials each answers this status and
+# reason. verify and the VM test ask for every one of them, the harmless
+# count first: the rest are asked only once it has been refused.
+apt_cache_admin_refused_status: 401
+apt_cache_admin_refused_reason: Not Authorized
+apt_cache_report_actions:
+  - doCount=1
+  - doExpire=Start
+  - justShow=1
+  - justRemove=1
+  - justShowDamaged=1
+  - justRemoveDamaged=1
+  - justTruncDamaged=1
+  - doImport=1
+  - doMirror=1
+  - doDelete=1
+  - doDeleteYes=1
+  - doTruncate=1
+  - doTruncateYes=1
+  - doTraceStart=1
+  - doTraceEnd=1
+
 # A CONNECT tunnel is refused too (PassThroughPattern). This target is one
 # that acng's stock pattern lets through, so the check fails if the setting
 # goes missing.
