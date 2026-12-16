@@ -12,7 +12,8 @@ tunnels. These tests fail if:
     it; verify stops reading the settings back, asking for the count with
     and without the credentials, or judging the last maintenance run (run
     here with ansible-playbook on scratch reports), or starts an expiration,
-  - the package's acng.conf keeps a remap other than Debian's two, or verify
+  - the role's acng.conf names a remap other than Debian's two or differs from
+    the package's settings, the package's is not diverted first, or verify
     stops failing on a Remap- line for another remap or on AdminAuth set in
     a file other than ours (run here with ansible-playbook on a scratch
     configuration directory),
@@ -488,13 +489,25 @@ SECURITY_CONF = "# This file contains confidental data and should be read-protec
 CONF_CHECKS = ["Find acng's configuration files", "Find the configuration files that set AdminAuth",
                "Assert only the credentials file sets AdminAuth", "Find the remaps acng's configuration names",
                "Assert acng's configuration names only the kept remaps"]
-KEEP = ["Keep only the package's remaps that are used"]
+# The settings of apt-cacher-ng 3.7.5-1's acng.conf (Debian 13) without its comments, Remap- lines aside.
+PACKAGE_SETTINGS = ["CacheDir: /var/cache/apt-cacher-ng", "LogDir: /var/log/apt-cacher-ng",
+                    "SupportDir: /usr/lib/apt-cacher-ng", "ReportPage: acng-report.html", "ExThreshold: 4",
+                    "FollowIndexFileRemoval: 1", "LocalDirs: acng-doc /usr/share/doc/apt-cacher-ng"]
+
+
+def _role_acng_conf() -> str:
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    return env.from_string((ROLE / "templates/acng.conf.j2").read_text()).render(
+        ansible_managed="managed", apt_cache_package_conf_diverted="/etc/apt-cacher-ng/acng.conf.distrib",
+        apt_cache_report_page=DEFAULTS["apt_cache_report_page"])
 
 
 def _confdir(tmp_path) -> Path:
     conf = tmp_path / "etc"
     conf.mkdir()
-    (conf / "acng.conf").write_text(STOCK_ACNG_CONF)
+    (conf / "acng.conf").write_text(_role_acng_conf())
+    # The package's file under its diverted name: not *.conf, not read.
+    (conf / "acng.conf.distrib").write_text(STOCK_ACNG_CONF + "AdminAuth: pkg:theirs\n")
     (conf / "security.conf").write_text(SECURITY_CONF)
     (conf / "admin_auth.conf").write_text("AdminAuth: acng-admin:our-secret\n")
     (conf / "zzz_override.conf").write_text(_render())
@@ -503,29 +516,42 @@ def _confdir(tmp_path) -> Path:
 
 
 def _conf_run(tmp_path, conf, names):
-    return _run_tasks(tmp_path, ROLE / ("tasks/server.yml" if names == KEEP else "tasks/verify/main.yml"), names,
-                      tmp_path / "cache", apt_cache_conf_dir=str(conf),
-                      apt_cache_admin_auth_file=str(conf / "admin_auth.conf"))
+    return _run_tasks(tmp_path, ROLE / "tasks/verify/main.yml", names, tmp_path / "cache",
+                      apt_cache_conf_dir=str(conf), apt_cache_admin_auth_file=str(conf / "admin_auth.conf"))
 
 
-def test_the_package_keeps_only_the_debian_remaps(tmp_path):
+def test_the_roles_acng_conf_is_the_packages_with_the_debian_remaps_only():
+    lines = [l for l in _role_acng_conf().splitlines() if l and not l.startswith("#")]
+    stock = [l for l in STOCK_ACNG_CONF.splitlines() if l.startswith("Remap-")]
+    assert [l for l in lines if l.startswith("Remap-")] == [l for l in stock if l.startswith(("Remap-debrep", "Remap-secdeb"))]
+    assert [l for l in lines if not l.startswith("Remap-")] == PACKAGE_SETTINGS
+
+
+def test_the_packages_acng_conf_is_diverted_before_the_roles_is_installed():
+    tasks = yaml.safe_load((ROLE / "tasks/server.yml").read_text())
+    names = [t["name"] for t in tasks]
+    divert = tasks[names.index("Divert the package's acng.conf")]["community.general.dpkg_divert"]
+    assert divert == {"path": "{{ apt_cache_conf_dir }}/acng.conf", "divert": "{{ apt_cache_package_conf_diverted }}",
+                      "rename": True}
+    assert DEFAULTS["apt_cache_package_conf_diverted"] == "{{ apt_cache_conf_dir }}/acng.conf.distrib"
+    install = tasks[names.index("Install the role's acng.conf")]
+    assert install["ansible.builtin.template"]["src"] == "acng.conf.j2"
+    assert names.index("Install apt-cacher-ng") < names.index("Divert the package's acng.conf") < names.index(
+        "Install the role's acng.conf")
+    assert "Assert the package's acng.conf is diverted" in (ROLE / "tasks/verify/main.yml").read_text()
+
+
+def test_verify_passes_the_roles_acng_conf_and_fails_the_packages(tmp_path):
     conf = _confdir(tmp_path)
     p = _conf_run(tmp_path, conf, CONF_CHECKS)
-    assert p.returncode != 0 and "uburep" in p.stdout and "gentoo" in p.stdout, p.stdout + p.stderr
-    p = _conf_run(tmp_path, conf, KEEP)
     assert p.returncode == 0, p.stdout + p.stderr
-    text = (conf / "acng.conf").read_text()
-    assert [l.split(":")[0] for l in text.splitlines() if l.startswith("Remap-")] == ["Remap-debrep", "Remap-secdeb"]
-    # Only Remap- lines go; comments that mention them and the rest stay.
-    assert "# repository names (see Remap-...)" in text and "ReportPage: acng-report.html" in text
-    assert _conf_run(tmp_path, conf, KEEP).stdout.count("changed=0") == 1
+    (conf / "acng.conf").write_text(STOCK_ACNG_CONF)
     p = _conf_run(tmp_path, conf, CONF_CHECKS)
-    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.returncode != 0 and "uburep" in p.stdout and "gentoo" in p.stdout, p.stdout + p.stderr
 
 
 def test_verify_fails_on_a_remap_put_back(tmp_path):
     conf = _confdir(tmp_path)
-    _conf_run(tmp_path, conf, KEEP)
     (conf / "zz_local.conf").write_text("  remap-klxrep = file:kali_mirrors /kali ; file:backends_kali\n")
     p = _conf_run(tmp_path, conf, CONF_CHECKS)
     assert p.returncode != 0 and "names the remaps klxrep" in p.stdout, p.stdout + p.stderr
@@ -534,7 +560,6 @@ def test_verify_fails_on_a_remap_put_back(tmp_path):
 @pytest.mark.parametrize("line", ["AdminAuth: other:theirs", "  adminauth=other:theirs"])
 def test_verify_fails_on_adminauth_in_another_file_without_printing_it(tmp_path, line):
     conf = _confdir(tmp_path)
-    _conf_run(tmp_path, conf, KEEP)
     (conf / "security.conf").write_text(SECURITY_CONF + line + "\n")
     p = _conf_run(tmp_path, conf, CONF_CHECKS)
     assert p.returncode != 0 and "security.conf" in p.stdout, p.stdout + p.stderr
