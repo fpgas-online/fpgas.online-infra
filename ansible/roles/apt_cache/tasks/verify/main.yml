@@ -120,6 +120,68 @@
       loop_control:
         label: "{{ item.item }}"
 
+    # The other half: the cache fetches from nothing but those backends. A
+    # host that no remap names is refused before any connection to it, as a
+    # path under the cache and as a proxy request alike.
+    - name: Ask the cache for a host that no remap names
+      ansible.builtin.uri:
+        url: "{{ item.url if item.proxy else 'http://127.0.0.1:' ~ apt_cache_port ~ item.url }}"
+        return_content: false
+        timeout: 60
+      environment:
+        http_proxy: "{{ ('http://127.0.0.1:' ~ apt_cache_port) if item.proxy else '' }}"
+        no_proxy: ""
+      failed_when: false
+      register: apt_cache_v_refused
+      loop: "{{ apt_cache_refused_probes }}"
+      loop_control:
+        label: "{{ item.url }}"
+
+    - name: Assert the cache refuses every host that no remap names
+      ansible.builtin.assert:
+        that:
+          - item.status == apt_cache_refused_status
+          - apt_cache_refused_reason in item.msg | default('')
+        fail_msg: >-
+          {{ item.item.url }}{{ ' (as a proxy request)' if item.item.proxy else '' }}
+          answered {{ item.status }} ({{ item.msg | default('') }}), not
+          {{ apt_cache_refused_status }} "{{ apt_cache_refused_reason }}": the
+          cache fetches from hosts no remap names. Check ForceManaged in
+          /etc/apt-cacher-ng/zzz_override.conf.
+      loop: "{{ apt_cache_v_refused.results }}"
+      loop_control:
+        label: "{{ item.item.url }}"
+
+    # curl reports the proxy's answer to its CONNECT in %{http_connect}.
+    # (noqa: command-instead-of-module: uri cannot show the CONNECT answer.)
+    - name: Ask the cache for a CONNECT tunnel  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -m
+          - "60"
+          - -w
+          - "%{http_connect}"
+          - --proxytunnel
+          - -x
+          - "http://127.0.0.1:{{ apt_cache_port }}"
+          - "https://{{ apt_cache_refused_connect }}/"
+      changed_when: false
+      failed_when: false
+      register: apt_cache_v_connect
+
+    - name: Assert the cache refuses CONNECT tunnels
+      ansible.builtin.assert:
+        that: apt_cache_v_connect.stdout == apt_cache_refused_status | string
+        fail_msg: >-
+          CONNECT {{ apt_cache_refused_connect }} through the cache answered
+          '{{ apt_cache_v_connect.stdout }}' (curl rc {{ apt_cache_v_connect.rc }}:
+          {{ apt_cache_v_connect.stderr }}), not {{ apt_cache_refused_status }}.
+          Check PassThroughPattern in /etc/apt-cacher-ng/zzz_override.conf.
+
     - name: Check the nginx config is valid
       ansible.builtin.command: nginx -t
       changed_when: false
