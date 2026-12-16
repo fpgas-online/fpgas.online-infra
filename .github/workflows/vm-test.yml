@@ -202,10 +202,11 @@ jobs:
     name: Promote to bookworm-armhf
     needs: [nfsroot, vm-test]
     # Not after a dispatch that installed an unmerged site or poe (site_ref, poe_ref): the gate would then rest on
-    # a test of code that is not on main.
+    # a test of code that is not on main. The inputs are looked at only on a dispatch, where they are strings;
+    # on a push or a schedule they are not set, and promote must not hang on how null compares with ''.
     if: >-
       github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-      && inputs.site_ref == '' && inputs.poe_ref == ''
+      && (github.event_name != 'workflow_dispatch' || (inputs.site_ref == '' && inputs.poe_ref == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
