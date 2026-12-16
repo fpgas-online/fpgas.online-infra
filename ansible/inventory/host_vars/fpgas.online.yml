@@ -100,7 +100,7 @@ switches:
   - index: 1                      # GSM7252PS-s2 — HEAD (tweed eth-local trunks here)
     model: gsm7252ps
     mgmt_host: "10.1.5.23"
-    mgmt_host6: "2404:e80:a137:105::23"
+    mgmt_host6: "2404:e80:a137:105::23"   # reserved: not held by the switch on 16 Dec 2026; the /64 is refused whole
     access_ports: 40              # 1/0/1-40 only; 41+ reserved for special items
     gateway_trunk_port: 47        # tweed eth-local
     downstream_trunk_ports: [50]  # -> S3300 (GSM 1/0/50 <-> S3300 1/xg51)

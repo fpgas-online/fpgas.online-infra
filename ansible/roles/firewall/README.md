@@ -26,7 +26,7 @@ the internet.
 | a board to a private address beyond the uplink, the router's private link address included | refused at once (TCP with a reset, anything else with ICMP port unreachable), and counted | accepted | accepted |
 | out to the uplink with a source that is not the boards' own networks | dropped, and counted | accepted | accepted |
 | from the internet to a board's forwarded port | accepted | accepted (`ct status dnat`) | accepted |
-| from the uplink with a private source to a board's forwarded port | dropped, and counted | accepted (`ct status dnat`) | accepted |
+| from the uplink with a private source to a board's forwarded port (an operator's VPN client or a machine on the site's LAN included) | dropped, and counted | accepted (`ct status dnat`) | accepted |
 | from the uplink with a private source, not to a forwarded port | dropped, and counted | dropped (policy) | accepted |
 | from the uplink to an address that is not a board's | dropped, and counted | dropped (policy) | accepted |
 | replies of existing connections, and the ICMP errors about them | accepted, whatever their address | accepted | accepted |
@@ -63,6 +63,9 @@ SYN, a second later; a reset ends it at once.
 | the fleet's switches, any protocol, any port | every address the inventory names for one, in both families (`switches[].mgmt_host` and `mgmt_host6`, `switch.host`), and the whole of their management networks (`switch_management_networks`): the sets `fleet_switches4` and `fleet_switches6`, which leave out an address a listed network already covers |
 | mail, tcp 25, 465, 587, 2525 | SMTP relay (RFC 5321), submission over TLS (RFC 8314), submission (RFC 6409), a common alternative submission port |
 | IRC, tcp 194, 994, 6660-6669, 6697, 7000 | irc and ircs (IANA), ircu 6665-6669 (IANA; 6667 the usual plain-text port, RFC 7194), ircs-u 6697 (RFC 7194, IRC over TLS), 6660-6664 and 7000 (common, not registered for IRC) |
+
+TCP 2525 and 7000 carry other things too; they are refused on purpose. Mail sent through a web page over https is
+not stopped: https stays open.
 
 `switch_management_networks` is the one network above the gateway that the rules name, on Tim's explicit word for the
 switches. It sits beside the principle that the gateway does not list the site's networks; do not remove it. It is
