@@ -227,6 +227,51 @@
       loop_control:
         label: "{{ item.item.key }}"
 
+    # acng reads every *.conf of its configuration directory, in sorted
+    # order (src/acfg.cc ReadConfigDirectory: ExpandFilePattern(confdir +
+    # "/*.conf", sorted)); keys are matched without case (GetPropPtr,
+    # strcasecmp) and end at the first ':' or '=' (ParseOptionLine); text
+    # after '#' is a comment. A later AdminAuth line would replace ours, and
+    # a Remap- line anywhere adds a remap. grep prints file names and
+    # remap names only, never a value.
+    - name: Find acng's configuration files
+      ansible.builtin.find:
+        paths: "{{ apt_cache_conf_dir }}"
+        patterns: "*.conf"
+      register: apt_cache_v_conffiles
+
+    - name: Find the configuration files that set AdminAuth
+      ansible.builtin.command:
+        argv: "{{ ['grep', '-l', '-i', '-E', '^[[:space:]]*AdminAuth[[:space:]]*[:=]']
+                  + (apt_cache_v_conffiles.files | map(attribute='path') | sort) }}"
+      changed_when: false
+      failed_when: apt_cache_v_adminauth.rc > 1
+      register: apt_cache_v_adminauth
+
+    - name: Assert only the credentials file sets AdminAuth
+      ansible.builtin.assert:
+        that: apt_cache_v_adminauth.stdout_lines == [apt_cache_admin_auth_file]
+        fail_msg: >-
+          AdminAuth is set in {{ apt_cache_v_adminauth.stdout_lines | join(', ') or 'no file' }};
+          only {{ apt_cache_admin_auth_file }} may set it.
+
+    - name: Find the remaps acng's configuration names
+      ansible.builtin.command:
+        argv: "{{ ['grep', '-h', '-o', '-i', '-E', '^[[:space:]]*Remap-[^:=[:space:]]+']
+                  + (apt_cache_v_conffiles.files | map(attribute='path') | sort) }}"
+      changed_when: false
+      register: apt_cache_v_remaplines
+
+    - name: Assert acng's configuration names only the kept remaps
+      ansible.builtin.assert:
+        that: apt_cache_v_remapnames | difference(apt_cache_kept_entries) | length == 0
+        fail_msg: >-
+          acng's configuration names the remaps {{ apt_cache_v_remapnames | difference(apt_cache_kept_entries)
+          | join(', ') }}, which are not kept ({{ apt_cache_kept_entries | join(', ') }}).
+      vars:
+        apt_cache_v_remapnames: >-
+          {{ apt_cache_v_remaplines.stdout_lines | map('trim') | map('regex_replace', '^remap-', '', ignorecase=True) | unique | list }}
+
     - name: Check the credentials file
       ansible.builtin.stat:
         path: "{{ apt_cache_admin_auth_file }}"
