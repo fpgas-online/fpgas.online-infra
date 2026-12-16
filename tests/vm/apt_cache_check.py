@@ -10,7 +10,9 @@ sources.list names:
    a proxy request, with the role's refusal status and reason;
 3. a CONNECT tunnel is refused;
 4. the report page's count, which changes nothing, is refused without the
-   credentials (every action of the page is behind the same check).
+   credentials (every action of the page is behind the same check);
+5. `apt-get update` over every source of the root ends with no error and
+   no warning, and one package downloads from the Raspberry Pi archive.
 
 The requests are made by a short Python script on the Pi (python3 is in
 every root; curl need not be). Fails loud: one wrong answer fails the run,
@@ -122,6 +124,50 @@ def judge(todo: list[dict], answers: list[dict]) -> list[str]:
     return bad
 
 
+# `apt-get update` on the Pi, over every source of the root. --error-on=any
+# makes any failed source end it with an error status; the output is read
+# too, for warnings, which do not change the status. apt 2.6 (bookworm)
+# prints W:, E: and Err:; later apt spells them out.
+APT_UPDATE = "sudo env LC_ALL=C apt-get update --error-on=any"
+_APT_PROBLEM = re.compile(r"^(?:W|E|Err|Warning|Error):", re.M)
+
+# One small package that only the Raspberry Pi archive has (raspi.list:
+# roles/apt_cache/templates/raspi.list.j2, the /raspberrypi remap).
+DOWNLOAD_PACKAGE = "raspi-config"
+DOWNLOAD_PATH = "/raspberrypi/"
+
+
+def update_problems(out: str) -> list[str]:
+    """What is wrong with one `apt-get update` (pi_sh output: rc line first)."""
+    rc, _, body = out.partition("\n")
+    bad = [l for l in body.splitlines() if _APT_PROBLEM.match(l)]
+    if rc != "rc=0":
+        bad.insert(0, f"apt-get update ended with {rc}")
+    return bad
+
+
+def download_command(package: str) -> str:
+    """Print where apt fetches `package` from, then download it into a new directory and list it."""
+    q = shlex.quote(package)
+    return (f"d=$HOME/apt-cache-check && rm -rf \"$d\" && mkdir \"$d\" && cd \"$d\" && "
+            f"LC_ALL=C apt-get --print-uris download {q} && LC_ALL=C apt-get download {q} && ls -l")
+
+
+def download_problems(out: str, package: str, base: str) -> list[str]:
+    """What is wrong with download_command's output: it must come from the cache's Raspberry Pi archive path."""
+    rc, _, body = out.partition("\n")
+    uris = re.findall(r"^'([^']+)' (\S+) (\d+) ", body, re.M)
+    bad = [] if rc == "rc=0" else [f"the download of {package} ended with {rc}"]
+    if len(uris) != 1:
+        return bad + [f"apt names {len(uris)} files for {package}, want 1"]
+    url, name, size = uris[0]
+    if not url.startswith(base + DOWNLOAD_PATH):
+        bad.append(f"{package} comes from {url}, not from {base}{DOWNLOAD_PATH}")
+    if not re.search(rf"\s{size}\s.*\s{re.escape(name)}$", body, re.M):
+        bad.append(f"no {name} of {size} bytes was downloaded")
+    return bad
+
+
 def run(pi_sh) -> bool:
     """Ask the cache from the Pi; print every answer; False on any wrong one."""
     out = pi_sh("cat /etc/apt/sources.list")
@@ -150,4 +196,11 @@ def run(pi_sh) -> bool:
     if rc != "rc=0":
         print(f"ERROR: the Pi's apt cache probe ended with {rc}")
         return False
-    return not bad
+    out = pi_sh(APT_UPDATE, timeout=1500)
+    print(f"[apt cache from the Pi] {APT_UPDATE}:\n{out}")
+    out_dl = pi_sh(download_command(DOWNLOAD_PACKAGE), timeout=600)
+    print(f"[apt cache from the Pi] apt-get download {DOWNLOAD_PACKAGE}:\n{out_dl}")
+    apt_bad = update_problems(out) + download_problems(out_dl, DOWNLOAD_PACKAGE, base)
+    for line in apt_bad:
+        print(f"ERROR: apt cache from the Pi: {line}")
+    return not bad and not apt_bad

@@ -66,7 +66,7 @@ all**. To add one:
 `verify/main.yml` fetches every remap's probe through the cache, asks for the
 hosts in `apt_cache_refused_probes` and for a CONNECT tunnel and expects each
 to be refused, and fails if any `deb` or `URIs:` line in the NFS root does not
-start with `apt_cache_url`. It checks that the package's `acng.conf` is diverted and is the one
+start with `apt_cache_url` or names a path under it that no remap serves. It checks that the package's `acng.conf` is diverted and is the one
 the template was made from (`apt_cache_package_conf_sha256`; when the package
 changes it, update the template and the hash), that unattended-upgrades, if
 installed, runs with `--force-confold` in `DPkg::Options` (otherwise it would
@@ -82,7 +82,9 @@ It checks that the cron job is on, and that the last maintenance report
 names only cache paths under kept remaps and no address; with no such report
 yet it passes with a note. It never starts an expiration. The VM test asks
 the same of the cache from the virtual Pi, the count without credentials
-included (`tests/vm/apt_cache_check.py`).
+included, then runs `apt-get update` over every source of the root and fails
+on any error or warning, and downloads one package (`raspi-config`) from the
+Raspberry Pi archive (`tests/vm/apt_cache_check.py`).
 
 ## Prerequisites (outside this repo)
 
