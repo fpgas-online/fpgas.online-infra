@@ -38,9 +38,9 @@ OUTPUT_CHAIN = """table inet filter {
 
 WEB_TERMINAL_RULES = [
     'oif "lo" ct state established counter packets 1520 bytes 913225 accept',
-    'oif "lo" counter packets 2 bytes 120 reject',
+    'oif "lo" counter packets 2 bytes 120 goto web_terminal_refuse',
     "ip daddr { 10.21.1.1, 10.21.1.2, 10.21.2.48 } tcp dport 22 counter packets 41 bytes 2460 accept",
-    "counter packets 3 bytes 180 reject",
+    "counter packets 3 bytes 180 goto web_terminal_refuse",
 ]
 
 
@@ -49,10 +49,22 @@ def _web_terminal_chain(rules: list[str]) -> str:
     return f"table inet filter {{\n\tchain web_terminal {{\n{body}\t}}\n}}\n"
 
 
-def _firewall(output: str = OUTPUT_CHAIN, rules: list[str] = WEB_TERMINAL_RULES, uid: str = "997") -> dict:
+# As `nft list chain inet filter web_terminal_refuse` prints it.
+REFUSE_CHAIN = """table inet filter {
+\tchain web_terminal_refuse {
+\t\tmeta l4proto tcp reject with tcp reset
+\t\treject
+\t}
+}
+"""
+
+
+def _firewall(output: str = OUTPUT_CHAIN, rules: list[str] = WEB_TERMINAL_RULES, uid: str = "997",
+              refuse: str = REFUSE_CHAIN) -> dict:
     return {
         "firewall_nft_output": {"stdout": output},
         "firewall_nft_web_terminal": {"stdout": _web_terminal_chain(rules)},
+        "firewall_nft_web_terminal_refuse": {"stdout": refuse},
         "ansible_facts": {"getent_passwd": {"wssh": ["x", uid, uid, "", "/nonexistent", "/usr/sbin/nologin"]}},
     }
 
@@ -80,8 +92,8 @@ def test_the_chain_check_passes_on_the_four_rules_in_order():
     assert _assert(FIREWALL_VERIFY, CHAIN, _firewall())
 
 
-def test_the_chain_check_takes_a_network_and_reject_with_a_type():
-    rules = [r.replace("reject", "reject with icmpx port-unreachable") for r in WEB_TERMINAL_RULES]
+def test_the_chain_check_takes_a_network():
+    rules = list(WEB_TERMINAL_RULES)
     rules[2] = "ip daddr 10.21.0.0/24 tcp dport 22 counter packets 0 bytes 0 accept"
     assert _assert(FIREWALL_VERIFY, CHAIN, _firewall(rules=rules))
 
@@ -131,3 +143,24 @@ def test_the_listening_check_fails_on_any_other_address_or_none(lines):
 def test_the_process_user_check(pid, user, ok):
     variables = {"wssh_main_pid": {"stdout": pid + "\n"}, "wssh_process_user": {"stdout": user + "\n"}}
     assert _assert(WSSH_VERIFY, RUNS_AS, variables) is ok
+
+
+REFUSE = "Assert the web terminal's refusal chain resets TCP and refuses the rest"
+
+
+@pytest.mark.parametrize("refuse", [
+    REFUSE_CHAIN,
+    REFUSE_CHAIN.replace("\t\treject\n", "\t\treject with icmpx port-unreachable\n"),
+], ids=["plain", "with-type"])
+def test_the_refuse_check_passes_on_a_reset_for_tcp_then_a_reject(refuse):
+    assert _assert(FIREWALL_VERIFY, REFUSE, _firewall(refuse=refuse))
+
+
+@pytest.mark.parametrize("refuse", [
+    REFUSE_CHAIN.replace("\t\tmeta l4proto tcp reject with tcp reset\n", ""),
+    REFUSE_CHAIN.replace("\t\treject\n", ""),
+    REFUSE_CHAIN.replace("reject with tcp reset", "drop"),
+    REFUSE_CHAIN.replace("\t\treject\n", "\t\taccept\n"),
+], ids=["no-reset", "no-reject", "drop", "accept"])
+def test_the_refuse_check_fails_on_any_other_chain(refuse):
+    assert not _assert(FIREWALL_VERIFY, REFUSE, _firewall(refuse=refuse))

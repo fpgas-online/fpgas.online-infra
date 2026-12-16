@@ -75,9 +75,9 @@ def _chain(text: str, name: str) -> list[str]:
 def _web_terminal_rules(boards: str) -> list[str]:
     return [
         'oif "lo" ct state established counter accept;',
-        'oif "lo" counter reject;',
+        'oif "lo" counter goto web_terminal_refuse;',
         f"ip daddr {boards} tcp dport 22 counter accept;",
-        "counter reject;",
+        "counter goto web_terminal_refuse;",
     ]
 
 
@@ -137,6 +137,15 @@ def test_the_jump_is_for_the_web_terminal_user_only(host_vars):
 
 def _tasks(path: Path) -> list[dict]:
     return yaml.safe_load(path.read_text())
+
+
+@pytest.mark.parametrize("host_vars", [PER_PORT, LEGACY], ids=["per-port", "legacy"])
+def test_a_refused_connection_gets_a_tcp_reset_and_anything_else_an_icmp_error(host_vars):
+    text = _render(host_vars, **(LEGACY_MISSING if host_vars == LEGACY else {}))
+    assert _chain(text, "web_terminal_refuse") == [
+        "meta l4proto tcp reject with tcp reset;",
+        "reject;",
+    ]
 
 
 def test_the_firewall_role_creates_the_user_before_it_writes_the_rules():

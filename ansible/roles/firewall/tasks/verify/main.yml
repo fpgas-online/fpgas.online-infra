@@ -124,7 +124,21 @@
     that: >-
       firewall_nft_web_terminal.stdout is search(
       'oif "lo" ct state established counter packets \\d+ bytes \\d+ accept\\s+'
-      ~ 'oif "lo" counter packets \\d+ bytes \\d+ reject[^\\n]*\\s+'
+      ~ 'oif "lo" counter packets \\d+ bytes \\d+ goto web_terminal_refuse\\s+'
       ~ 'ip daddr [^\\n]+ tcp dport (22|ssh) counter packets \\d+ bytes \\d+ accept\\s+'
-      ~ 'counter packets \\d+ bytes \\d+ reject[^\\n]*\\s+}')
+      ~ 'counter packets \\d+ bytes \\d+ goto web_terminal_refuse\\s+}')
     fail_msg: "{{ firewall_nft_web_terminal.stdout }}"
+
+- name: Get the web terminal's refusal chain
+  ansible.builtin.command: nft list chain inet filter web_terminal_refuse
+  changed_when: false
+  register: firewall_nft_web_terminal_refuse
+
+- name: Assert the web terminal's refusal chain resets TCP and refuses the rest
+  ansible.builtin.assert:
+    that: >-
+      firewall_nft_web_terminal_refuse.stdout is search(
+      'chain web_terminal_refuse \\{\\s+'
+      ~ 'meta l4proto tcp reject with tcp reset\\s+'
+      ~ 'reject( with icmpx (type )?port-unreachable)?\\s+}')
+    fail_msg: "{{ firewall_nft_web_terminal_refuse.stdout }}"
