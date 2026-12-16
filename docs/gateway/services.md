@@ -20,6 +20,8 @@
   a port whose device never registers. The script never waits for the broker: it leaves the record on
   `/run/fpgas-gateway-publish.sock`, and the service `fpgas-gateway-publish` publishes it. With the broker down the
   service drops the oldest records rather than queue them without end, and says so in its journal.
+  The verify play leaves a record of the kind `check` there and waits until it is back from the broker; the site
+  ignores that kind.
   The script replaces `send_stat.conf`, whose `send_stat.py` was never installed on the gateway (issue #194). The same
   role installs `dnsmasq-utils`, `mosquitto-clients` and `/usr/local/sbin/fpgas-release-port-lease`, which
   releases one port's leases (`dhcp_release`, `dhcp_release6`) and checks the lease file; the site's account may run
@@ -52,7 +54,7 @@
   read 2026-10-14).
 - **redis** (`site`, `redis-server.service`; the role installs the Debian `redis` package without naming a unit, and its own verify tasks assert `redis-server.service`) backs the `channels_redis` layer the live Pi status page uses.
 - **certbot** (`site`; the role writes no unit of its own, renewal is whatever the installed certbot ships, and on tweed that is the snap build) obtains the TLS certificate: [Certificates and the web at welland](certificates.md).
-- **webssh** (`wssh`, `wssh.socket`, `wssh.service`) runs in its own venv behind a systemd socket, with an nginx include that publishes the browser terminal.
+- **webssh** (`wssh`, `wssh.service`) runs in its own venv as the system user `wssh` (created by `firewall`, whose output chain lets that user connect only to the boards' port 22 and answer nginx on loopback), listening on `127.0.0.1:8888`, with an nginx include that publishes the browser terminal at `/wssh/`.
 - **nginx-rtmp and fancyindex** (`cam/stream-server`, modules inside `nginx.service`) take the RTMP feeds the Pis push and republish them as HLS from a tmpfs, with the front-end nginx include beside it.
 - **The Tiny Tapeout site** (`ttsite`, only where `tt_boards` is defined) loads the board catalogue into Django, pins the Commander embed bundle by version and SHA-256, and renders the `tinytapeout.fpgas.online` vhost with one WebSocket proxy per live board.
 

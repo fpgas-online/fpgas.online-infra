@@ -159,6 +159,25 @@ table inet filter {
 
   chain output {
     type filter hook output priority 0;
+    meta skuid {{ firewall_web_terminal_user.uid }} jump web_terminal;
+  }
+
+  # The web terminal's service (roles/wssh, user wssh, created by this role,
+  # by its uid):
+  # answers to nginx on loopback, the boards' ssh port, and nothing else.
+  chain web_terminal {
+    oif "lo" ct state established counter accept;
+    oif "lo" counter goto web_terminal_refuse;
+    # The boards by address, from the same map as the DNAT below and roles/pxe's per-port ranges.
+    ip daddr { {% for e in switches | port_vlan_map(pib_network, pib_network6_base) %}{{ e.ip4 }}{{ ", " if not loop.last }}{% endfor %} } tcp dport 22 counter accept;
+    counter goto web_terminal_refuse;
+  }
+
+  # A refused connection ends at once: TCP gets a reset, in both families (an ICMPv6 error
+  # ends a TCP connect only at its second SYN, about a second later); anything else an ICMP error.
+  chain web_terminal_refuse {
+    meta l4proto tcp reject with tcp reset;
+    reject;
   }
 
 }
@@ -257,6 +276,27 @@ table inet filter {
 
   chain output {
     type filter hook output priority 0;
+    meta skuid {{ firewall_web_terminal_user.uid }} jump web_terminal;
+  }
+
+  # The web terminal's service (roles/wssh, user wssh, created by this role,
+  # by its uid):
+  # answers to nginx on loopback, the boards' ssh port, and nothing else.
+  chain web_terminal {
+    oif "lo" ct state established counter accept;
+    oif "lo" counter goto web_terminal_refuse;
+    # The boards by address, as the DNAT below and roles/pxe's dhcp-host lines give them.
+{% if switch.nos %}
+    ip daddr { {% for pi in switch.nos %}{{ pib_network }}.{{ 100 + pi.port }}{{ ", " if not loop.last }}{% endfor %} } tcp dport 22 counter accept;
+{% endif %}
+    counter goto web_terminal_refuse;
+  }
+
+  # A refused connection ends at once: TCP gets a reset, in both families (an ICMPv6 error
+  # ends a TCP connect only at its second SYN, about a second later); anything else an ICMP error.
+  chain web_terminal_refuse {
+    meta l4proto tcp reject with tcp reset;
+    reject;
   }
 
 }
