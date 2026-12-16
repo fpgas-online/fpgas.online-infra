@@ -20,6 +20,8 @@
   a port whose device never registers. The script never waits for the broker: it leaves the record on
   `/run/fpgas-gateway-publish.sock`, and the service `fpgas-gateway-publish` publishes it. With the broker down the
   service drops the oldest records rather than queue them without end, and says so in its journal.
+  The verify play leaves a record of the kind `check` there and waits until it is back from the broker; the site
+  ignores that kind.
   The script replaces `send_stat.conf`, whose `send_stat.py` was never installed on the gateway (issue #194). The same
   role installs `dnsmasq-utils`, `mosquitto-clients` and `/usr/local/sbin/fpgas-release-port-lease`, which
   releases one port's leases (`dhcp_release`, `dhcp_release6`) and checks the lease file; the site's account may run
