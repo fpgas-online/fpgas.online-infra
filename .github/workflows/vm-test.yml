@@ -201,7 +201,11 @@ jobs:
   promote:
     name: Promote to bookworm-armhf
     needs: [nfsroot, vm-test]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Not after a dispatch that installed an unmerged site or poe (site_ref, poe_ref): the gate would then rest on
+    # a test of code that is not on main.
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      && inputs.site_ref == '' && inputs.poe_ref == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
