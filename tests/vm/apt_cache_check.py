@@ -7,9 +7,12 @@ sources.list names:
 1. every source the root uses still fetches: each remap's probe and the
    stock Debian ones (roles/apt_cache/defaults/main.yml), answered 200;
 2. a host that no remap names is refused, as a path under the cache and as
-   a proxy request, and so is the report page and its actions, with the
-   role's refusal status and reason;
-3. a CONNECT tunnel is refused.
+   a proxy request, with the role's refusal status and reason;
+3. a CONNECT tunnel is refused;
+4. every action of the report page is refused without the credentials.
+   The count, which changes nothing, is asked first; the probe stops there
+   unless it was refused, so a cache without the credentials is never asked
+   for the actions that delete.
 
 The requests are made by a short Python script on the Pi (python3 is in
 every root; curl need not be). Fails loud: one wrong answer fails the run,
@@ -64,6 +67,8 @@ for c in json.loads(sys.argv[1]):
     else:
         status, reason = get(c["url"], c.get("proxy"))
     out.append({"status": status, "reason": reason})
+    if "gate" in c and status != c["gate"]:
+        break
 print("APT_CACHE_ANSWERS " + json.dumps(out))
 '''
 
@@ -97,24 +102,31 @@ def checks(defaults: dict, base: str) -> list[dict]:
             out.append({"kind": "get", "url": f"{base}{p['url']}", **refused})
     out.append({"kind": "connect", "url": defaults["apt_cache_refused_connect"], "proxy": base,
                 "want": defaults["apt_cache_refused_status"]})
+    admin = {"want": defaults["apt_cache_admin_refused_status"], "reason": defaults["apt_cache_admin_refused_reason"]}
+    for i, a in enumerate(defaults["apt_cache_report_actions"]):
+        c = {"kind": "get", "url": f"{base}/acng-report.html?{a}", **admin}
+        if i == 0:
+            c["gate"] = admin["want"]
+        out.append(c)
     return out
 
 
 def command(todo: list[dict]) -> str:
     """The shell command that runs PI_PROBE on the Pi over these checks."""
-    asked = [{k: c[k] for k in ("kind", "url", "proxy") if k in c} for c in todo]
+    asked = [{k: c[k] for k in ("kind", "url", "proxy", "gate") if k in c} for c in todo]
     return f"python3 - {shlex.quote(json.dumps(asked))} <<'PROBE'\n{PI_PROBE}\nPROBE"
 
 
 def judge(todo: list[dict], answers: list[dict]) -> list[str]:
     """One line per check that did not get its answer."""
-    if len(answers) != len(todo):
-        return [f"{len(answers)} answers for {len(todo)} checks"]
     bad = []
     for c, a in zip(todo, answers):
         if a["status"] != c["want"] or ("reason" in c and c["reason"] not in (a["reason"] or "")):
             want = f"{c['want']} {c.get('reason', '')}".strip()
             bad.append(f"{c['kind']} {c['url']}: got {a['status']} {a['reason']}, want {want}")
+    if len(answers) != len(todo):
+        bad.append(f"{len(answers)} answers for {len(todo)} checks; not asked: "
+                   + ", ".join(c["url"] for c in todo[len(answers):]))
     return bad
 
 
