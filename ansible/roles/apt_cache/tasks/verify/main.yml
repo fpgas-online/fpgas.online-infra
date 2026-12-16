@@ -542,3 +542,19 @@
         apt_cache_v_bypass: >-
           {{ apt_cache_v_sources.stdout | regex_findall('[a-z][a-z0-9+.-]*://[^\s\]]+')
              | reject('match', (apt_cache_url | regex_escape) ~ '/') | list }}
+
+    # The cache answers only the paths of its remaps: a source under any
+    # other path fails `apt-get update` on every board.
+    - name: Assert every NFS root source is under a path the cache serves
+      ansible.builtin.assert:
+        that: apt_cache_v_unserved | length == 0
+        fail_msg: >-
+          These apt sources in {{ nfs_root }}/root name paths under
+          {{ apt_cache_url }} that no remap serves, so `apt-get update` on a
+          board fails for them: {{ apt_cache_v_unserved | join(', ') }}. Add
+          a remap (apt_cache_remaps) for each.
+      vars:
+        apt_cache_v_served: "{{ (apt_cache_remaps | map(attribute='path') | list) + apt_cache_stock_paths }}"
+        apt_cache_v_unserved: >-
+          {{ apt_cache_v_sources.stdout | regex_findall((apt_cache_url | regex_escape) ~ '(/[^\s/\]]*)')
+             | reject('in', apt_cache_v_served) | unique | list }}
