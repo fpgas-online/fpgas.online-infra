@@ -46,8 +46,12 @@ def test_the_purge_is_simulated_and_checked_first():
     sim = tasks()[index("Simulate the removal of PackageKit and software-properties-common")]
     assert sim["ansible.builtin.command"]["argv"] == ["apt-get", "--simulate", "purge", *GONE]
     check = tasks()[index("Assert the removal of PackageKit takes nothing else")]
+    extra = check["vars"]["onpi_packagekit_purge_extra"]
+    # apt-get --simulate prints one "Purg <package> [...]" line per package it would purge.
+    assert "onpi_packagekit_purge_sim.stdout_lines | select('match', '^Purg ') | map('split') | map(attribute=1)" in extra
     for name in GONE:
-        assert f"'{name}'" in check["vars"]["onpi_packagekit_purge_extra"]
+        assert f"'{name}'" in extra
+    assert check["ansible.builtin.assert"]["that"] == "onpi_packagekit_purge_extra | length == 0"
     assert (index("Simulate the removal of PackageKit and software-properties-common")
             < index("Assert the removal of PackageKit takes nothing else")
             < index("Remove PackageKit and software-properties-common"))
