@@ -24,6 +24,17 @@
     state: directory
     mode: "0755"
 
+# The access log format both TLS vhosts use (roles/site and roles/ttsite): nginx's combined format plus
+# $request_time (first byte read to last byte sent) and $upstream_response_time (gunicorn, daphne or mediamtx), so a
+# slow page can be put on the server or the network from the log (infra issue 406: a 9 s page load that the default
+# format could not explain). Written before any vhost names it, so no reload sees an unknown format.
+- name: Timed access log format
+  ansible.builtin.template:
+    src: templates/timed-log.conf.j2
+    dest: /etc/nginx/conf.d/timed-log.conf
+    mode: "0644"
+  notify: Reload nginx
+
 # Port 80 catch-all: serve ACME http-01 challenges from the webroot and send
 # everything else to https.  Replaces Debian's stock `default` vhost (removed
 # above); nginx otherwise picks an arbitrary vhost as default_server.
