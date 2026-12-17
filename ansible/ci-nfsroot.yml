@@ -204,6 +204,18 @@
         # fixpi/sunxi-image.yml: the Orange Pi H3 kernel every image carries.
         - linux-image-armmp
 
+    # roles/onpi/tasks/apt.yml purges these (fpgas.online-infra issue 411):
+    # PackageKit's apt hook must not come back with a package that pulls it in.
+    - name: Assert PackageKit is not in the root
+      ansible.builtin.command: dpkg-query --root={{ nfs_root }}/root -W -f='${Status}' {{ item }}
+      register: ci_nfsroot_absent_status
+      changed_when: false
+      failed_when: ci_nfsroot_absent_status.stdout == 'install ok installed'
+      loop:
+        - packagekit
+        - packagekit-tools
+        - software-properties-common
+
     - name: Assert pi user exists in the root
       ansible.builtin.command: "grep ^{{ user }}: {{ nfs_root }}/root/etc/passwd"
       changed_when: false

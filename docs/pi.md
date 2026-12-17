@@ -105,12 +105,16 @@ before the file was added has none. Every Pi sends it with its registration.
 | `nmap`, `tcpdump` | Network diagnosis. |
 | `rfkill`, `iw`, `wpasupplicant` | The radios' tools, for a Pi on [the setup port](pi/setup-port.md), where the radios are left on. |
 | `networkd-dispatcher` | Runs the fleet's script at each change of the network's state (`onpi`, `networkd.yml`). |
-| `ssh-import-id`, `software-properties-common` | Nothing on the Pi uses them. The gateway writes the Pis' keys instead ([Accounts and logins](access.md)). |
+| `ssh-import-id` | Nothing on the Pi uses it. The gateway writes the Pis' keys instead ([Accounts and logins](access.md)). |
 | `python3-full`, `python3-venv`, `python3-pip`, `python3-dev`, `pipx`, `python3-serial`, `python3-rpi.gpio`, `python3-numpy`, `python3-tqdm` | Python and the libraries the test scripts use. |
 | `build-essential`, `dkms`, `libfreetype6-dev`, `libjpeg-dev` | So a `pip install` with a C extension builds on the Pi. |
 | `jq`, `lm-sensors`, `gstreamer1.0-tools`, the GStreamer plugin sets `base`, `good`, `bad`, `ugly` and `base-apps`, `gstreamer1.0-libcamera`, `rpicam-apps-lite` | The camera pipeline (`cam_pi`). `jq` is there because the publisher script, [`gst-libcam.sh`](https://github.com/fpgas-online/fpgas.online-cam/blob/main/gst-libcam.sh), reads the Pi's default route with `ip -json route`. |
 
 `vim-tiny` is removed first: `dpkg-divert` refuses to rename its help file over the full `vim`'s.
+`packagekit`, `packagekit-tools` and `software-properties-common` are purged after the install. PackageKit's apt
+hook starts its daemon after every `apt-get update`, and on a busy board it prints `Error: Timeout was reached`
+([issue 411](https://github.com/fpgas-online/fpgas.online-infra/issues/411)). `software-properties-common` depends on
+PackageKit, and nothing on the Pi uses either. The image build stops if the purge would take anything else with them.
 `mpremote` and `uv` are installed with `pipx` into `/opt/pipx`, with their commands in `/usr/local/bin`. The tasks
 pin `PIPX_HOME` and `PIPX_BIN_DIR`, because a bare `pipx install` puts the commands on no user's `PATH`.
 
