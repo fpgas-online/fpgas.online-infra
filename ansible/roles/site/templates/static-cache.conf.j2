@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+# The Cache-Control of a file the site's vhosts (roles/site, roles/ttsite) serve from disk: "no-cache", because no
+# static file name is hashed or versioned (infra issue 409). Empty for a proxied response -- nginx then adds no header
+# -- so whatever Django, webssh or mediamtx send is the only Cache-Control the visitor gets. $upstream_addr is empty
+# exactly when the response did not come from an upstream.
+map $upstream_addr $fo_file_cache_control {
+    ""      "no-cache";
+    default "";
+}

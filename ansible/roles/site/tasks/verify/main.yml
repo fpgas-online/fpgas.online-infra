@@ -287,6 +287,47 @@
       https://{{ domain_name }}/fpgas/ answered in HTTP/{{ site_v_http2.stdout }}, not HTTP/2.
       Is `http2 on;` in its TLS server block (roles/site/templates/vhost.conf.j2)?
 
+# Compression and caching (infra issue 409), as a visitor's browser sees them: an unversioned script gzipped and
+# revalidated ("no-cache"); the versioned video player gzipped and kept a year. The player is checked where it is
+# installed (site PR 264); the script always.
+- name: Video player on disk
+  ansible.builtin.find:
+    paths: "{{ static_dir }}/videojs"
+    patterns: video.min.js
+    recurse: true
+  register: site_v_videojs
+
+- name: GET a script, and the video player where installed, through nginx asking for gzip  # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    curl -sS -k -o /dev/null -D - -H 'Accept-Encoding: gzip'
+    --resolve {{ domain_name }}:443:127.0.0.1
+    https://{{ domain_name }}{{ item.path }} | tr -d '\r' | tr 'A-Z' 'a-z'
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: site_v_static_headers
+  # The player's entry is left out when it is not installed: a `when` alone would come too late, after the loop's
+  # template has already failed on an empty list.
+  loop: >-
+    {{ [{'path': '/js/whep-live.js', 'cache': 'no-cache'}]
+       + ([{'path': '/static/' ~ (site_v_videojs.files | map(attribute='path') | sort | last | relpath(static_dir)),
+            'cache': 'public, max-age=31536000, immutable'}] if site_v_videojs.matched > 0 else []) }}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Assert each is gzipped and carries its cache policy
+  ansible.builtin.assert:
+    that:
+      - "'content-encoding: gzip' in item.stdout_lines"
+      - "('cache-control: ' ~ item.item.cache) in item.stdout_lines"
+    fail_msg: >-
+      {{ item.item.path }} through nginx: expected gzip and "Cache-Control: {{ item.item.cache }}"
+      (roles/site/templates/vhost.conf.j2, infra issue 409); got {{ item.stdout_lines }}
+  loop: "{{ site_v_static_headers.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
 - name: Assert the management index renders its heading
   ansible.builtin.assert:
     that: "'<h1>Management</h1>' in (site_v_nginx_pages.results[0].stdout)"

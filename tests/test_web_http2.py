@@ -20,6 +20,8 @@ import jinja2
 import pytest
 import yaml
 
+from tests.web_nginx_conf import conf_d_templates, write_conf_d
+
 REPO = Path(__file__).resolve().parent.parent
 SITE = REPO / "ansible/roles/site"
 TTSITE = REPO / "ansible/roles/ttsite"
@@ -113,7 +115,7 @@ def test_the_format_is_written_before_any_vhost():
     web.yml runs roles/site before roles/ttsite. A reload that saw a vhost naming an unknown format would fail."""
     main = (SITE / "tasks/main.yml").read_text()
     assert main.index("nginx.yml") < main.index("certbot.yml")
-    assert "timed-log.conf.j2" in (SITE / "tasks/nginx.yml").read_text()
+    assert (SITE / "templates/timed-log.conf.j2", "timed-log.conf") in conf_d_templates()
     (play,) = yaml.safe_load((REPO / "ansible/web.yml").read_text())
     names = [r["role"] if isinstance(r, dict) else r for r in play["roles"]]
     assert names.index("site") < names.index("ttsite"), names
@@ -143,7 +145,7 @@ def test_a_real_nginx_accepts_the_rendered_files(tmp_path):
                         "-keyout", str(live / "privkey.pem"), "-out", str(live / "fullchain.pem")],
                        check=True, capture_output=True)
     (le / "options-ssl-nginx.conf").write_text("ssl_session_cache shared:le_nginx_SSL:1m;\n")
-    (conf / "conf.d/timed-log.conf").write_text(log_format())
+    write_conf_d(conf / "conf.d")
     (conf / f"sites-enabled/{SITE_DOMAIN}.conf").write_text(site_vhost(True))
     (conf / f"sites-enabled/{TT_DOMAIN}.conf").write_text(tt_vhost(True))
     # what the other roles and Debian's nginx put beside them
