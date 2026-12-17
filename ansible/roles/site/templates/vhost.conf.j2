@@ -18,7 +18,8 @@
 {% macro app_locations() %}
     root {{ static_dir }};
 
-    access_log /var/log/nginx/{{ conference_name }}-access.log;
+    # "timed" (templates/timed-log.conf.j2): combined, plus how long nginx and the upstream took (infra issue 406).
+    access_log /var/log/nginx/{{ conference_name }}-access.log timed;
     error_log /var/log/nginx/{{ conference_name }}-error.log;
 
     # collectstatic output (STATIC_ROOT = static_dir, STATIC_URL = /static/).
@@ -26,6 +27,31 @@
     # and 404s, so no page's stylesheet loaded (management.css, admin).
     location /static/ {
         alias {{ static_dir }}/;
+    }
+
+    # Compression and caching of what the pages load (infra issue 409). Debian's nginx.conf compresses only
+    # text/html, so video.min.js went out as 562 KB where the CDN had sent 162 KB gzipped.
+    gzip on;
+    gzip_vary on;
+    gzip_types text/css application/javascript text/javascript image/svg+xml application/json;
+
+    # No file the pages load has a hashed or versioned name except videojs/<version>/ (below), so the rest must be
+    # asked about on every use: "no-cache" lets the browser keep a copy but makes it revalidate (nginx answers 304,
+    # no body, from the file's ETag and Last-Modified). A changed file then reaches a visitor on their next page load.
+    # Without it a browser guesses a lifetime from Last-Modified (often days) and runs an old script against a new
+    # page. At the server level so that it covers the files served from the root too; a location with an add_header
+    # of its own replaces this set, so it must repeat what it needs (as /live and /static/videojs/ do).
+    # $fo_file_cache_control (templates/static-cache.conf.j2) is "no-cache" only for what nginx serves from disk and
+    # empty, so no header at all, for what it proxies: Django sets its own where it means to (the Commander's library
+    # index is "private, max-age=60"), and a second Cache-Control would override it.
+    add_header Cache-Control $fo_file_cache_control;
+
+    # The video player's directory carries its version (site PR 264): a new version is a new path, so a copy never
+    # goes stale. One year, and "immutable" so a reload does not even revalidate it.
+    location /static/videojs/ {
+        alias {{ static_dir }}/videojs/;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Strict-Transport-Security "max-age=15552000";
     }
 
     # The Django app location blocks (gunicorn socket + the daphne websocket),
@@ -53,6 +79,10 @@ server {
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
+    # HTTP/2 (infra issue 406): over HTTP/1.1 a browser opens 6 connections to the host, and a board page's ~20
+    # requests (its scripts, the terminal iframe's files, HLS, WHEP) queued 1.6-1.9 s for one. Websockets keep
+    # working: nginx offers no WebSocket over HTTP/2, so browsers open an HTTP/1.1 connection for each.
+    http2 on;
     server_name {{ domain_name }};
 
     ssl_certificate /etc/letsencrypt/live/{{ domain_name }}/fullchain.pem;

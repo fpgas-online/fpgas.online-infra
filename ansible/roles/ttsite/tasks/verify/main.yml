@@ -136,6 +136,30 @@
     that: "'Tiny Tapeout' in (ttsite_v_index.content | default('')) or ttsite_v_index.status in [301, 302]"
     fail_msg: "tinytapeout landing page did not render"
 
+# HTTP/2, as roles/site's verify asks of its vhost (infra issue 406). Only where the TLS server block exists:
+# the vhost has one once the certificate is on disk.
+- name: TT certificate on disk
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ ttsite_domain }}/fullchain.pem"
+  register: ttsite_v_cert
+
+- name: Ask the TT vhost for HTTP/2  # noqa: command-instead-of-module
+  ansible.builtin.command: >-
+    curl -sS -k --http2 -o /dev/null -w '%{http_version}'
+    --resolve {{ ttsite_domain }}:443:127.0.0.1
+    https://{{ ttsite_domain }}/
+  changed_when: false
+  register: ttsite_v_http2
+  when: ttsite_v_cert.stat.exists
+
+- name: Assert the TT vhost answers in HTTP/2
+  ansible.builtin.assert:
+    that: ttsite_v_http2.stdout == "2"
+    fail_msg: >-
+      https://{{ ttsite_domain }}/ answered in HTTP/{{ ttsite_v_http2.stdout }}, not HTTP/2.
+      Is `http2 on;` in its TLS server block (roles/ttsite/templates/vhost.conf.j2)?
+  when: ttsite_v_cert.stat.exists
+
 - name: Embed bundle present when pinned
   ansible.builtin.stat:
     path: "{{ static_dir }}/tt-commander/{{ tt_commander_embed_version }}/tt-commander-embed.js"
