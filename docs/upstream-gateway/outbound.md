@@ -39,10 +39,10 @@ Anybody can run programs on a Pi: that is what the site is for. The gateway limi
 |---|---|---|
 | the internet over http (tcp 80), https (tcp 443) and ssh (tcp 22) | allowed | built |
 | the internet on any other port not in this table | allowed, not limited | built |
-| any fleet switch, in any way: its management addresses and the whole network they are on, IPv4 and IPv6 | refused | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
-| email: tcp 25, 465, 587 and 2525 | refused | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
-| public IRC servers: tcp 194, 994, 6660 to 6669, 6697, 7000, 7070 and 9999 | refused | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
-| any private address beyond the uplink, the router's own included ([The uplink counts as the internet](../upstream-gateway.md#the-uplink-counts-as-the-internet)) | refused | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
+| any fleet switch, in any way: its management addresses and the whole network they are on, IPv4 and IPv6 | refused | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
+| email: tcp 25, 465, 587 and 2525 | refused | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
+| public IRC servers: tcp 194, 994, 6660 to 6669, 6697, 7000, 7070 and 9999 | refused | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
+| any private address beyond the uplink, the router's own included ([The uplink counts as the internet](../upstream-gateway.md#the-uplink-counts-as-the-internet)) | refused | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
 
 The gateway refuses private addresses only. Your own machines with public addresses, IPv4 or IPv6, are reachable from
 the Pis like any host on the internet, unless your router refuses connections from the gateway's uplink to them.
@@ -51,24 +51,23 @@ Email through a web page over https stays possible, because https is allowed. Po
 by other programs too, and are refused on purpose.
 
 > [!WARNING]
-> Until the rule of infra issue 371 is deployed, the Pis can reach your network beyond the uplink. Give the gateway a
-> network of its own, from which **no connection can be opened** to your own machines, except the one below. Your
-> machines may open connections to the gateway.
+> The gateway refuses the Pis' traffic to private addresses, but treat it as one more host on the internet all the
+> same. Give the gateway a network of its own, from which **no connection can be opened** to your own machines,
+> except the one below. Your machines may open connections to the gateway.
 
 ## The fleet switches
 
 The fleet switches' management addresses stay on your network above the gateway for now. Give the switches a
 management network of their own (`203.0.113.0/24` and `2001:db8:0:5::/64` in the example), an address each in it, and
 a cable or VLAN from that network to the switches, apart from the Pis' ports. The inventory lists each switch's
-addresses (`mgmt_host`, `mgmt_host6`) and the whole network (`switch_management_networks`); once the rule of infra
-issue 371 is deployed, the gateway refuses the Pis' traffic to all of them (designed,
-[infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)). The gateway sets the
+addresses (`mgmt_host`, `mgmt_host6`) and the whole network (`switch_management_networks`), and the gateway refuses
+the Pis' traffic to all of them (built, [infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)). The gateway sets the
 switches' VLANs and turns the Pis' power on and off over SNMP, so the router needs one exception to the rule that the
 uplink counts as the internet:
 
 - Allow the gateway's uplink address (`192.0.2.10`) to reach each fleet switch's management address (`203.0.113.50`) on
   **udp 161**, and nothing else from the gateway into your network.
-- Visitors' programs on the Pis are not to use this way: once the rule of infra issue 371 is deployed, the gateway
+- Visitors' programs on the Pis are not to use this way: the gateway
   refuses their traffic to the switches and to every private address ([The Pis](#the-pis)).
 
 Later the switches' management is to move to an address on the gateway's own side, and this exception then goes. There
