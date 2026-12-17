@@ -56,6 +56,9 @@
   fleet consumer (`fleet-consumer.service`, which can power-cycle an Acorn's Pi: [Power-cycling a board](../network/power-cycle.md#at-welland)) read the
   switches and their communities from `/etc/fpgas/poe.env` (root, 0600) (`roles/site/tasks/switch_poller.yml`).
 - **mosquitto** (`mqtt`, `mosquitto.service`, only where `fleet_broker` is true) is the message broker the Pis and the gateway report to: registrations, leases and port changes reach the site through it.
+- **fleet-watchdog** (`fleet_watchdog`, `fleet-watchdog.service`, per-port gateways, off unless the site sets
+  `fleet_watchdog_enabled`) restarts a board that does not answer or whose camera sends no video, by a power cycle at
+  the switch port: [the role's README](../../ansible/roles/fleet_watchdog/README.md).
 - **redis** (`site`, `redis-server.service`; the role installs the Debian `redis` package without naming a unit, and its own verify tasks assert `redis-server.service`) backs the `channels_redis` layer the live Pi status page uses.
 - **certbot** (`site`; the role writes no unit of its own, renewal is whatever the installed certbot ships, and on tweed that is the snap build) obtains the TLS certificate: [Certificates and the web at welland](certificates.md).
 - **webssh** (`wssh`, `wssh.service`) runs in its own venv as the system user `wssh` (created by `firewall`, whose output chain lets that user connect only to the boards' port 22 and answer nginx on loopback), listening on `127.0.0.1:8888`, with an nginx include that publishes the browser terminal at `/wssh/`.

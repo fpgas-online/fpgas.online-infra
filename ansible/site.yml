@@ -112,6 +112,13 @@
       ansible.builtin.include_role:
         name: nfsroot_generation
 
+# After the root: it pins the ssh host key the root's Pis have.
+- name: Configure the restart of boards that do not work
+  hosts: nbp
+  gather_facts: false
+  roles:
+    - {role: fleet_watchdog, when: switches is defined}
+
 # The Pi NFS root arrives prebuilt from GHCR via the img role (issue #34):
 # CI builds and publishes it (.github/workflows/nfsroot-build.yml), the
 # server pulls and extracts it, and fixpi applies the site layer on top.
