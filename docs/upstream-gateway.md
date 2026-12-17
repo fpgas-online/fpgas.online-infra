@@ -101,12 +101,12 @@ exception is the gateway's SNMP to the fleet switches (point 4 above).
 
 | Rule | State |
 |---|---|
-| No private address crosses the uplink in the Pis' traffic, as sender or as destination. "Private" means every block that IANA's special-purpose address registries mark as not globally reachable, IPv4 and IPv6: `10.0.0.0/8`, `192.168.0.0/16`, `fc00::/7` and the others | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
-| The Pis cannot reach the fleet switches in any way, send email or reach public IRC servers. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
-| The gateway's own services keep working: its web site, ssh to it, its downloads and its SNMP to the switches | designed, with the two rows above |
-| The uplink is a network of its own, with only the gateway and the router on it | designed, with the rows above |
+| No private address crosses the uplink in the Pis' traffic, as sender or as destination. "Private" means every block that IANA's special-purpose address registries mark as not globally reachable, IPv4 and IPv6: `10.0.0.0/8`, `192.168.0.0/16`, `fc00::/7` and the others | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
+| The Pis cannot reach the fleet switches in any way, send email or reach public IRC servers. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
+| The gateway's own services keep working: its web site, ssh to it, its downloads and its SNMP to the switches | built, with the two rows above |
+| The uplink is a network of its own, with only the gateway and the router on it | built, with the rows above |
 
-Once the rule of infra issue 371 is deployed, a machine of yours with a private address cannot reach a Pi's forwarded port over IPv4 through the gateway, unless
+A machine of yours with a private address cannot reach a Pi's forwarded port over IPv4 through the gateway, unless
 your router rewrites its source to a public address first ([Clients inside the site](upstream-gateway/ipv4.md#clients-inside-the-site)).
 The web site and the camera are the gateway's own services and are not affected.
 
