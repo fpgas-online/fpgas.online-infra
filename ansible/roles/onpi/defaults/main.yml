@@ -46,6 +46,14 @@ onpi_tt_library_max_bytes: 16777216
 # Nothing loads the driver at boot: the -common package deny-lists it, and the boot check does not load it.
 onpi_litepcie_modules: true
 
+# What fpgas-online-setup-pi puts in /etc/skel to make interactive logins join one tmux session
+# (tasks/shell.yml). ansible/verify-pi.yml names the same files.
+onpi_shared_session_files:
+  - .bash_profile
+  - .zprofile
+  - .zshrc
+  - .tmux.conf
+
 # Every state networkd-dispatcher 2.2.3 runs scripts for: its ADMIN_STATES
 # and OPER_STATES (/usr/bin/networkd-dispatcher). fpgas-network-state is
 # linked into each (tasks/networkd.yml).
