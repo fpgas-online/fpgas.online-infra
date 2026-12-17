@@ -26,6 +26,7 @@ import yaml
 from tests.vm.cloud_init import create_seed_iso
 from tests.vm import apt_cache_check, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
 from tests.vm.network import proxy_jump_string
+from tests.vm.shared_session import shared_session_fault
 from tests.vm.ssh_auth import openssh_password_attempt, probe
 from tests.vm.ssh_command import run_command
 from tests.vm.vswitch import AccessPortSwitch
@@ -145,6 +146,10 @@ def piroot_check(server: VMManager, key_path: Path, present: bool) -> bool:
     return True
 
 
+# Each login starts bash, zsh and some ten tmux commands on an emulated Pi that verify-pi loads as well.
+SHARED_SESSION_STEP_TIMEOUT = 240  # seconds
+
+
 def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump: str) -> bool:
     """Log in to the Pi as `pi` with the shared password, as the web terminal does.
 
@@ -153,6 +158,9 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     above says nothing about that path -- useradd creates the account with
     its password locked, and only fixpi/userconf.yml writing the hash into
     the NFS root makes it usable.
+
+    Logged in as pi, it also checks that two logins on a terminal join the
+    shared tmux session (tests/vm/shared_session.py, #310).
     """
     sock = open_proxied_socket(proxy_jump, key_path, host, 22)
     client = paramiko.SSHClient()
@@ -166,11 +174,15 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     except paramiko.ssh_exception.AuthenticationException as exc:
         print(f"[pi] password login as pi FAILED: {exc}")
         return False
-    _in, out, _err = client.exec_command("id -un", timeout=30)
-    who = out.read().decode(errors="replace").strip()
-    client.close()
-    print(f"[pi] password login as pi OK (id -un: {who})")
-    return who == "pi"
+    try:
+        _in, out, _err = client.exec_command("id -un", timeout=30)
+        who = out.read().decode(errors="replace").strip()
+        fault = shared_session_fault(client, SHARED_SESSION_STEP_TIMEOUT) if who == "pi" else None
+    finally:
+        client.close()
+    print(f"[pi] password login as pi OK (id -un: {who}); interactive logins "
+          + (f"FAILED: {fault}" if fault else "share one tmux session"))
+    return who == "pi" and fault is None
 
 
 def run_ansible(playbook: str | Path, inventory: Path, limit: str, extra_args: list[str] | None = None,
