@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# The service's site as nginx was last reloaded with it; another one there makes a converge reload nginx (roles/gateway_api).
+{{ __gateway_api_site.stat.checksum | default('not there') }}  /etc/nginx/sites-enabled/fpgas-gw.conf

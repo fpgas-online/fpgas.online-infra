@@ -1,0 +1,63 @@
+# {{ ansible_managed }} -- {{ gateway_api_host }}
+# TLS for the gateway's service, fpgas.online-gw (roles/gateway_api). The certificate comes from `certbot certonly
+# --webroot`, never `certbot --nginx`: roles/site/tasks/certbot.yml says why. Every TLS server block has both
+# `listen 443 ssl` and `listen [::]:443 ssl` (roles/site/tasks/verify/main.yml looks).
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ gateway_api_host }};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    # An error and not a redirect: a caller that comes here has sent its token in clear, and must be put right.
+    location / {
+        client_max_body_size 0;  # else a large file gets a 413 in its place
+        return 403;
+    }
+}
+{% if __gateway_api_cert | bool %}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name {{ gateway_api_host }};
+
+    ssl_certificate /etc/letsencrypt/live/{{ gateway_api_host }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ gateway_api_host }}/privkey.pem;
+{% if __gateway_api_tls.results[1].stat.exists %}
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+{% endif %}
+{% if __gateway_api_tls.results[2].stat.exists %}
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+{% endif %}
+
+    access_log /var/log/nginx/fpgas-gw-access.log;
+    error_log /var/log/nginx/fpgas-gw-error.log;
+{% if gateway_api_allow_from | length > 0 %}
+
+    # The web servers' addresses (gateway_api_allow_from).
+{% for address in gateway_api_allow_from %}
+    allow {{ address }};
+{% endfor %}
+    deny all;
+{% endif %}
+
+    location / {
+        # No path here: the service gets the request's address as it was sent, with a file's name still encoded.
+        proxy_pass http://127.0.0.1:{{ gateway_api_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # The service answers a request for power after at most 120 seconds, and 10 more for the request's body.
+        proxy_read_timeout 150s;
+{% if gateway_api_upload_key | length > 0 %}
+
+        # A file goes to the board as it arrives. The service has its own limit (max_bytes) and says so in JSON; with a
+        # limit here the caller would get a page of nginx's in its place.
+        proxy_request_buffering off;
+        client_max_body_size 0;
+{% endif %}
+    }
+}
+{% endif %}

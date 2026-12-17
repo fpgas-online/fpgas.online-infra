@@ -103,7 +103,10 @@ jobs:
         run: |
           set -euo pipefail
           # pytest has no option that fails on a skipped test: read its report
-          uv run pytest -q -rs tests | tee "$RUNNER_TEMP/tests.log"
+          # the test left out here has a workflow of its own, gateway-api.yml
+          uv run pytest -q -rs tests \
+            --deselect tests/test_gateway_api_role.py::test_the_role_turns_the_service_on_and_off_in_a_container |
+            tee "$RUNNER_TEMP/tests.log"
           if grep '^SKIPPED' "$RUNNER_TEMP/tests.log"; then
             echo "::error::a test was skipped: install or set here what it needs"
             exit 1

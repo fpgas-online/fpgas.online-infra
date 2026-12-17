@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# What fpgas-gw was last started with, written once it answered; a converge that finds anything else restarts it
+# (roles/gateway_api). Root only: it has the checksum of a file that holds secrets.
+{% for file in __gateway_api_files.results %}
+{{ file.stat.checksum | default('not there') }}  {{ file.item }}
+{% endfor %}
+{{ __gateway_api_packages.stdout }}

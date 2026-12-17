@@ -1,0 +1,9 @@
+---
+# Only looks: no request here has a token, so none can switch a port.
+- name: Verify that the gateway's service runs
+  ansible.builtin.include_tasks: verify/on.yml
+  when: gateway_api_enabled | bool
+
+- name: Verify that nothing of the gateway's service is there
+  ansible.builtin.include_tasks: verify/off.yml
+  when: not gateway_api_enabled | bool

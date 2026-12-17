@@ -1,0 +1,62 @@
+---
+- name: Check fpgas-gw's state  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show -p ActiveState -p UnitFileState fpgas-gw.service
+  changed_when: false
+  register: __gateway_api_v_unit
+
+- name: Assert fpgas-gw runs, and starts at boot
+  ansible.builtin.assert:
+    that: __gateway_api_v_unit.stdout_lines | sort == ['ActiveState=active', 'UnitFileState=enabled']
+    fail_msg: "fpgas-gw.service: {{ __gateway_api_v_unit.stdout_lines }}; journalctl -u fpgas-gw says more"
+
+- name: Ask the service whether it is well
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ gateway_api_port }}/healthz"
+    return_content: true
+  register: __gateway_api_v_health
+  failed_when: __gateway_api_v_health.status != 200 or __gateway_api_v_health.json.ok is not true
+
+- name: A request without a token is refused
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ gateway_api_port }}/api/ports"
+    status_code: 401
+
+- name: Read on which addresses the service's port is open
+  ansible.builtin.command: "ss -Hltn sport = :{{ gateway_api_port }}"
+  changed_when: false
+  register: __gateway_api_v_sockets
+
+- name: Assert that the service listens on the loopback address only
+  ansible.builtin.assert:
+    that: __gateway_api_v_addresses == ['127.0.0.1:' ~ gateway_api_port]
+    fail_msg: "port {{ gateway_api_port }} is open on {{ __gateway_api_v_addresses }}"
+  vars:
+    __gateway_api_v_addresses: "{{ __gateway_api_v_sockets.stdout_lines | map('split') | map(attribute=3) | list }}"
+
+# To this machine itself, under the service's name. 403: this machine is not one
+# of gateway_api_allow_from. (noqa: the uri module cannot ask one address for
+# another name.)
+- name: Ask for the ports through nginx, without a token  # noqa: command-instead-of-module
+  ansible.builtin.command: >-
+    curl --silent --show-error --output /dev/null --write-out %{http_code}
+    --resolve {{ gateway_api_host }}:443:127.0.0.1 {{ '' if gateway_api_certbot | bool else '--insecure' }}
+    https://{{ gateway_api_host }}/api/ports
+  changed_when: false
+  register: __gateway_api_v_nginx
+  when: gateway_api_host | length > 0
+
+- name: Assert that nginx gives the service out, and the service refuses it
+  ansible.builtin.assert:
+    that: __gateway_api_v_nginx.stdout == ('401' if gateway_api_allow_from | length == 0 else '403')
+    fail_msg: "https://{{ gateway_api_host }}/api/ports without a token answered {{ __gateway_api_v_nginx.stdout }}"
+  when: gateway_api_host | length > 0
+
+- name: Look for the service's nginx site
+  ansible.builtin.stat:
+    path: /etc/nginx/sites-enabled/fpgas-gw.conf
+  register: __gateway_api_v_site
+
+- name: Assert that there is an nginx site if the service has a name, and only then
+  ansible.builtin.assert:
+    that: __gateway_api_v_site.stat.exists == (gateway_api_host | length > 0)
+    fail_msg: "gateway_api_host is '{{ gateway_api_host }}', but fpgas-gw.conf {{ 'is' if __gateway_api_v_site.stat.exists else 'is not' }} there"

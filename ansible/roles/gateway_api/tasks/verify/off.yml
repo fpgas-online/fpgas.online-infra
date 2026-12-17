@@ -1,0 +1,31 @@
+---
+- name: Look for files of the gateway's service
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/systemd/system/fpgas-gw.service
+    - /etc/nginx/sites-enabled/fpgas-gw.conf
+    - /etc/sudoers.d/fpgas-gw
+    - /etc/fpgas-online/gw.env
+    - /etc/fpgas-online/gw.yaml
+    - /etc/fpgas-online/gw-started
+    - /etc/fpgas-online/gw-nginx-loaded
+    - /etc/fpgas-online/board-key
+    - /etc/fpgas-online/boards-known-hosts
+    - /var/lib/fpgas-gw
+    - "{{ gateway_api_venv }}"
+  register: __gateway_api_v_files
+
+- name: Assert that the gateway's service is not there
+  ansible.builtin.assert:
+    that: __gateway_api_v_left | length == 0
+    fail_msg: "gateway_api_enabled is false, but there is {{ __gateway_api_v_left }}"
+  vars:
+    __gateway_api_v_left: "{{ __gateway_api_v_files.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+
+- name: Look for the user of the gateway's service
+  ansible.builtin.command: "getent passwd {{ gateway_api_user }}"
+  changed_when: false
+  register: __gateway_api_v_user
+  # 2: there is none, as it must be
+  failed_when: __gateway_api_v_user.rc != 2
