@@ -80,7 +80,7 @@ then show each visitor in place of the router. Two rules hold in any case:
 | Rule | State |
 |---|---|
 | **The router that forwards is the gateway's default route** (`eth_uplink_static_gateway`). The answers leave that way. Through another router they do not reach the visitor | built |
-| **A connection to a per-Pi port whose source is a private address is dropped** by the gateway ([The uplink counts as the internet](../upstream-gateway.md#the-uplink-counts-as-the-internet)). A router that rewrites the source of outside visitors to its own private address breaks every per-Pi port. Rewriting to a public address works | designed ([infra issue 371](https://github.com/fpgas-online/fpgas.online-infra/issues/371)) |
+| **A connection to a per-Pi port whose source is a private address is dropped** by the gateway ([The uplink counts as the internet](../upstream-gateway.md#the-uplink-counts-as-the-internet)). A router that rewrites the source of outside visitors to its own private address breaks every per-Pi port. Rewriting to a public address works | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
 
 ### Clients inside the site
 
@@ -95,9 +95,8 @@ Otherwise choose one:
   address as a WebRTC candidate for this reason.
 - **The router does hairpin.** With the gateway on a network of its own, rewriting the destination is enough: the
   answers go back through the router, which is the gateway's default route. Do not rewrite the source to a private
-  address of the router: the gateway's logs then show the router, and the per-Pi ports stop working once the rule of
-  infra issue 371 is deployed.
+  address of the router: the gateway's logs then show the router, and the per-Pi ports do not work.
 
-Either way the computer reaches the gateway from a private address. Once the rule of infra issue 371 is deployed,
+Either way the computer reaches the gateway from a private address, so
 **a Pi's per-Pi port does not work over IPv4 from inside** unless the router rewrites the source to its public address. Over IPv6 it works: the computer has a
 global address, and the per-Pi ports are at `2001:db8:0:2100::1` (`ssh -6 -p 20722 …`).
