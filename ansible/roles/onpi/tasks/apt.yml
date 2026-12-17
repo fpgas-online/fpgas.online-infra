@@ -51,7 +51,6 @@
     name:
       - overlayroot
       - ssh-import-id
-      - software-properties-common
       - vim
       - tmux
       - screen
@@ -101,6 +100,41 @@
       - libjpeg-dev
       - build-essential
     install_recommends: true
+
+# PackageKit, a desktop software-update service, has no use on a headless
+# board that boots read-only, and its apt hook (/etc/apt/apt.conf.d/20packagekit)
+# starts packagekitd over D-Bus after every `apt-get update` and prints
+# "Error: Timeout was reached" when the board is too busy to start it in time:
+# fpgas.online-infra issue 411, where that line failed the VM test's apt cache
+# check. It came with software-properties-common (add-apt-repository), which
+# depends on it and which nothing of ours uses; neither is installed above
+# any more. The image build starts from the previous image, so both go
+# explicitly. apt removes reverse dependencies with them, silently: simulate
+# first, and stop if anything else would go.
+- name: Simulate the removal of PackageKit and software-properties-common
+  ansible.builtin.command:
+    argv: [apt-get, --simulate, purge, packagekit, packagekit-tools, software-properties-common]
+  register: onpi_packagekit_purge_sim
+  changed_when: false
+
+- name: Assert the removal of PackageKit takes nothing else
+  ansible.builtin.assert:
+    that: onpi_packagekit_purge_extra | length == 0
+    fail_msg: "Purging PackageKit and software-properties-common would also remove {{ onpi_packagekit_purge_extra }}"
+    quiet: true
+  vars:
+    onpi_packagekit_purge_extra: >-
+      {{ onpi_packagekit_purge_sim.stdout_lines | select('match', '^Purg ') | map('split') | map(attribute=1)
+         | reject('in', ['packagekit', 'packagekit-tools', 'software-properties-common']) | list }}
+
+- name: Remove PackageKit and software-properties-common
+  ansible.builtin.apt:
+    name:
+      - packagekit
+      - packagekit-tools
+      - software-properties-common
+    state: absent
+    purge: true
 
 # openFPGALoader and OpenOCD on the Pis come from fpgas.online-fpga-tools
 # rather than Debian. They carry the fpgas.online patch series: the rp1pio
