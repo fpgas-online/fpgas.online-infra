@@ -83,6 +83,12 @@
         name: apt_cache
         tasks_from: verify/main.yml
 
+    - name: Verify fleet-watchdog
+      ansible.builtin.include_role:
+        name: fleet_watchdog
+        tasks_from: verify/main.yml
+      when: switches is defined
+
     - name: Verify gateway-api
       ansible.builtin.include_role:
         name: gateway_api

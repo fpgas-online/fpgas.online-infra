@@ -1,0 +1,14 @@
+---
+- name: Check fleet-watchdog's state  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show -p ActiveState -p UnitFileState fleet-watchdog.service
+  changed_when: false
+  register: __fleet_watchdog_v_unit
+
+- name: Assert fleet-watchdog runs where it is turned on, and only there
+  ansible.builtin.assert:
+    that: __fleet_watchdog_v_unit.stdout_lines | sort == __fleet_watchdog_v_want
+    fail_msg: "fleet-watchdog.service: {{ __fleet_watchdog_v_unit.stdout_lines }}, expected {{ __fleet_watchdog_v_want }}"
+  vars:
+    __fleet_watchdog_v_want: >-
+      {{ ['ActiveState=active', 'UnitFileState=enabled'] if fleet_watchdog_enabled
+         else ['ActiveState=inactive', 'UnitFileState=disabled'] }}

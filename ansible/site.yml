@@ -112,6 +112,13 @@
       ansible.builtin.include_role:
         name: nfsroot_generation
 
+# After the root: it pins the ssh host key the root's Pis have.
+- name: Configure the restart of boards that do not work
+  hosts: nbp
+  gather_facts: false
+  roles:
+    - {role: fleet_watchdog, when: switches is defined}
+
 # After everything it reads: the switches' file, the ports' interfaces, and the
 # root, which has the boards' ssh host key.
 - name: Configure the gateway's service for web servers on other machines
