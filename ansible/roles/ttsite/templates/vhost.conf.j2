@@ -3,7 +3,8 @@
 # terminates here with a webroot-issued Let's Encrypt cert (see roles/ttsite).
 {% macro app_locations() %}
     root {{ static_dir }};
-    access_log /var/log/nginx/{{ ttsite_domain }}-access.log;
+    # "timed" is defined by roles/site (templates/timed-log.conf.j2), which web.yml runs before this role.
+    access_log /var/log/nginx/{{ ttsite_domain }}-access.log timed;
     error_log /var/log/nginx/{{ ttsite_domain }}-error.log;
     client_max_body_size 1m;
 
@@ -77,6 +78,8 @@ server {
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
+    # HTTP/2: see roles/site/templates/vhost.conf.j2 (infra issue 406).
+    http2 on;
     server_name {{ ttsite_domain }};
 
     ssl_certificate /etc/letsencrypt/live/{{ ttsite_domain }}/fullchain.pem;

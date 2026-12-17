@@ -24,6 +24,17 @@
     state: directory
     mode: "0755"
 
+# The access log format both TLS vhosts use (roles/site and roles/ttsite): nginx's combined format plus
+# $request_time (first byte read to last byte sent) and $upstream_response_time (gunicorn, daphne or mediamtx), so a
+# slow page can be put on the server or the network from the log (infra issue 406: a 9 s page load that the default
+# format could not explain). Written before any vhost names it, so no reload sees an unknown format.
+- name: Timed access log format
+  ansible.builtin.template:
+    src: templates/timed-log.conf.j2
+    dest: /etc/nginx/conf.d/timed-log.conf
+    mode: "0644"
+  notify: Reload nginx
+
 # The cache policy of files served from disk, used by both TLS vhosts (roles/site, roles/ttsite; infra issue 409). A
 # map can live only in the http context, hence conf.d. Written before any vhost names its variable: this file runs
 # before certbot.yml writes the site vhost, and web.yml runs roles/site before roles/ttsite.

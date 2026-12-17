@@ -270,6 +270,23 @@
   loop_control:
     label: "{{ item.item }}"
 
+# HTTP/2 (infra issue 406): asked for it, the vhost must answer in it. Over HTTP/1.1 a board page's requests queue
+# for the browser's 6 connections to the host. Same --resolve and -k as above, for the same reasons.
+- name: Ask the vhost for HTTP/2  # noqa: command-instead-of-module
+  ansible.builtin.command: >-
+    curl -sS -k --http2 -o /dev/null -w '%{http_version}'
+    --resolve {{ domain_name }}:443:127.0.0.1
+    https://{{ domain_name }}/fpgas/
+  changed_when: false
+  register: site_v_http2
+
+- name: Assert the vhost answers in HTTP/2
+  ansible.builtin.assert:
+    that: site_v_http2.stdout == "2"
+    fail_msg: >-
+      https://{{ domain_name }}/fpgas/ answered in HTTP/{{ site_v_http2.stdout }}, not HTTP/2.
+      Is `http2 on;` in its TLS server block (roles/site/templates/vhost.conf.j2)?
+
 # Compression and caching (infra issue 409), as a visitor's browser sees them: an unversioned script gzipped and
 # revalidated ("no-cache"); the versioned video player gzipped and kept a year. The player is checked where it is
 # installed (site PR 264); the script always.

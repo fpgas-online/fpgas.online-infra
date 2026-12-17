@@ -18,7 +18,8 @@
 {% macro app_locations() %}
     root {{ static_dir }};
 
-    access_log /var/log/nginx/{{ conference_name }}-access.log;
+    # "timed" (templates/timed-log.conf.j2): combined, plus how long nginx and the upstream took (infra issue 406).
+    access_log /var/log/nginx/{{ conference_name }}-access.log timed;
     error_log /var/log/nginx/{{ conference_name }}-error.log;
 
     # collectstatic output (STATIC_ROOT = static_dir, STATIC_URL = /static/).
@@ -78,6 +79,10 @@ server {
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
+    # HTTP/2 (infra issue 406): over HTTP/1.1 a browser opens 6 connections to the host, and a board page's ~20
+    # requests (its scripts, the terminal iframe's files, HLS, WHEP) queued 1.6-1.9 s for one. Websockets keep
+    # working: nginx offers no WebSocket over HTTP/2, so browsers open an HTTP/1.1 connection for each.
+    http2 on;
     server_name {{ domain_name }};
 
     ssl_certificate /etc/letsencrypt/live/{{ domain_name }}/fullchain.pem;

@@ -26,6 +26,8 @@ from pathlib import Path
 import jinja2
 import pytest
 
+from tests.web_nginx_conf import conf_d_templates, write_conf_d
+
 REPO = Path(__file__).resolve().parent.parent
 SITE = REPO / "ansible/roles/site"
 TTSITE = REPO / "ansible/roles/ttsite"
@@ -67,11 +69,6 @@ def free_port():
         return s.getsockname()[1]
 
 
-def file_cache_map():
-    return env().from_string((SITE / "templates/static-cache.conf.j2").read_text()).render(
-        ansible_managed="Ansible managed")
-
-
 # Stand-ins for Django behind each vhost: one response with a Cache-Control of its own, one without.
 UPSTREAM_LOCATIONS = """
   location /django-cached/ { proxy_pass http://127.0.0.1:8081/cached; }
@@ -85,7 +82,7 @@ def write_tree(root, vhosts):
     for d in (conf / "includes", conf / "sites-enabled", conf / "conf.d", static / "videojs/8.4.0", static / "js",
               static / "ttsite"):
         d.mkdir(parents=True)
-    (conf / "conf.d/static-cache.conf").write_text(file_cache_map())
+    write_conf_d(conf / "conf.d")
     # picked up by the site vhost's includes/pib-*.conf and the TT vhost's includes/<domain>-*.conf
     (conf / "includes/pib-upstream-stub.conf").write_text(UPSTREAM_LOCATIONS)
     (conf / f"includes/{TT_DOMAIN}-upstream-stub.conf").write_text(UPSTREAM_LOCATIONS)
@@ -213,6 +210,11 @@ def test_a_proxied_response_gets_no_cache_control_added(nginx, host):
     status, _, all_of, _ = get(nginx, host, "/django-plain/")
     assert status == 200
     assert all_of("Cache-Control") is None, all_of("Cache-Control")
+
+
+def test_the_role_installs_the_cache_map_into_conf_d():
+    """The vhosts name $fo_file_cache_control; nginx.yml must write its map into conf.d (and so into this test)."""
+    assert (SITE / "templates/static-cache.conf.j2", "static-cache.conf") in conf_d_templates()
 
 
 def test_an_unchanged_file_is_a_304(nginx):
