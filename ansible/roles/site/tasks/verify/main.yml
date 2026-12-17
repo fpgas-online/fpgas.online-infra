@@ -270,8 +270,9 @@
   loop_control:
     label: "{{ item.item }}"
 
-# Compression and caching (infra issue 409), as a visitor's browser sees them: the versioned video player gzipped
-# and kept a year, an unversioned script gzipped and revalidated. Only when the player is installed (site PR 264).
+# Compression and caching (infra issue 409), as a visitor's browser sees them: an unversioned script gzipped and
+# revalidated ("no-cache"); the versioned video player gzipped and kept a year. The player is checked where it is
+# installed (site PR 264); the script always.
 - name: Video player on disk
   ansible.builtin.find:
     paths: "{{ static_dir }}/videojs"
@@ -279,32 +280,36 @@
     recurse: true
   register: site_v_videojs
 
-- name: GET the video player and a script through nginx, asking for gzip  # noqa: command-instead-of-module
+- name: GET a script, and the video player where installed, through nginx asking for gzip  # noqa: command-instead-of-module
   ansible.builtin.shell: >-
     set -o pipefail &&
     curl -sS -k -o /dev/null -D - -H 'Accept-Encoding: gzip'
     --resolve {{ domain_name }}:443:127.0.0.1
-    https://{{ domain_name }}{{ item }} | tr -d '\r' | tr 'A-Z' 'a-z'
+    https://{{ domain_name }}{{ item.path }} | tr -d '\r' | tr 'A-Z' 'a-z'
   args:
     executable: /bin/bash
   changed_when: false
   register: site_v_static_headers
-  # The loop is empty when no player is installed: a `when` alone would come too late, after the loop's template.
+  # The player's entry is left out when it is not installed: a `when` alone would come too late, after the loop's
+  # template has already failed on an empty list.
   loop: >-
-    {{ (['/static/' ~ (site_v_videojs.files | map(attribute='path') | sort | last | relpath(static_dir)), '/js/whep-live.js'])
-       if site_v_videojs.matched > 0 else [] }}
+    {{ [{'path': '/js/whep-live.js', 'cache': 'no-cache'}]
+       + ([{'path': '/static/' ~ (site_v_videojs.files | map(attribute='path') | sort | last | relpath(static_dir)),
+            'cache': 'public, max-age=31536000, immutable'}] if site_v_videojs.matched > 0 else []) }}
+  loop_control:
+    label: "{{ item.path }}"
 
-- name: Assert the video player and the script are gzipped and cached as intended
+- name: Assert each is gzipped and carries its cache policy
   ansible.builtin.assert:
     that:
-      - "'content-encoding: gzip' in site_v_static_headers.results[0].stdout_lines"
-      - "'cache-control: public, max-age=31536000, immutable' in site_v_static_headers.results[0].stdout_lines"
-      - "'content-encoding: gzip' in site_v_static_headers.results[1].stdout_lines"
-      - "'cache-control: no-cache' in site_v_static_headers.results[1].stdout_lines"
+      - "'content-encoding: gzip' in item.stdout_lines"
+      - "('cache-control: ' ~ item.item.cache) in item.stdout_lines"
     fail_msg: >-
-      Compression or cache headers missing (roles/site/templates/vhost.conf.j2, infra issue 409):
-      {{ site_v_static_headers.results | map(attribute='stdout') | list }}
-  when: site_v_videojs.matched > 0
+      {{ item.item.path }} through nginx: expected gzip and "Cache-Control: {{ item.item.cache }}"
+      (roles/site/templates/vhost.conf.j2, infra issue 409); got {{ item.stdout_lines }}
+  loop: "{{ site_v_static_headers.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
 
 - name: Assert the management index renders its heading
   ansible.builtin.assert:

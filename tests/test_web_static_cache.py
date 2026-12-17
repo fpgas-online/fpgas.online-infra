@@ -8,6 +8,8 @@ roles/ttsite's vhosts, serve stand-in static files from a real nginx (in docker)
     served from: /static/, /js/ or the root;
   - the versioned video.js directory is not cached for a year, immutable;
   - a location's own add_header drops the Strict-Transport-Security header the vhost sends everywhere else;
+  - a proxied response (Django's) gets a Cache-Control it did not send, or a second one beside its own: the
+    Commander's library index is "private, max-age=60" on purpose, and an added "no-cache" would override it;
   - an unchanged file asked for again with its ETag is sent again instead of a 304;
   - a real nginx refuses the rendered files with their TLS server blocks (nginx -t).
 """
@@ -65,11 +67,28 @@ def free_port():
         return s.getsockname()[1]
 
 
+def file_cache_map():
+    return env().from_string((SITE / "templates/static-cache.conf.j2").read_text()).render(
+        ansible_managed="Ansible managed")
+
+
+# Stand-ins for Django behind each vhost: one response with a Cache-Control of its own, one without.
+UPSTREAM_LOCATIONS = """
+  location /django-cached/ { proxy_pass http://127.0.0.1:8081/cached; }
+  location /django-plain/ { proxy_pass http://127.0.0.1:8081/plain; }
+"""
+
+
 def write_tree(root, vhosts):
     """An /etc/nginx and a static_dir like the gateway's, with stand-ins for what other roles and Debian provide."""
     conf, static = root / "conf", root / "static"
-    for d in (conf / "includes", conf / "sites-enabled", static / "videojs/8.4.0", static / "js", static / "ttsite"):
+    for d in (conf / "includes", conf / "sites-enabled", conf / "conf.d", static / "videojs/8.4.0", static / "js",
+              static / "ttsite"):
         d.mkdir(parents=True)
+    (conf / "conf.d/static-cache.conf").write_text(file_cache_map())
+    # picked up by the site vhost's includes/pib-*.conf and the TT vhost's includes/<domain>-*.conf
+    (conf / "includes/pib-upstream-stub.conf").write_text(UPSTREAM_LOCATIONS)
+    (conf / f"includes/{TT_DOMAIN}-upstream-stub.conf").write_text(UPSTREAM_LOCATIONS)
     for name, text in vhosts.items():
         (conf / f"sites-enabled/{name}.conf").write_text(text)
     # roles/stream_server's include: it carries the server-level HSTS header of the site vhost
@@ -81,7 +100,20 @@ pid /tmp/nginx.pid;
 http {
     include /etc/nginx/mime.types;
     access_log off;
+    include conf.d/*.conf;
     include sites-enabled/*.conf;
+    server {
+        listen 127.0.0.1:8081;
+        location = /cached {
+            add_header Cache-Control "private, max-age=60";
+            default_type application/json;
+            return 200 '{"library": []}';
+        }
+        location = /plain {
+            default_type text/html;
+            return 200 '<p>a Django page</p>';
+        }
+    }
 }
 """)
     for path in ("videojs/8.4.0/video.min.js", "js/whep-live.js", "dcws.js", "ttsite/board.js"):
@@ -130,7 +162,7 @@ def get(port, host, path, headers=None):
     r = c.getresponse()
     body = r.read()
     c.close()
-    return r.status, {k.lower(): v for k, v in r.getheaders()}, r.getheader, body
+    return r.status, {k.lower(): v for k, v in r.getheaders()}, r.msg.get_all, body
 
 
 UNVERSIONED = [(SITE_DOMAIN, "/js/whep-live.js"), (SITE_DOMAIN, "/static/js/whep-live.js"), (SITE_DOMAIN, "/dcws.js"),
@@ -167,6 +199,20 @@ def test_hsts_is_not_lost(nginx, host, path):
     vhost's own server-level HSTS is in its TLS block only, so its plain-http render carries the include's alone."""
     _, headers, _, _ = get(nginx, host, path)
     assert headers.get("strict-transport-security") == "max-age=15552000", (host, path, headers)
+
+
+@pytest.mark.parametrize("host", [SITE_DOMAIN, TT_DOMAIN])
+def test_a_proxied_response_keeps_its_own_cache_control(nginx, host):
+    status, _, all_of, _ = get(nginx, host, "/django-cached/")
+    assert status == 200
+    assert all_of("Cache-Control") == ["private, max-age=60"], all_of("Cache-Control")
+
+
+@pytest.mark.parametrize("host", [SITE_DOMAIN, TT_DOMAIN])
+def test_a_proxied_response_gets_no_cache_control_added(nginx, host):
+    status, _, all_of, _ = get(nginx, host, "/django-plain/")
+    assert status == 200
+    assert all_of("Cache-Control") is None, all_of("Cache-Control")
 
 
 def test_an_unchanged_file_is_a_304(nginx):

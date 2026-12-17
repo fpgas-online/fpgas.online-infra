@@ -24,6 +24,16 @@
     state: directory
     mode: "0755"
 
+# The cache policy of files served from disk, used by both TLS vhosts (roles/site, roles/ttsite; infra issue 409). A
+# map can live only in the http context, hence conf.d. Written before any vhost names its variable: this file runs
+# before certbot.yml writes the site vhost, and web.yml runs roles/site before roles/ttsite.
+- name: Cache policy of files served from disk
+  ansible.builtin.template:
+    src: templates/static-cache.conf.j2
+    dest: /etc/nginx/conf.d/static-cache.conf
+    mode: "0644"
+  notify: Reload nginx
+
 # Port 80 catch-all: serve ACME http-01 challenges from the webroot and send
 # everything else to https.  Replaces Debian's stock `default` vhost (removed
 # above); nginx otherwise picks an arbitrary vhost as default_server.

@@ -23,7 +23,10 @@
     # Without it a browser guesses a lifetime from Last-Modified (often days) and runs an old script against a new
     # page. At the server level so that it covers the files served from the root too; a location with an add_header
     # of its own replaces this set, so it must repeat what it needs (as /live and /static/videojs/ do).
-    add_header Cache-Control "no-cache";
+    # $fo_file_cache_control (templates/static-cache.conf.j2) is "no-cache" only for what nginx serves from disk and
+    # empty, so no header at all, for what it proxies: Django sets its own where it means to (the Commander's library
+    # index is "private, max-age=60"), and a second Cache-Control would override it.
+    add_header Cache-Control $fo_file_cache_control;
 
     # The video player's directory carries its version (site PR 264): a new version is a new path, so a copy never
     # goes stale. One year, and "immutable" so a reload does not even revalidate it.
