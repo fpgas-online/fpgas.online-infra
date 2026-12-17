@@ -28,6 +28,28 @@
         alias {{ static_dir }}/;
     }
 
+    # Compression and caching of what the pages load (infra issue 409). Debian's nginx.conf compresses only
+    # text/html, so video.min.js went out as 562 KB where the CDN had sent 162 KB gzipped.
+    gzip on;
+    gzip_vary on;
+    gzip_types text/css application/javascript text/javascript image/svg+xml application/json;
+
+    # No file the pages load has a hashed or versioned name except videojs/<version>/ (below), so the rest must be
+    # asked about on every use: "no-cache" lets the browser keep a copy but makes it revalidate (nginx answers 304,
+    # no body, from the file's ETag and Last-Modified). A changed file then reaches a visitor on their next page load.
+    # Without it a browser guesses a lifetime from Last-Modified (often days) and runs an old script against a new
+    # page. At the server level so that it covers the files served from the root too; a location with an add_header
+    # of its own replaces this set, so it must repeat what it needs (as /live and /static/videojs/ do).
+    add_header Cache-Control "no-cache";
+
+    # The video player's directory carries its version (site PR 264): a new version is a new path, so a copy never
+    # goes stale. One year, and "immutable" so a reload does not even revalidate it.
+    location /static/videojs/ {
+        alias {{ static_dir }}/videojs/;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Strict-Transport-Security "max-age=15552000";
+    }
+
     # The Django app location blocks (gunicorn socket + the daphne websocket),
     # plus stream_server's live-hls include.  That include also carries the
     # Strict-Transport-Security header, so do NOT add another one here or it is
