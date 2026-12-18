@@ -1,10 +1,18 @@
 ---
 # Restarts boards that do not work, by a power cycle at the switch port
 # (fpgas.online-poe, fpgas-fleet-watchdog). Off until a site turns it on:
-# README.md says what has to be true first. Every other setting keeps the
-# service's own default (fpgas.online-poe, src/fleet_watchdog/config.py).
+# README.md says what has to be true first. Every setting not named here
+# keeps the service's own default (fpgas.online-poe, src/fleet_watchdog/config.py).
 fleet_watchdog_enabled: false
 
 # The venv roles/switch_vlans installs fpgas.online-poe into
 # (switch_vlans_cli_venv, its default).
 fleet_watchdog_venv: /opt/fpgas-switch/venv
+
+# Power cycles of a board that does not answer before the service gives it up
+# and only reports it; given back when it answers. The service's own default
+# is 3. A Pi 3B+ of revision 1.4 hangs in its boot firmware at a restart and
+# on a cold boot, and a cycle brings it back only some of the time
+# (nfsroot-watchdog issue 15): 3 leaves about one root deploy in ten with a
+# board for a person to bring back, 5 about one in seventy.
+fleet_watchdog_max_recovery_attempts: 5

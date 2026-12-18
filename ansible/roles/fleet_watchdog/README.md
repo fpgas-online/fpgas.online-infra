@@ -27,6 +27,9 @@ It is off by default (`fleet_watchdog_enabled: false`).
    before, so it never restarts somebody else's device that was always silent.
 3. Set `fleet_watchdog_enabled: true` in the gateway's `host_vars`, and converge.
 
+`fleet_watchdog_max_recovery_attempts` (5) is how many power cycles a board that does not answer gets before the
+service gives it up and only reports it. Every other setting is the service's own default.
+
 ## Look at it
 
 - `journalctl -u fleet-watchdog` has one summary line for each sweep, and a line for each board that does not work.
