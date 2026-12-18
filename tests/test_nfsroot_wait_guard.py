@@ -60,8 +60,16 @@ def read_stat(pid):
     return Path(f"/proc/{pid}/stat").read_text()
 
 
+# The states in /proc/<pid>/stat of a process that no longer runs, from the
+# kernel's list in proc_pid_stat(5): Z zombie (exited, its parent has not
+# reaped it), X dead (being reaped, its /proc entry about to go; seen on
+# infra PR 416), x dead (Linux 2.6.33 to 3.13). Every other state is a
+# process that still runs, sleeps or is stopped.
+GONE_STATES = {"Z", "X", "x"}
+
+
 def alive(pid, read=read_stat):
-    """True while the process exists and is not a zombie waiting for its parent.
+    """True while the process exists and still runs (any state but GONE_STATES).
 
     One read of /proc/<pid>/stat decides. A process that has gone, or goes
     while it is read, is not alive: the open fails with FileNotFoundError, or
@@ -73,7 +81,29 @@ def alive(pid, read=read_stat):
         stat = read(pid)
     except (FileNotFoundError, ProcessLookupError):
         return False
-    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+    return stat.rsplit(")", 1)[1].split()[0] not in GONE_STATES
+
+
+def wait_for(condition, seconds=5):
+    """Poll condition() until it is true or `seconds` pass; return its last result.
+
+    Callers assert on this result, never on a fresh look: a process seen
+    gone or a file seen written stays so, but a second look at /proc can
+    catch a process in a later state of its exit.
+    """
+    deadline = time.monotonic() + seconds
+    while not (done := condition()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return done
+
+
+def pid_written(path):
+    """The pid the child script wrote to `path`, once the whole line is there; else None."""
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return None
+    return int(text) if text.endswith("\n") else None
 
 
 def test_a_failed_build_stops_the_test_and_its_children(tmp_path, monkeypatch, capsys):
@@ -81,19 +111,19 @@ def test_a_failed_build_stops_the_test_and_its_children(tmp_path, monkeypatch, c
     calls = []
 
     def jobs():
+        # the build fails on the second look, and not before the child has started its grandchild
         calls.append(1)
-        return [RUNNING] if len(calls) < 2 else [job(g.BUILD, conclusion="failure"), AGAIN_SKIPPED]
+        if len(calls) < 2 or pid_written(tmp_path / "grandchild") is None:
+            return [RUNNING]
+        return [job(g.BUILD, conclusion="failure"), AGAIN_SKIPPED]
 
     start = time.monotonic()
     assert g.guard(child_cmd(tmp_path, 60), jobs=jobs, poll=0.2) == 1
     assert time.monotonic() - start < 10
     out = capsys.readouterr().out
     assert "::error::The Pi root build failed" in out and g.BUILD in out
-    grandchild = int((tmp_path / "grandchild").read_text())
-    deadline = time.monotonic() + 5
-    while alive(grandchild) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not alive(grandchild)
+    grandchild = pid_written(tmp_path / "grandchild")
+    assert wait_for(lambda: not alive(grandchild))
 
 
 def test_the_test_result_stands_when_the_build_is_fine(tmp_path):
@@ -106,23 +136,27 @@ def test_a_grandchild_that_ignores_sigterm_is_killed_after_the_child_exits(tmp_p
     # the grandchild ignores SIGTERM; the child itself exits on it
     script.write_text(f"#!/bin/sh\nsh -c 'trap \"\" TERM; sleep 60' &\necho $! > {tmp_path}/grandchild\nsleep 60\n")
     script.chmod(0o755)
-    assert g.guard([str(script)], jobs=lambda: [job(g.BUILD, conclusion="failure")], poll=0.2) == 1
-    grandchild = int((tmp_path / "grandchild").read_text())
-    deadline = time.monotonic() + 5
-    while alive(grandchild) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not alive(grandchild)
+
+    def jobs():
+        # the build fails once the child has started its grandchild
+        return [job(g.BUILD, conclusion="failure")] if pid_written(tmp_path / "grandchild") else [RUNNING]
+
+    assert g.guard([str(script)], jobs=jobs, poll=0.2) == 1
+    grandchild = pid_written(tmp_path / "grandchild")
+    assert wait_for(lambda: not alive(grandchild))
 
 
 def test_a_sigterm_to_the_guard_reaches_the_test(tmp_path):
     # as when the runner cancels the job: the test gets the signal and its exit status is the result
     script = tmp_path / "child.sh"
-    script.write_text(f"#!/bin/sh\ntrap 'echo got TERM > {tmp_path}/got; exit 7' TERM\nwhile :; do sleep 0.1; done\n")
+    # the child says when its trap is set; the signal goes only after that
+    script.write_text(f"#!/bin/sh\ntrap 'echo got TERM > {tmp_path}/got; exit 7' TERM\n"
+                      f"echo $$ > {tmp_path}/ready\nwhile :; do sleep 0.1; done\n")
     script.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
     guard = subprocess.Popen([sys.executable, str(REPO / "tests/ci/nfsroot_wait_guard.py"), str(script)],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    time.sleep(1)
+    assert wait_for(lambda: pid_written(tmp_path / "ready"), seconds=10)
     guard.send_signal(signal.SIGTERM)
     assert guard.wait(timeout=10) == 7
     assert (tmp_path / "got").read_text() == "got TERM\n"
@@ -213,8 +247,8 @@ def raises(exc):
 @pytest.mark.parametrize("read, expected", [
     (raises(FileNotFoundError), False),       # gone before the open
     (raises(ProcessLookupError), False),      # reaped between open and read
-    (lambda _pid: "42 (sleep) S 1 42 42 0 -1", True),
-    (lambda _pid: "42 (sleep) Z 1 42 42 0 -1", False),
+    # every state in proc_pid_stat(5): only Z, X and x are a process that no longer runs
+    *[(lambda _pid, s=s: f"42 (sleep) {s} 1 42 42 0 -1", s not in "ZXx") for s in "RSDZTtWXxKPI"],
     # names with a space and with ") Z (": a split on spaces would take "b)" or "Z" as the state
     (lambda _pid: "42 (a b) Z 1 42 42 0 -1", False),
     (lambda _pid: "42 (a ) Z (b) R 1 42 42 0 -1", True),
