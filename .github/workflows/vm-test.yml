@@ -67,8 +67,14 @@ jobs:
     # No `needs: nfsroot`: the two jobs run concurrently. The server phase
     # spends its first minutes on roles that do not touch the root, and
     # the img role's pull retries (tests/inventory/host_vars/test-vm.yml)
-    # until the build above has pushed ci-<run_id>.
+    # until the build above has pushed ci-<run_id>. If the build fails
+    # instead, tests/ci/nfsroot_wait_guard.py stops the test at once rather
+    # than let it sit out that wait (#403); it reads this run's jobs, hence
+    # actions: read.
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     # Run inside a Debian trixie container so qemu-rpi-system-arm (built
     # for trixie) can be installed via APT. The package depends on
     # libcapstone5, libfdt1 >= 1.7.2, and libglib2.0-0t64 >= 2.83.0, which
@@ -157,11 +163,13 @@ jobs:
 
       - name: Run VM integration tests (server + Pi PXE boot)
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           NFSROOT_IMAGE: ghcr.io/fpgas-online/nfsroot:ci-${{ github.run_id }}
           # empty except on a dispatch that names them (run_tests.py checks they are git refs)
           SITE_REF: ${{ inputs.site_ref }}
           POE_REF: ${{ inputs.poe_ref }}
         run: >-
+          uv run tests/ci/nfsroot_wait_guard.py
           uv run tests/vm/run_tests.py --phase all --nfsroot-image "$NFSROOT_IMAGE"
           ${SITE_REF:+--site-ref "$SITE_REF"} ${POE_REF:+--poe-ref "$POE_REF"}
 
