@@ -17,10 +17,12 @@ It is off by default (`fleet_watchdog_enabled: false`).
 1. Converge with the site's poe pin at a version that has the `link` mode and its 24-hour rule
    ([fpgas.online-poe PR 42](https://github.com/fpgas-online/fpgas.online-poe/pull/42) and
    [PR 43](https://github.com/fpgas-online/fpgas.online-poe/pull/43)). The service stays off.
-2. Check that ping works as the service's account under the unit's `NoNewPrivileges=true`; it must print `1 received`:
+2. Check that ping works as the service's account under the unit's `NoNewPrivileges=true`, at the address of a board
+   whose link is up (`10.21.<switch>.<port>`; the site's switch page shows which links are up). It must print
+   `1 received`:
 
    ```bash
-   sudo systemd-run --pipe --wait -p User=<the server account> -p NoNewPrivileges=true ping -n -q -c 1 -W 2 10.21.0.1
+   sudo systemd-run --pipe --wait -p User=<the server account> -p NoNewPrivileges=true ping -n -q -c 1 -W 2 <address>
    ```
 
 3. Let it look once. It changes nothing. `systemd-run` gives it the switches' communities, which only root can read:
@@ -31,9 +33,11 @@ It is off by default (`fleet_watchdog_enabled: false`).
    ```
 
    A service that has never run has no memory of a link seen up, and a dry run writes none, so it names no candidate
-   and pings nothing. It names each port that draws power with no link as "last seen up never ... left to a person".
-   No port with its link up is named. A "would cycle" line, or a port named as "answers no ping", means a memory
-   exists that you did not expect: stop and look.
+   and pings nothing. It names each port that draws power with no link (and whose link nobody switched off) as "last
+   seen up never ... left to a person". No port with its link up is named. One sweep never cycles, so a dry run
+   never prints "would cycle". A port named as "answers no ping", or one "was left off by this service", means a memory
+   exists that you did not expect; an ERROR line (a switch that cannot be read, whose ports go unwatched) is a fault.
+   Stop and look at either.
 4. Set `fleet_watchdog_enabled: true` in the gateway's `host_vars`, and converge. From its first sweep it records which
    links are up; a board whose link then drops and stays down is a candidate for 24 hours. A line "the ping could not
    be sent" in its journal means ping cannot run under the unit, and then nothing is cut.
