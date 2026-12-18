@@ -12,8 +12,9 @@ fleet_watchdog_venv: /opt/fpgas-switch/venv
 # Power cycles of a port before the service gives it up and only reports it.
 # In the service's default mode ("link") they are counted for a port that draws
 # power, whose link is down and which answers no ping, and given back when its
-# link is seen up at two sweeps in a row after the boot grace. The service's own default is 3. A Pi 3B+ of revision 1.4 hangs in its boot firmware at a restart and
-# on a cold boot, and a cycle brings it back only some of the time
+# link is seen up at two sweeps in a row after the boot grace. The service's
+# own default is 3. A Pi 3B+ of revision 1.4 hangs in its boot firmware at a
+# restart and on a cold boot, and a cycle brings it back only some of the time
 # (nfsroot-watchdog issue 15): 3 leaves about one root deploy in ten with a
 # board for a person to bring back, 5 about one in seventy.
 fleet_watchdog_max_recovery_attempts: 5
