@@ -1,0 +1,172 @@
+"""A failed Pi root build stops the VM test at once, and a runner without 32-bit ARM hands the build to a fresh one (#403)."""
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "tests" / "ci"))
+import nfsroot_wait_guard as g  # noqa: E402
+
+WORKFLOWS = REPO / ".github" / "workflows"
+
+
+def job(name, status="completed", conclusion=None):
+    return {"name": name, "status": status, "conclusion": conclusion, "html_url": f"https://example.invalid/{name}"}
+
+
+RUNNING = job(g.BUILD, "in_progress")
+BUILT = job(g.BUILD, conclusion="success")
+AGAIN_SKIPPED = job(g.BUILD_AGAIN, conclusion="skipped")
+AGAIN_RUNNING = job(g.BUILD_AGAIN, "in_progress")
+
+
+@pytest.mark.parametrize("jobs, never, built", [
+    ([], False, False),                                              # nothing listed yet
+    ([RUNNING, job(g.BUILD_AGAIN, "pending")], False, False),
+    ([job(g.BUILD, conclusion="failure"), AGAIN_SKIPPED], True, False),
+    ([job(g.BUILD, conclusion="cancelled")], True, False),
+    ([job(g.BUILD, conclusion="skipped"), AGAIN_SKIPPED], True, False),  # the stages job failed
+    ([BUILT, AGAIN_RUNNING], False, False),                         # handed over: wait for build again
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="failure")], True, False),
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="timed_out")], True, False),
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="success")], False, True),
+    ([BUILT, AGAIN_SKIPPED], False, True),                          # built (or reused) first time
+    ([BUILT], False, False),                                        # build again not listed yet
+])
+def test_the_guard_reads_the_build_jobs(jobs, never, built):
+    why = g.image_never_comes(jobs + [job("Server + Pi PXE Boot", "in_progress")])
+    assert (why is not None) == never
+    if never:
+        # the reason names the job that ended without an image, with its link
+        failed = jobs[0] if jobs[0]["conclusion"] != "success" else jobs[1]
+        assert f'"{failed["name"]}" ended {failed["conclusion"]}: {failed["html_url"]}' == why
+    assert g.image_built(jobs) == built
+
+
+def child_cmd(tmp_path, seconds, code=0):
+    # a child that starts a grandchild, so the guard must stop the whole group
+    script = tmp_path / "child.sh"
+    script.write_text(f"#!/bin/sh\nsleep {seconds} &\necho $! > {tmp_path}/grandchild\nsleep {seconds}\nexit {code}\n")
+    script.chmod(0o755)
+    return [str(script)]
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # a zombie waiting for its parent counts as gone
+    return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
+
+
+def test_a_failed_build_stops_the_test_and_its_children(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(g, "STOP_GRACE_SECONDS", 2)
+    calls = []
+
+    def jobs():
+        calls.append(1)
+        return [RUNNING] if len(calls) < 2 else [job(g.BUILD, conclusion="failure"), AGAIN_SKIPPED]
+
+    start = time.monotonic()
+    assert g.guard(child_cmd(tmp_path, 60), jobs=jobs, poll=0.2) == 1
+    assert time.monotonic() - start < 10
+    out = capsys.readouterr().out
+    assert "::error::The Pi root build failed" in out and g.BUILD in out
+    grandchild = int((tmp_path / "grandchild").read_text())
+    deadline = time.monotonic() + 5
+    while alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not alive(grandchild)
+
+
+def test_the_test_result_stands_when_the_build_is_fine(tmp_path):
+    seen = []
+
+    def jobs():
+        seen.append(1)
+        return [BUILT, AGAIN_SKIPPED]
+
+    assert g.guard(child_cmd(tmp_path, 1, code=3), jobs=jobs, poll=0.2) == 3
+    assert len(seen) == 1  # stops looking once the image is built
+
+
+def test_api_trouble_does_not_stop_the_test(tmp_path, capsys):
+    def jobs():
+        raise OSError("api down")
+
+    assert g.guard(child_cmd(tmp_path, 1, code=0), jobs=jobs, poll=0.2) == 0
+    assert "::warning::Could not read this run's jobs (the test goes on): api down" in capsys.readouterr().out
+
+
+def build_workflow():
+    return yaml.safe_load((WORKFLOWS / "nfsroot-build.yml").read_text())
+
+
+def test_the_guard_watches_the_jobs_the_build_workflow_has():
+    jobs = build_workflow()["jobs"]
+    caller = yaml.safe_load((WORKFLOWS / "vm-test.yml").read_text())["jobs"]
+    assert caller["nfsroot"]["uses"] == "./.github/workflows/nfsroot-build.yml"
+    # GitHub names a called job "<caller job id> / <name, else id>"
+    assert g.BUILD == f"nfsroot / {jobs['build'].get('name', 'build')}"
+    assert g.BUILD_AGAIN == f"nfsroot / {jobs['build_again']['name']}"
+
+
+def test_build_again_is_the_same_build_on_a_fresh_runner_only_when_needed():
+    wf = build_workflow()
+    build, again = wf["jobs"]["build"], wf["jobs"]["build_again"]
+    assert again["steps"] == build["steps"]  # the YAML alias
+    assert again["runs-on"] == build["runs-on"]
+    assert set(again["needs"]) == {"stages", "build"}
+    assert "needs.build.outputs.retry == 'true'" in again["if"]
+    assert build["outputs"]["retry"] == "${{ steps.aarch32.outputs.ok == 'false' }}"
+    assert again["outputs"]["image"] == build["outputs"]["image"]
+    out = (wf.get("on") or wf[True])["workflow_call"]["outputs"]["image"]["value"]
+    assert out == "${{ jobs.build.outputs.image || jobs.build_again.outputs.image }}"
+
+
+def test_no_build_step_runs_on_a_runner_without_32_bit_arm():
+    steps = build_workflow()["jobs"]["build"]["steps"]
+    ids = [s.get("id") for s in steps]
+    check = ids.index("aarch32")
+    assert ids.index("reuse") < check < ids.index("setup")
+    for step in steps[check + 1:]:
+        assert step["if"].startswith("steps.aarch32.outputs.ok == 'true'"), step.get("name")
+
+
+@pytest.mark.parametrize("setarch_exit, job_id, code, ok", [
+    (0, "build", 0, "true"),
+    (0, "build_again", 0, "true"),
+    (1, "build", 0, "false"),          # hands over, does not fail
+    (1, "build_again", 1, None),       # the fresh runner cannot either: fail loud
+])
+def test_the_check_hands_over_once_then_fails(tmp_path, setarch_exit, job_id, code, ok):
+    step = next(s for s in build_workflow()["jobs"]["build"]["steps"] if s.get("id") == "aarch32")
+    for name, body in (("lscpu", "echo the CPU"), ("setarch", f'[ "$*" = "linux32 true" ] || exit 9; exit {setarch_exit}')):
+        stub = tmp_path / name
+        stub.write_text(f"#!/bin/sh\n{body}\n")
+        stub.chmod(0o755)
+    output = tmp_path / "output"
+    output.write_text("")
+    p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_JOB": job_id,
+                            "GITHUB_OUTPUT": str(output)})
+    assert p.returncode == code
+    assert output.read_text() == (f"ok={ok}\n" if ok else "")
+    if code:
+        assert "::error::This runner cannot run 32-bit ARM programs either" in p.stdout
+    elif ok == "false":
+        assert "::warning::" in p.stdout and "'build again'" in p.stdout
+
+
+def test_the_vm_test_runs_under_the_guard_with_the_token_it_needs():
+    vm = yaml.safe_load((WORKFLOWS / "vm-test.yml").read_text())["jobs"]["vm-test"]
+    step = next(s for s in vm["steps"] if s.get("name") == "Run VM integration tests (server + Pi PXE boot)")
+    assert step["run"].startswith("uv run tests/ci/nfsroot_wait_guard.py uv run tests/vm/run_tests.py ")
+    assert step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert vm["permissions"] == {"actions": "read", "contents": "read"}
