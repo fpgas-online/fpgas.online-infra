@@ -215,7 +215,9 @@ def raises(exc):
     (raises(ProcessLookupError), False),      # reaped between open and read
     (lambda _pid: "42 (sleep) S 1 42 42 0 -1", True),
     (lambda _pid: "42 (sleep) Z 1 42 42 0 -1", False),
-    (lambda _pid: "42 (a ) Z (b) R 1 42 42 0 -1", True),  # the name holds ") Z ("
+    # names with a space and with ") Z (": a split on spaces would take "b)" or "Z" as the state
+    (lambda _pid: "42 (a b) Z 1 42 42 0 -1", False),
+    (lambda _pid: "42 (a ) Z (b) R 1 42 42 0 -1", True),
 ])
 def test_alive_takes_a_vanished_process_as_gone(read, expected):
     assert alive(42, read=read) is expected
