@@ -1,5 +1,6 @@
 """A failed Pi root build stops the VM test at once, and a runner without 32-bit ARM hands the build to a fresh one (#403)."""
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -25,27 +26,26 @@ AGAIN_SKIPPED = job(g.BUILD_AGAIN, conclusion="skipped")
 AGAIN_RUNNING = job(g.BUILD_AGAIN, "in_progress")
 
 
-@pytest.mark.parametrize("jobs, never, built", [
-    ([], False, False),                                              # nothing listed yet
-    ([RUNNING, job(g.BUILD_AGAIN, "pending")], False, False),
-    ([job(g.BUILD, conclusion="failure"), AGAIN_SKIPPED], True, False),
-    ([job(g.BUILD, conclusion="cancelled")], True, False),
-    ([job(g.BUILD, conclusion="skipped"), AGAIN_SKIPPED], True, False),  # the stages job failed
-    ([BUILT, AGAIN_RUNNING], False, False),                         # handed over: wait for build again
-    ([BUILT, job(g.BUILD_AGAIN, conclusion="failure")], True, False),
-    ([BUILT, job(g.BUILD_AGAIN, conclusion="timed_out")], True, False),
-    ([BUILT, job(g.BUILD_AGAIN, conclusion="success")], False, True),
-    ([BUILT, AGAIN_SKIPPED], False, True),                          # built (or reused) first time
-    ([BUILT], False, False),                                        # build again not listed yet
+@pytest.mark.parametrize("jobs, never", [
+    ([], False),                                              # nothing listed yet
+    ([RUNNING, job(g.BUILD_AGAIN, "pending")], False),
+    ([job(g.BUILD, conclusion="failure"), AGAIN_SKIPPED], True),
+    ([job(g.BUILD, conclusion="cancelled")], True),
+    ([job(g.BUILD, conclusion="skipped"), AGAIN_SKIPPED], True),  # the stages job failed
+    ([BUILT, AGAIN_RUNNING], False),                         # handed over: wait for build again
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="failure")], True),
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="timed_out")], True),
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="success")], False),
+    ([BUILT, AGAIN_SKIPPED], False),                          # built (or reused) first time
+    ([BUILT], False),                                        # build again not listed yet
 ])
-def test_the_guard_reads_the_build_jobs(jobs, never, built):
+def test_the_guard_reads_the_build_jobs(jobs, never):
     why = g.image_never_comes(jobs + [job("Server + Pi PXE Boot", "in_progress")])
     assert (why is not None) == never
     if never:
         # the reason names the job that ended without an image, with its link
         failed = jobs[0] if jobs[0]["conclusion"] != "success" else jobs[1]
         assert f'"{failed["name"]}" ended {failed["conclusion"]}: {failed["html_url"]}' == why
-    assert g.image_built(jobs) == built
 
 
 def child_cmd(tmp_path, seconds, code=0):
@@ -86,14 +86,35 @@ def test_a_failed_build_stops_the_test_and_its_children(tmp_path, monkeypatch, c
 
 
 def test_the_test_result_stands_when_the_build_is_fine(tmp_path):
-    seen = []
+    assert g.guard(child_cmd(tmp_path, 1, code=3), jobs=lambda: [BUILT, AGAIN_SKIPPED], poll=0.2) == 3
 
-    def jobs():
-        seen.append(1)
-        return [BUILT, AGAIN_SKIPPED]
 
-    assert g.guard(child_cmd(tmp_path, 1, code=3), jobs=jobs, poll=0.2) == 3
-    assert len(seen) == 1  # stops looking once the image is built
+def test_a_grandchild_that_ignores_sigterm_is_killed_after_the_child_exits(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "STOP_GRACE_SECONDS", 1)
+    script = tmp_path / "child.sh"
+    # the grandchild ignores SIGTERM; the child itself exits on it
+    script.write_text(f"#!/bin/sh\nsh -c 'trap \"\" TERM; sleep 60' &\necho $! > {tmp_path}/grandchild\nsleep 60\n")
+    script.chmod(0o755)
+    assert g.guard([str(script)], jobs=lambda: [job(g.BUILD, conclusion="failure")], poll=0.2) == 1
+    grandchild = int((tmp_path / "grandchild").read_text())
+    deadline = time.monotonic() + 5
+    while alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not alive(grandchild)
+
+
+def test_a_sigterm_to_the_guard_reaches_the_test(tmp_path):
+    # as when the runner cancels the job: the test gets the signal and its exit status is the result
+    script = tmp_path / "child.sh"
+    script.write_text(f"#!/bin/sh\ntrap 'echo got TERM > {tmp_path}/got; exit 7' TERM\nwhile :; do sleep 0.1; done\n")
+    script.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+    guard = subprocess.Popen([sys.executable, str(REPO / "tests/ci/nfsroot_wait_guard.py"), str(script)],
+                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(1)
+    guard.send_signal(signal.SIGTERM)
+    assert guard.wait(timeout=10) == 7
+    assert (tmp_path / "got").read_text() == "got TERM\n"
 
 
 def test_api_trouble_does_not_stop_the_test(tmp_path, capsys):

@@ -11,8 +11,13 @@ the whole wait and then fail on a pull timeout.
 This runs the test command as a child and, while it runs, reads this run's
 jobs from the Actions API. Once the build jobs show that no image can come
 (`image_never_comes`), it stops the child and exits 1 with an error that
-names the build job and its result. Once a build job has succeeded, it
-stops looking and only waits for the child.
+names the build job and its result. It keeps looking until the child
+ends: a build that succeeded cannot turn into a failure, so the cost is
+one API call every POLL_SECONDS, and there is no "built" state to get
+wrong (a cancelled hand-over also leaves build_again skipped).
+
+A SIGTERM or SIGINT to the guard (the runner cancelling the job) is passed
+on to the child's whole process group, so the test can clean up.
 
 The build jobs are nfsroot-build.yml's `build` and `build_again` (which
 runs the same steps on a fresh runner when `build` landed on one that
@@ -63,17 +68,6 @@ def image_never_comes(jobs: list[dict]) -> str | None:
     return None
 
 
-def image_built(jobs: list[dict]) -> bool:
-    """True once a build job has succeeded and no second build can follow."""
-    by_name = {j["name"]: j for j in jobs}
-    build, again = by_name.get(BUILD), by_name.get(BUILD_AGAIN)
-    if again is not None and again["status"] == "completed":
-        return again["conclusion"] == "success" or (
-            again["conclusion"] == "skipped" and build is not None
-            and build.get("conclusion") == "success")
-    return False
-
-
 def run_jobs() -> list[dict]:
     """This run's jobs, the latest attempt of each (all pages)."""
     repo, run = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"]
@@ -92,38 +86,49 @@ def run_jobs() -> list[dict]:
         page += 1
 
 
+def signal_group(child: subprocess.Popen, sig: int) -> None:
+    try:
+        os.killpg(child.pid, sig)
+    except ProcessLookupError:
+        pass  # the whole group has already gone
+
+
 def stop(child: subprocess.Popen) -> None:
-    """SIGTERM the child's process group, then SIGKILL it after a grace period."""
-    for sig, wait in ((signal.SIGTERM, STOP_GRACE_SECONDS), (signal.SIGKILL, None)):
-        try:
-            os.killpg(child.pid, sig)
-        except ProcessLookupError:
-            return
-        try:
-            child.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    """SIGTERM the child's process group; SIGKILL whatever of it is left after a grace period.
+
+    The SIGKILL goes to the group even when the child itself has exited, so
+    a grandchild that ignored SIGTERM does not outlive the test.
+    """
+    signal_group(child, signal.SIGTERM)
+    try:
+        child.wait(timeout=STOP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    signal_group(child, signal.SIGKILL)
+    child.wait()
 
 
 def guard(cmd: list[str], jobs=run_jobs, poll: float = POLL_SECONDS) -> int:
     child = subprocess.Popen(cmd, start_new_session=True)
-    watching = True
+    before = {sig: signal.signal(sig, lambda signum, _frame: signal_group(child, signum))
+              for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        return _watch(child, jobs, poll)
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
+
+
+def _watch(child: subprocess.Popen, jobs, poll: float) -> int:
     while True:
         try:
             return child.wait(timeout=poll)
         except subprocess.TimeoutExpired:
             pass
-        if not watching:
-            continue
         try:
             listed = jobs()
         except Exception as e:  # noqa: BLE001 -- any API trouble: look again next round
             print(f"::warning::Could not read this run's jobs (the test goes on): {e}", flush=True)
-            continue
-        if image_built(listed):
-            print("nfsroot_wait_guard: the Pi root image is built; no longer watching the build", flush=True)
-            watching = False
             continue
         why = image_never_comes(listed)
         if why:
