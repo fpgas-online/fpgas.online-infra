@@ -56,13 +56,24 @@ def child_cmd(tmp_path, seconds, code=0):
     return [str(script)]
 
 
-def alive(pid):
+def read_stat(pid):
+    return Path(f"/proc/{pid}/stat").read_text()
+
+
+def alive(pid, read=read_stat):
+    """True while the process exists and is not a zombie waiting for its parent.
+
+    One read of /proc/<pid>/stat decides. A process that has gone, or goes
+    while it is read, is not alive: the open fails with FileNotFoundError, or
+    the read with ProcessLookupError when it is reaped between open and read
+    (seen on infra PR 416's CI). The state is the first field after the
+    command name, which may itself hold spaces and parentheses.
+    """
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        stat = read(pid)
+    except (FileNotFoundError, ProcessLookupError):
         return False
-    # a zombie waiting for its parent counts as gone
-    return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def test_a_failed_build_stops_the_test_and_its_children(tmp_path, monkeypatch, capsys):
@@ -191,3 +202,29 @@ def test_the_vm_test_runs_under_the_guard_with_the_token_it_needs():
     assert step["run"].startswith("uv run tests/ci/nfsroot_wait_guard.py uv run tests/vm/run_tests.py ")
     assert step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     assert vm["permissions"] == {"actions": "read", "contents": "read"}
+
+
+def raises(exc):
+    def read(_pid):
+        raise exc(3, "No such process")
+    return read
+
+
+@pytest.mark.parametrize("read, expected", [
+    (raises(FileNotFoundError), False),       # gone before the open
+    (raises(ProcessLookupError), False),      # reaped between open and read
+    (lambda _pid: "42 (sleep) S 1 42 42 0 -1", True),
+    (lambda _pid: "42 (sleep) Z 1 42 42 0 -1", False),
+    (lambda _pid: "42 (a ) Z (b) R 1 42 42 0 -1", True),  # the name holds ") Z ("
+])
+def test_alive_takes_a_vanished_process_as_gone(read, expected):
+    assert alive(42, read=read) is expected
+
+
+def test_alive_on_a_real_process_before_and_after_it_is_reaped():
+    p = subprocess.Popen(["sleep", "60"])
+    assert alive(p.pid)
+    p.kill()
+    p.wait()
+    assert not alive(p.pid)
+
