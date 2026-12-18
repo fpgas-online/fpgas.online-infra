@@ -488,3 +488,10 @@ webrtc_additional_hosts:
   - "2404:e80:a137:2100::1"   # this host's global IPv6, reached directly
   - "10.99.21.2"              # upstream-router<->tweed transit IP: LAN viewers cannot
                               # hairpin the WAN DNAT, this gives them a route
+
+# --- fleet watchdog (roles/fleet_watchdog) --------------------------------
+# On in the service's default mode, `link`: it power-cycles only a port that
+# draws power, whose link the switch reports down, that answers no ping, and
+# whose link it saw up within 24 hours, two sweeps in a row. No visitor can be
+# on such a board. false here, and a converge, turns it off again.
+fleet_watchdog_enabled: true
