@@ -8,6 +8,8 @@ state_dir: /var/lib/fleet-watchdog
 # Nothing is restarted while this root is being updated, nor while the boards
 # then reboot themselves one by one (roles/nfsroot_generation).
 nfs_root: {{ nfs_root }}/root
+# Power cycles of a port before it is only reported (see defaults/main.yml).
+max_recovery_attempts: {{ fleet_watchdog_max_recovery_attempts | int }}
 {% if setup_port is defined %}
 # The setup port of each switch: people flash EEPROMs there, so its power is
 # never cut.

@@ -47,6 +47,7 @@ def test_the_configuration_names_the_files_the_gateway_has():
         "known_hosts": "/etc/fpgas/watchdog_known_hosts",
         "state_dir": "/var/lib/fleet-watchdog",
         "nfs_root": "/srv/nfs/rpi/bookworm/root",
+        "max_recovery_attempts": 5,
     }
 
 
@@ -97,3 +98,16 @@ def test_it_is_off_unless_a_site_turns_it_on():
 def test_the_venv_is_the_one_switch_vlans_installs_into():
     defaults = yaml.safe_load((REPO / "ansible/roles/switch_vlans/defaults/main.yml").read_text())
     assert VARS["fleet_watchdog_venv"] == defaults["switch_vlans_cli_venv"]
+
+
+def test_a_board_that_does_not_answer_gets_five_power_cycles_before_it_is_given_up():
+    # A Pi 3B+ of revision 1.4 hangs in its boot firmware at a restart, and on a cold boot, and a power cycle brings it
+    # back only some of the time (nfsroot-watchdog issue 15). The service's own cap of 3 leaves about one root deploy in
+    # ten with a board a person has to bring back; 5 leaves about one in seventy.
+    assert VARS["fleet_watchdog_max_recovery_attempts"] == 5
+    assert yaml.safe_load(render("watchdog.yml.j2"))["max_recovery_attempts"] == 5
+
+
+def test_a_site_can_set_its_own_cap():
+    config = yaml.safe_load(render("watchdog.yml.j2", fleet_watchdog_max_recovery_attempts=3))
+    assert config["max_recovery_attempts"] == 3
