@@ -98,6 +98,13 @@ terminal too) and in the journal. A two-switch site is through in about 40 minut
 
 To have a board back sooner, power-cycle its port ([Power-cycling a board](../network/power-cycle.md)).
 
+A Pi 3B+ of revision 1.4 hangs in its boot firmware on about one boot in three, at its own restart and after a power
+cycle alike ([nfsroot-watchdog issue 15](https://github.com/fpgas-online/nfsroot-watchdog/issues/15)): it answers no
+ping, its port draws about 1.9 W and its link is down. The fleet watchdog power-cycles such a board by itself, from an
+hour after the new generation, and up to five times (`roles/fleet_watchdog`).
+Cycle it by hand only when the watchdog is off, or when its journal (`journalctl -u fleet-watchdog` on the gateway) says it has given that port up ("Needs on-site attention"): cycle the port, and cycle it again each time
+the board still shows 1.9 W with no link 3 minutes after a cycle. One cycle is often not enough.
+
 To keep one board from rebooting (a JTAG session, say): `sudo nfsroot-watchdog inhibit` on the board, until it
 next reboots or `nfsroot-watchdog release`. `nfsroot-watchdog status` on a board says what it plans.
 
