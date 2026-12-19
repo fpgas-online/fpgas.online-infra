@@ -116,28 +116,34 @@ fixpi_firmware_trial:
 - It downloads that `raspi-firmware_<release>_all.deb` from `archive.raspberrypi.com`, checks it against
   `sha256`, and installs its `start.elf` and `fixup.dat` into the TFTP root under new names
   (`start-trial.elf`, `fixup-trial.dat`). No served file is replaced.
-- The board is pointed at them by a block in the served `config.txt`: `[0x<serial>]` /
-  `start_file=start-trial.elf` / `fixup_file=fixup-trial.dat` / `[all]`. The task checks the block before it writes
-  it (it must end in `[all]`, the serial must be 8 hex digits), because every Pi reads this file at its next boot.
-  Before the converge, a run with `--check --diff` shows the change to `config.txt`; read it, then converge.
-- **First prove the filter, with harmless files.** Nothing in Raspberry Pi's documentation says that `bootcode.bin`
-  honours the `[0x<serial>]` filter: if it did not, every Pi 0 to 3 would load the trial firmware at its next boot.
-  So the first converge installs a byte-for-byte copy of the **served** `start.elf` and `fixup.dat` as
-  `start-trial.elf` and `fixup-trial.dat` (the variable's `release` is the served one). Then:
-  - a cold boot of the trial board must show `start-trial.elf` and `fixup-trial.dat` sent to it in the TFTP log;
-  - the next boot of any other Pi 0 to 3 (a watchdog cycle or a visitor's Reset is enough, or one board the
-    coordinator chooses) must show plain `start.elf`.
-
-  If either fails, undo at once and stop: the firmware cannot be chosen for one board this way. A board that took the
-  copy meanwhile ran the same firmware as before, so nothing was put at risk. Only when both hold does a second
-  converge put the older release's files under the same names.
-- **Every counted boot** counts only if the TFTP log shows `start-trial.elf` and `fixup-trial.dat` sent to the trial
-  board. Once, at the start of the count, `vcgencmd version` on the board must give the date of the release being
-  tried.
 - If step 0.2 shows that `bootcode.bin` does not read `config.txt` first, the firmware cannot be chosen this way:
   stop and ask the coordinator, and do not serve it to every Pi 3B+ to find out. Step 2 then goes first. Do not use a
   `<serial>/` directory instead: once `<serial>/start.elf` is found, the board asks for every later file under
   `<serial>/` too (`boot-net.adoc`), so it would need a whole boot tree of its own.
+- The board is pointed at them by a block in the served `config.txt`: `[0x<serial>]` /
+  `start_file=start-trial.elf` / `fixup_file=fixup-trial.dat` / `[all]`. The task checks the block before it writes
+  it (it must end in `[all]`, the serial must be 8 hex digits), because every Pi reads this file at its next boot.
+  Before the converge, a run with `--check --diff` shows the change to `config.txt`; read it, then converge.
+- **First prove the filter, with files that cannot change what any Pi 0 to 3 runs.** Nothing in Raspberry Pi's
+  documentation says that `bootcode.bin` honours the `[0x<serial>]` filter: if it did not, every Pi 0 to 3 would load
+  the trial firmware at its next boot. The Pi 4s read the same `config.txt` from the same TFTP root, and their EEPROM
+  bootloader handles `start_file` too (`what_is_config_txt.adoc`): one that ignored the filter would load a Pi 3
+  `start.elf` and not boot. The Pi 5 ignores `start_file` (`config_txt/boot.adoc`). So the first converge installs a
+  copy of the **served** `start.elf` and `fixup.dat` as `start-trial.elf` and `fixup-trial.dat` (the variable's
+  `release` is the served one), and the task fails unless their `sha256sum`s equal those of `start.elf` and
+  `fixup.dat`. Then, each read from the TFTP log:
+  - a cold boot of the trial board shows `start-trial.elf` and `fixup-trial.dat` sent to it;
+  - the next boot of another Pi 0 to 3 shows plain `start.elf`;
+  - the next boot of a Pi 4 shows plain `start4.elf`.
+
+  The coordinator may cycle one free Pi 3B+ and one free Pi 4 for the last two, so that the stage is short. If any
+  of the three fails, undo at once and stop: the firmware cannot be chosen for one board this way. A Pi 0 to 3 that
+  took the copy meanwhile ran the same firmware as before; a Pi 4 that took it did not boot, and boots again after the
+  undo and a cycle. Only when all three hold does a second converge put the older release's files under the same
+  names.
+- **Every counted boot** counts only if the TFTP log shows `start-trial.elf` and `fixup-trial.dat` sent to the trial
+  board. Once, at the start of the count, `vcgencmd version` on the board must give the date of the release being
+  tried.
 - The board's serial is read from the board itself, when the trial starts: `/proc/device-tree/serial-number` gives 16
   hex digits, and the filter takes the last 8 (`config_txt/conditional.adoc`, "The serial number filter").
 - The change is in `boot/`, outside `root/`. The generation scan covers only `root/` (`roles/nfsroot_generation`,
