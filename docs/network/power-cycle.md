@@ -56,6 +56,20 @@ It works at once, and a converge leaves the file alone. A port that an unfinishe
 off is still switched on, for one day after that cycle began; after that, switch it on yourself. Remove the file to let
 the site do it again. It does not go back to a Pi it passed over meanwhile: that Pi waits for its next failed check.
 
+**By the gateway's watchdog.** `fleet-watchdog.service` power-cycles a port (off, 30 s, on) when, at two checks
+five minutes apart, the port draws power, its link is down, nothing answers a ping at its address, and its link was up
+within the last 24 hours. This is a board that was up and did not come back, such as a Pi that hangs at a restart.
+Nobody can be using it: a visitor reaches a board only over its link. A port gets at most 5 cycles, until its link is up
+again; after that the journal only names it. It never cuts:
+
+- a port whose link is up;
+- a port that a person switched off, or whose link a person switched off;
+- the setup port;
+- any port while the Pis' root is being updated, or in the hour after.
+
+`journalctl -u fleet-watchdog` has one summary line for each check, and a line for each board that does not work. It is on at
+welland; [the role's README](../../ansible/roles/fleet_watchdog/README.md#turn-it-off) says how to turn it off.
+
 **While the site is down** there is no tested way to cycle a port.
 
 **Reading a port from the gateway.** The switch itself says whether a port is on and delivers power. Reading it needs
