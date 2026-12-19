@@ -37,7 +37,7 @@ its comments of 17 and 18 December 2026. Times below are Adelaide (ACDT).
   `/srv/nfs/rpi/bookworm/boot/`: the firmware of Raspberry Pi's package `raspi-firmware` 1.20260915 (`vcgencmd
   version` on the board of the trial: `a8698392…`, 14 Sep 2026). That is the newest the Raspberry Pi archive offers
   for bookworm on 20 Dec 2026; older bookworm builds in its pool are 1.20260907, 1.20260521, 1.20260513, 1.20250915
-  and 1.20250430-4. `config.txt` is the image's own, with the lines `roles/fixpi/tasks/tweeks.yml` adds on the
+  and 1.20250430. `config.txt` is the image's own, with the lines `roles/fixpi/tasks/tweeks.yml` adds on the
   gateway. When a converge pulls a new image, the `img` role copies `boot/` with `rsync --delete`: that replaces
   `config.txt` with the image's copy and deletes any file the image does not have (`roles/img/tasks/pull.yml`).
 
@@ -99,7 +99,7 @@ These change nothing and decide how step 1 is made. Record each in the coordinat
 files, the same `config.txt` and the same root. Code that depends on the board revision is the firmware's own, so
 the firmware release is the one setting that reaches it, whatever step it is. 1.20260521 comes before both
 1.20260907 and the served 1.20260915, so a fault that came with either is avoided. If the older firmware cures it,
-1.20260907 tells which release brought it. If it does not, one more round with 1.20250430-4, the oldest bookworm build
+1.20260907 tells which release brought it. If it does not, one more round with 1.20250430, the oldest bookworm build
 in the pool, says whether the hang is older than all of them; then step 2 follows.
 
 **How it is made, by ansible.** A new task file in `roles/fixpi`, run on the gateway only (never in the image build:
@@ -118,8 +118,22 @@ fixpi_firmware_trial:
   (`start-trial.elf`, `fixup-trial.dat`). No served file is replaced.
 - The board is pointed at them by a block in the served `config.txt`: `[0x<serial>]` /
   `start_file=start-trial.elf` / `fixup_file=fixup-trial.dat` / `[all]`. The task checks the block before it writes
-  it (it must end in `[all]`, the serial must be 8 hex digits), because every Pi reads this file at its next boot,
-  and the converge's diff of `config.txt` is read before any board boots.
+  it (it must end in `[all]`, the serial must be 8 hex digits), because every Pi reads this file at its next boot.
+  Before the converge, a run with `--check --diff` shows the change to `config.txt`; read it, then converge.
+- **First prove the filter, with harmless files.** Nothing in Raspberry Pi's documentation says that `bootcode.bin`
+  honours the `[0x<serial>]` filter: if it did not, every Pi 0 to 3 would load the trial firmware at its next boot.
+  So the first converge installs a byte-for-byte copy of the **served** `start.elf` and `fixup.dat` as
+  `start-trial.elf` and `fixup-trial.dat` (the variable's `release` is the served one). Then:
+  - a cold boot of the trial board must show `start-trial.elf` and `fixup-trial.dat` sent to it in the TFTP log;
+  - the next boot of any other Pi 0 to 3 (a watchdog cycle or a visitor's Reset is enough, or one board the
+    coordinator chooses) must show plain `start.elf`.
+
+  If either fails, undo at once and stop: the firmware cannot be chosen for one board this way. A board that took the
+  copy meanwhile ran the same firmware as before, so nothing was put at risk. Only when both hold does a second
+  converge put the older release's files under the same names.
+- **Every counted boot** counts only if the TFTP log shows `start-trial.elf` and `fixup-trial.dat` sent to the trial
+  board. Once, at the start of the count, `vcgencmd version` on the board must give the date of the release being
+  tried.
 - If step 0.2 shows that `bootcode.bin` does not read `config.txt` first, the firmware cannot be chosen this way:
   stop and ask the coordinator, and do not serve it to every Pi 3B+ to find out. Step 2 then goes first. Do not use a
   `<serial>/` directory instead: once `<serial>/start.elf` is found, the board asks for every later file under
@@ -161,8 +175,7 @@ One count, the same as the trial of 17 Dec, with the gateway's TFTP log read for
 - **Hung:** no new `boot_id` within 240 s, about 1900 mW, link down, and the TFTP log ends at `config.txt`. A hung
   board gets one PoE cycle (30 s off, as the watchdog does), and that boot counts as one more cold boot.
 - **Anything else** (a hang at another step, a boot that fetches the kernel and fails): stop, do the whole undo of
-  step 1, report. The trial
-  firmware may not suit this kernel.
+  step 1, report. The trial firmware may not suit this kernel.
 
 **With the change: 10 boots**, 5 warm (`systemctl reboot`, started 3 s later by `systemd-run` so the ssh returns) and
 5 cold (a PoE cycle of 30 s). About an hour.
@@ -195,9 +208,9 @@ kernel, which the hung boots never reach.
 ## Step 3, if nothing above cures it
 
 Do the undo of step 1 (the config block, the trial files and the watchdog's `exclude`), report to the coordinator with
-the counts, and stop. What is left needs a person or Tim: the firmware's own log on a
-serial cable (Tim's word, and someone on site), or swapping a hung board with a revision 1.3 board in the same
-place to separate the board from its port and attachments.
+the counts, and stop. What is left needs a person or Tim: the firmware's own log on a serial cable (Tim's word, and
+someone on site), or swapping a hung board with a revision 1.3 board in the same place to separate the board from its
+port and attachments.
 
 ## Step 4, when a change cures it
 
