@@ -103,8 +103,9 @@ cycle alike ([nfsroot-watchdog issue 15](https://github.com/fpgas-online/nfsroot
 ping, its port draws about 1.9 W and its link is down. The gateway's watchdog cycles such a board by itself, but not in
 the hour after the new generation ([Power-cycling a board](../network/power-cycle.md), "By the gateway's watchdog").
 Cycle it by hand only while the watchdog is off ([the role's README](../../ansible/roles/fleet_watchdog/README.md)),
-or after it has given that port up (its journal then names the port, "Needs on-site attention"): cycle the port, and cycle it again each time the board still shows 1.9 W with no
-link 3 minutes after a cycle. One cycle is often not enough.
+or after it has given that port up: `journalctl -u fleet-watchdog` on the gateway then names the port, with "Needs
+on-site attention". Cycle the port, and cycle it again each time the board still shows 1.9 W with no link 3 minutes
+after a cycle. One cycle is often not enough.
 
 To keep one board from rebooting (a JTAG session, say): `sudo nfsroot-watchdog inhibit` on the board, until it
 next reboots or `nfsroot-watchdog release`. `nfsroot-watchdog status` on a board says what it plans.

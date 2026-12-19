@@ -36,9 +36,10 @@ its comments of 17 and 18 December 2026. Times below are Adelaide (ACDT).
 - **What is served.** Every Pi 0 to 3 gets the same files from the gateway's TFTP root,
   `/srv/nfs/rpi/bookworm/boot/`: the firmware of Raspberry Pi's package `raspi-firmware` 1.20260915 (`vcgencmd
   version` on the board of the trial: `a8698392…`, 14 Sep 2026). That is the newest the Raspberry Pi archive offers
-  for bookworm on 20 Dec 2026; older ones there are 1.20260907, 1.20260521 and 1.20260513. `config.txt` is the
-  image's own, kept on the gateway (the `img` role does not copy it), with the lines `roles/fixpi/tasks/tweeks.yml`
-  adds.
+  for bookworm on 20 Dec 2026; older bookworm builds in its pool are 1.20260907, 1.20260521, 1.20260513, 1.20250915
+  and 1.20250430-4. `config.txt` is the image's own, with the lines `roles/fixpi/tasks/tweeks.yml` adds on the
+  gateway. When a converge pulls a new image, the `img` role copies `boot/` with `rsync --delete`: that replaces
+  `config.txt` with the image's copy and deletes any file the image does not have (`roles/img/tasks/pull.yml`).
 
 **Not known:** which step of the firmware stops, and why only on revision 1.4. There is no serial console on these
 boards, and the firmware's own log (`uart_2ndstage=1`) is off on purpose: Tim's decision of 8 Oct 2026 (issue 261)
@@ -47,11 +48,13 @@ serial cable on site. This plan does not use it.
 
 ## What the fleet watchdog does since 19 Dec, and what is left
 
-The fleet watchdog (fpgas.online-poe; the gateway's `fleet-watchdog` service) has been on at welland since 19 Dec 2026, 21:55, in
-its `link` mode, with five cycles before it gives a port up (`fleet_watchdog_max_recovery_attempts: 5`,
-`roles/fleet_watchdog/defaults/main.yml`). A board that hangs this way draws power with its link down and answers no
-ping, so the service cycles it at the second sweep in a row that finds it so (5 to 10 minutes), again after each boot
-grace, up to five times, as long as it saw that port's link up within the last 24 hours (`policy.decide_link`).
+The fleet watchdog (fpgas.online-poe; the gateway's `fleet-watchdog` service) has been on at welland since 19 Dec
+2026, 21:55, in its `link` mode, with five cycles before it gives a port up (`fleet_watchdog_max_recovery_attempts:
+5`, `roles/fleet_watchdog/defaults/main.yml`). A board that hangs this way draws power with its link down and answers
+no ping, so the service cycles it at the second sweep in a row that finds it so (5 to 10 minutes). After a cycle it
+counts nothing during the boot grace of 300 s and then needs two failed sweeps again, so the next cycle comes 10 to 15
+minutes later, and five take about an hour. It does this as long as it saw that port's link up within the last 24
+hours (`policy.decide_link`).
 
 What that leaves for this plan:
 
@@ -75,12 +78,14 @@ says what to do by hand in the meantime.
 These change nothing and decide how step 1 is made. Record each in the coordinator's scratch repository.
 
 1. **The served `config.txt`**, whole: `cat /srv/nfs/rpi/bookworm/boot/config.txt`, with its `sha256sum`.
-2. **How the firmware is chosen.** From `journalctl -u dnsmasq` for one good boot of a revision 1.4 board (the next
-   one the watchdog or a deploy causes is enough): every TFTP request in order, including files not found. The
-   question is whether `bootcode.bin` asks for `config.txt`, or for a file under a directory named by the board's
-   serial number, **before** it asks for `start.elf`. The strings of this `bootcode.bin` include `config.txt`,
-   `start_file` and `fixup_file`, so it can read them, but the log of 17 Dec showed `config.txt` asked for only
-   after `start.elf`.
+2. **Whether `bootcode.bin` reads `config.txt`.** Raspberry Pi's documentation lists `start_file` and `fixup_file`
+   among the settings the bootloader handles, which on a Pi 3 is `bootcode.bin` (`config_txt/what_is_config_txt.adoc`
+   in github.com/raspberrypi/documentation), and the strings of the served `bootcode.bin` include `config.txt`,
+   `start_file` and `fixup_file`. But the record of 17 Dec names `config.txt` only after `start.elf`. So read, from
+   `journalctl -u dnsmasq`, every TFTP request of one good boot of a revision 1.4 board in order, files not found
+   included (the next boot the watchdog or a deploy causes is enough), and see whether `config.txt` is asked for
+   before `start.elf`. The first request is always for `<serial>/start.elf`, which is not found (Raspberry Pi's
+   `computers/raspberry-pi/boot-net.adoc`); that is normal.
 3. **What is attached to each revision 1.4 board**: HAT EEPROM (`/proc/device-tree/hat`), camera, USB devices, from
    the site's records or `verify-pi.yml` output, not by a new login. If the boards that hang share an attachment that
    the others lack, say so before step 1: it may change which change goes first.
@@ -94,7 +99,8 @@ These change nothing and decide how step 1 is made. Record each in the coordinat
 files, the same `config.txt` and the same root. Code that depends on the board revision is the firmware's own, so
 the firmware release is the one setting that reaches it, whatever step it is. 1.20260521 comes before both
 1.20260907 and the served 1.20260915, so a fault that came with either is avoided. If the older firmware cures it,
-1.20260907 tells which release brought it; if it does not, the hang is older than May and step 2 follows.
+1.20260907 tells which release brought it. If it does not, one more round with 1.20250430-4, the oldest bookworm build
+in the pool, says whether the hang is older than all of them; then step 2 follows.
 
 **How it is made, by ansible.** A new task file in `roles/fixpi`, run on the gateway only (never in the image build:
 `fixpi_image_build` false), driven by one variable that is empty by default:
@@ -110,27 +116,36 @@ fixpi_firmware_trial:
 - It downloads that `raspi-firmware_<release>_all.deb` from `archive.raspberrypi.com`, checks it against
   `sha256`, and installs its `start.elf` and `fixup.dat` into the TFTP root under new names
   (`start-trial.elf`, `fixup-trial.dat`). No served file is replaced.
-- How the board is pointed at them depends on step 0.2:
-  - if `bootcode.bin` reads `config.txt` before `start.elf`: a block in the served `config.txt`,
-    `[0x<serial>]` / `start_file=start-trial.elf` / `fixup_file=fixup-trial.dat` / `[all]`;
-  - if it looks in a serial-number directory first: the two files as `<serial>/start.elf` and
-    `<serial>/fixup.dat`;
-  - if neither: the firmware cannot be chosen for one board. Stop and ask the coordinator; do not serve it to every
-    Pi 3B+ to find out. Step 2 then goes first.
-- The board's serial is read from the board itself (`/proc/device-tree/serial-number`), when the trial starts.
+- The board is pointed at them by a block in the served `config.txt`: `[0x<serial>]` /
+  `start_file=start-trial.elf` / `fixup_file=fixup-trial.dat` / `[all]`. The task checks the block before it writes
+  it (it must end in `[all]`, the serial must be 8 hex digits), because every Pi reads this file at its next boot,
+  and the converge's diff of `config.txt` is read before any board boots.
+- If step 0.2 shows that `bootcode.bin` does not read `config.txt` first, the firmware cannot be chosen this way:
+  stop and ask the coordinator, and do not serve it to every Pi 3B+ to find out. Step 2 then goes first. Do not use a
+  `<serial>/` directory instead: once `<serial>/start.elf` is found, the board asks for every later file under
+  `<serial>/` too (`boot-net.adoc`), so it would need a whole boot tree of its own.
+- The board's serial is read from the board itself, when the trial starts: `/proc/device-tree/serial-number` gives 16
+  hex digits, and the filter takes the last 8 (`config_txt/conditional.adoc`, "The serial number filter").
 - The change is in `boot/`, outside `root/`. The generation scan covers only `root/` (`roles/nfsroot_generation`,
-  `nfsroot-generation end {{ nfs_root }}/root`), so the converge restarts no Pi. The converge pins the live image
-  digest, as every gateway-only converge does.
+  `nfsroot-generation end {{ nfs_root }}/root`), so the converge restarts no Pi; it is also run with
+  `-e nfsroot_generation_bump=never` to make sure. It pins the live image digest, as every gateway-only converge
+  does: a new image would replace `config.txt` and delete the trial's files (above), so no new image is pulled while
+  the trial runs.
 - A per-board section goes against Tim's rule that the Pis stay identical (30 Sep 2026). It is a trial and is
   removed when it ends. The fix, if one is found, is made for every board of the kind alike (step 4).
 
-**How it is undone.** Set `fixpi_firmware_trial: {}` (the default) and converge: the task removes the block or the
-directory and the two files. Check that the served `config.txt` has the same `sha256sum` as in step 0.1 and that
-the TFTP root holds no `*-trial*` file.
+**How it is undone.** Set `fixpi_firmware_trial: {}` (the default), take the board's port out of the watchdog's
+`exclude` again, and converge: the task removes the block and the two files. Check that the served `config.txt` has
+the same `sha256sum` as in step 0.1, that the TFTP root holds no `*-trial*` file, and that the watchdog's
+`/etc/fpgas/watchdog.yml` excludes only the setup ports. **Every way the trial ends goes through this undo**: a cure,
+no cure, a stop for anything unexpected, or the trial given up. A port left out of the watchdog is a board that
+nobody brings back after its next hang.
 
-**Which board.** One revision 1.4 board that the coordinator names and frees for the trial: preferably
-`b8:27:eb:8a:47:4c`, which hung most often (16 and 17 Dec, and 3 of the trial's 5 hangs) and had no camera and no
-HAT on 17 Dec. No other board. For the time of the trial:
+**Which board.** One revision 1.4 board that the coordinator names and frees for the trial. The board that hangs
+most often for each boot gives the strongest proof from 10 clean boots: `b8:27:eb:fd:25:ca`, which hung at its own
+restart on all three deploy nights (16, 17 and 18 Dec) and on cold boots after them. The other good choice is
+`b8:27:eb:8a:47:4c`, the board of the 17 Dec trial (all 5 of its hangs; no camera and no HAT that day), whose count
+under the same procedure is already known. No other board. For the time of the trial:
 
 - the site holds the board, so no visitor is given it, and each boot checks `who` and tmux first;
 - its port is left out of the fleet watchdog (the service's `exclude`; the role today writes only the setup port
@@ -145,7 +160,8 @@ One count, the same as the trial of 17 Dec, with the gateway's TFTP log read for
 - **Back:** a new `boot_id` within 240 s, and the TFTP log goes on past `config.txt` to the kernel.
 - **Hung:** no new `boot_id` within 240 s, about 1900 mW, link down, and the TFTP log ends at `config.txt`. A hung
   board gets one PoE cycle (30 s off, as the watchdog does), and that boot counts as one more cold boot.
-- **Anything else** (a hang at another step, a boot that fetches the kernel and fails): stop, undo, report. The trial
+- **Anything else** (a hang at another step, a boot that fetches the kernel and fails): stop, do the whole undo of
+  step 1, report. The trial
   firmware may not suit this kernel.
 
 **With the change: 10 boots**, 5 warm (`systemctl reboot`, started 3 s later by `systemd-run` so the ssh returns) and
@@ -154,11 +170,13 @@ One count, the same as the trial of 17 Dec, with the gateway's TFTP log read for
 - **Proof that it helps:** 10 of 10 back. If the change did nothing, 10 clean boots in a row would happen by chance
   about 1 time in 170 at the measured 0.4 a boot (0.6¹⁰), and about 1 in 35 even at 0.3.
 - **Proof that it does not:** one hang at the same step. One is enough: the aim is a cure, not a lower rate.
+- **Hangs may come in runs.** The odds above assume boots are independent, and they may not be: on 17 Dec the board
+  came back 4 times and then hung 5 times. That is why the count without the change follows, on the same day.
 
-**Then without it:** undo, and boot the same board up to 10 times more, the same way. At least one hang shows that
-the board still has the fault and that the 10 clean boots were the change's doing. No hang in 10 makes the result
-inconclusive (the fault may have gone for another reason): say so, and repeat with the change on another revision 1.4
-board before step 4.
+**Then without it:** undo the config block only (the port stays out of the watchdog until this count ends), and boot
+the same board up to 10 times more, the same way. At least one hang shows that the board still has the fault and that
+the 10 clean boots were the change's doing. No hang in 10 makes the result inconclusive (the fault may have gone for
+another reason): say so, and repeat with the change on another revision 1.4 board before step 4.
 
 ## Step 2, if the firmware does not cure it: `config.txt`, one item at a time
 
@@ -166,25 +184,27 @@ On the same board, by its own section of the served `config.txt` (the firmware r
 point of the hang, so a setting there can take effect), one item per round, each measured as above, in this order:
 
 1. `display_auto_detect=0`, if the served file has `display_auto_detect=1` (step 0.1);
-2. `camera_auto_detect=0`, if it has `camera_auto_detect=1` (the board of the trial has no camera);
+2. `camera_auto_detect=0`, if it has `camera_auto_detect=1`, and only on a board with no camera;
 3. `force_eeprom_read=0`, so the firmware does not read a HAT EEPROM.
 
-These are the firmware's own probes of hardware, which run as it acts on `config.txt`. Each round is undone before
-the next. Overlays (`ov5647`, `vc4-kms-v3d`, `disable-wifi`, `disable-bt`) are not in the list: the firmware loads
-them after it asks for the kernel, which the hung boots never reach.
+These are the firmware's own probes of hardware, which run as it acts on `config.txt`. Each round is undone before the
+next, and the last round ends with the whole undo of step 1, the watchdog's `exclude` included. Overlays (`ov5647`,
+`vc4-kms-v3d`, `disable-wifi`, `disable-bt`) are not in the list: the firmware loads them after it asks for the
+kernel, which the hung boots never reach.
 
 ## Step 3, if nothing above cures it
 
-Report to the coordinator with the counts, and stop. What is left needs a person or Tim: the firmware's own log on a
+Do the undo of step 1 (the config block, the trial files and the watchdog's `exclude`), report to the coordinator with
+the counts, and stop. What is left needs a person or Tim: the firmware's own log on a
 serial cable (Tim's word, and someone on site), or swapping a hung board with a revision 1.3 board in the same
 place to separate the board from its port and attachments.
 
 ## Step 4, when a change cures it
 
 1. Make it for every board of the kind, never per board: for a firmware release, `[pi3+]` / `start_file` /
-   `fixup_file` (only a Pi 3A+ or 3B+ reads that section; the Pi 4 and Pi 5 load other files), or the firmware of the whole
-   root if the newer one is not needed; for a `config.txt` item, under `[pi3+]`.
+   `fixup_file` (only a Pi 3A+ or 3B+ reads that section; the Pi 4 and Pi 5 load other files), or the firmware of the
+   whole root if the newer one is not needed; for a `config.txt` item, under `[pi3+]`.
 2. Measure on all the revision 1.4 boards over the next root deploys: each deploy restarts them all. At 0.4 a boot,
    two deploys with no hang (12 boots) would be chance about 1 time in 450.
-3. Remove the trial variable and the trial's watchdog exclusion.
+3. The trial's undo (step 1) has already removed the trial variable, its files and the watchdog exclusion: check it.
 4. Comment the result on nfsroot-watchdog issue 15, and close it when the fix is deployed.
