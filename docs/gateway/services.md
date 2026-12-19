@@ -57,8 +57,9 @@
   switches and their communities from `/etc/fpgas/poe.env` (root, 0600) (`roles/site/tasks/switch_poller.yml`).
 - **mosquitto** (`mqtt`, `mosquitto.service`, only where `fleet_broker` is true) is the message broker the Pis and the gateway report to: registrations, leases and port changes reach the site through it.
 - **fleet-watchdog** (`fleet_watchdog`, `fleet-watchdog.service`, per-port gateways, off unless the site sets
-  `fleet_watchdog_enabled`) restarts a board that does not answer or whose camera sends no video, by a power cycle at
-  the switch port: [the role's README](../../ansible/roles/fleet_watchdog/README.md).
+  `fleet_watchdog_enabled`; on at welland) power-cycles the switch port of a board that was up and did not come back:
+  the port draws power, its link is down, nothing answers a ping, and its link was up within the last 24 hours. A board
+  whose link is up is never cut. How to turn it on and off: [the role's README](../../ansible/roles/fleet_watchdog/README.md).
 - **fpgas-gw** (`gateway_api`, `fpgas-gw.service`, per-port gateways, off unless the site sets `gateway_api_enabled`)
   gives a web server on another machine the ports, the boards' console lines, the switching of power and the sending of
   files to boards, over HTTPS with a token: [the role's README](../../ansible/roles/gateway_api/README.md).

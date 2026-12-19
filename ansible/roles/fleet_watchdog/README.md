@@ -42,6 +42,23 @@ It is off by default (`fleet_watchdog_enabled: false`).
    links are up; a board whose link then drops and stays down is a candidate for 24 hours. A line "the ping could not
    be sent" in its journal means ping cannot run under the unit, and then nothing is cut.
 
+## Turn it off
+
+- **For good:** set `fleet_watchdog_enabled: false` in the gateway's `host_vars` (a pull request, as for any change), and
+  converge. The converge stops the service and disables it.
+- **At once, until the next converge:**
+
+  ```bash
+  sudo systemctl stop fleet-watchdog
+  ```
+
+  It finishes a power cycle it is in, up to the "on", and starts no other. A converge with `fleet_watchdog_enabled: true`
+  starts it again.
+
+What it remembers (`/var/lib/fleet-watchdog/ports.json`: when each link was last seen up, the cycles used) stays.
+
+## Its settings
+
 `fleet_watchdog_max_recovery_attempts` (5) is how many power cycles a port gets before the service gives it up and
 only reports it, until its link comes up. Every other setting is the service's own default.
 
