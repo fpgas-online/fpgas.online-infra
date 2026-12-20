@@ -29,7 +29,7 @@
 - {name: "Create the pi user's upload and download directories", ansible.builtin.include_tasks: tweeks.yml}
 # Before the boot check: its Acorn tools recommend the driver, and a prebuilt module already in the root is
 # what keeps apt from choosing the DKMS package (tasks/litepcie.yml).
-- name: Install the prebuilt LitePCIe driver for the Acorn DMA test
+- name: Install the prebuilt LitePCIe driver for the Acorn PCIe SoC
   ansible.builtin.include_tasks: litepcie.yml
   when: onpi_litepcie_modules
 - {name: Install and enable the FPGA boot check, ansible.builtin.include_tasks: fpga_verify.yml}

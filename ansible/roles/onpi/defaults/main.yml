@@ -37,7 +37,9 @@ onpi_fpga_verify_package: fpgas-online-all-boards
 onpi_tt_library_max_bytes: 16777216
 
 # The prebuilt LitePCIe driver for the Acorn PCIe SoC (tasks/litepcie.yml): litepcie.ko for every kernel in
-# the root that a Pi 5 boots, which fpgas-verify's Acorn `dma` test needs. The fpgas.online apt repository
+# the root that a Pi 5 boots, for a person at the board: litepcie_util (fpgas-online-acorn-litepcie-utils,
+# installed with it) talks to the SoC through it. fpgas-verify does not use it: its Acorn check reads BAR0
+# itself, and unbinds the driver for the check if an operator has loaded it. The fpgas.online apt repository
 # serves fpgas-online-acorn-litepcie-modules-<kernel> since 2026-10-04 (fpgas.online-test-designs releases
 # them, and fpgas-online/apt collects them like its other packages), for kernels from 6.12 on. The root's
 # build fails at the install for a Pi 5 kernel from 6.12 on that has no module package; an older Pi 5 kernel
