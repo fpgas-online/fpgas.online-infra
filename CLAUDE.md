@@ -96,10 +96,18 @@ from other repos:
 
 - **`welland.fpgas.online`** (`tweed.welland.mithis.com`) -- Welland, South Australia.
   Two network interfaces: eth-local (10.21.0.1, FPGA network) and eth-uplink (upstream).
-  PoE switch: Netgear S3300. FPGA boards: Arty, NeTV2, Fomu, TT FPGA, Acorn CLE-215+.
-- **`ps1.fpgas.online`** (`val2`) -- Pumping Station: One hackerspace, Chicago, IL.
+  PoE switches: a Netgear GSM7252PS, the head switch that tweed's eth-local
+  trunks to, and a Netgear S3300 downstream of it; `switches:` in
+  `ansible/inventory/host_vars/fpgas.online.yml` is the source.
+  FPGA boards: Arty, NeTV2, Fomu, TT FPGA, Acorn CLE-215+.
+- **`ps1.fpgas.online`** -- Pumping Station: One hackerspace, Chicago, IL.
+  The gateway was reinstalled: a read on 6 October 2026 found it calling itself
+  `kas1`, on Debian 13; older notes call it `val2`. docs.fpgas.online's
+  `docs/sites/ps1-gateway.md` has that read.
   Two network interfaces: eth-local (10.21.0.1/24, RPi network) and eth-uplink (76.227.131.147/25).
-  PoE switch: Netgear FS728TPv2. FPGA boards: Arty A7, LiteFury.
+  PoE switch: Netgear FS728TPv2. Which boards are on which host: the site notes,
+  `docs/hardware/site-ps1.md` in fpgas.online-test-designs, which predate the
+  reinstall (fpgas.online-test-designs issue 294).
 
 ### Testing
 
