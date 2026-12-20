@@ -155,8 +155,9 @@
 # serial getty on ttyAMA0; they do not say whether its config.txt had this
 # overlay.  What is said here is about the Model B.)
 # On the Model B, that is the whole reason the Acorn CLE-215+ hosts have no
-# serial link to their FPGA (fpgas.online-test-designs docs/hardware/acorn-pinmap.md wires the Acorn's P2
-# connector to GPIO14/15 and expects /dev/ttyAMA0 at 115200).
+# serial link to their FPGA (fpgas.online-test-designs
+# docs/hardware/acorn-pinmap.md wires the Acorn's P2 connector to GPIO14/15 and
+# expects /dev/ttyAMA0 at 115200).
 #
 # `cmdline=` is not cosmetic.  Enabling uart0 makes the firmware resolve
 # `console=serial0` to ttyAMA0 -- putting the kernel console, and the getty
