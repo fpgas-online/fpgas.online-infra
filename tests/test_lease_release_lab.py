@@ -50,6 +50,7 @@ release = load_release()
 
 PORTS = {"v2101": ("pa", "10.21.1.1", "2001:db8:a137:2101::1"),
          "v2102": ("pb", "10.21.1.2", "2001:db8:a137:2101::2")}
+ADDRESSES = {ipaddress.ip_address(a) for _, *pair in PORTS.values() for a in pair}
 UDHCPC_SCRIPT = """#!/bin/sh
 case "$1" in
   bound|renew) ip addr add "$ip"/32 dev "$interface" ;;
@@ -64,6 +65,24 @@ def sudo(*argv, check=True, timeout=30):
 
 def ns(name, *argv, check=True, timeout=30):
     return sudo("ip", "netns", "exec", name, *argv, check=check, timeout=timeout)
+
+
+def wait_for(read, done, seconds=10):
+    """Call read() until done(its result) or `seconds` pass; return the last result.
+
+    Callers assert on this result. The lab's state changes on its own after a step returns: dnsmasq writes the
+    lease file and its log after it has answered, and the kernel finishes DAD after the address is added.
+    """
+    deadline = time.monotonic() + seconds
+    while not done(got := read()) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return got
+
+
+def tentative(names):
+    """The IPv6 addresses in the namespaces `names` that DAD has not yet finished with."""
+    return [f"{name}: {line.strip()}" for name in names
+            for line in ns(name, "ip", "-6", "addr", "show").stdout.splitlines() if "tentative" in line]
 
 
 def render_ports_conf():
@@ -101,7 +120,9 @@ def lab(tmp_path):
         ns(peer, "ip", "link", "set", "eth0", "up")
     ns("gw", "dnsmasq", f"--conf-file={work}/lab.conf", f"--pid-file={work}/pid", f"--log-facility={work}/log",
        "--user=root")
-    time.sleep(2)  # DAD, so the link-local addresses DHCPv6 needs exist
+    # DHCPv6 needs every link-local address (and the gateway's ::ffff) past DAD
+    left = wait_for(lambda: tentative(("gw", "pa", "pb")), lambda found: not found)
+    assert not left, f"DAD did not finish: {left}"
     yield work, script
     if (work / "pid").exists():
         sudo("kill", (work / "pid").read_text().strip(), check=False)
@@ -126,9 +147,13 @@ def take_leases(work, script, peer):
 
 
 def leased(work):
-    """Which of the lab's port addresses hold a lease now."""
-    addresses = {ipaddress.ip_address(a) for _, *pair in PORTS.values() for a in pair}
-    _, leases = release.parse_leases((work / "leases").read_text(), addresses)
+    """Which of the lab's port addresses hold a lease now.
+
+    Read as the release script reads it (read_leases, a read that two consecutive reads agree on): dnsmasq
+    truncates the lease file and writes it again on every change (lease_update_file in its lease.c), and a single
+    read in between is empty (seen on infra PR 422's CI as "the clients did not get every lease: set()").
+    """
+    _, leases = release.read_leases(work / "leases", ADDRESSES)
     return {str(x["address"]) for x in leases}
 
 
@@ -136,8 +161,9 @@ def test_one_ports_v4_and_v6_leases_are_released_and_the_other_ports_kept(lab):
     work, script = lab
     for peer in ("pa", "pb"):
         take_leases(work, script, peer)
-    before = leased(work)
     want = {address for _, *addresses in PORTS.values() for address in addresses}
+    # dnsmasq writes the lease file after its last reply, so the file can lag the clients by a moment
+    before = wait_for(lambda: leased(work), lambda got: want <= got)
     assert want <= before, f"the clients did not get every lease: {before}"
 
     published, logged = [], []
@@ -152,7 +178,8 @@ def test_one_ports_v4_and_v6_leases_are_released_and_the_other_ports_kept(lab):
     assert not ({"10.21.1.1", "2001:db8:a137:2101::1"} & after), after
     assert {"10.21.1.2", "2001:db8:a137:2101::2"} <= after
     assert [r["family"] for r in published] == [4, 6]
-    assert "DHCPRELEASE" in dnsmasq_log(work)
+    # dnsmasq writes its log from a queue, after it has handled the release
+    assert "DHCPRELEASE" in wait_for(lambda: dnsmasq_log(work), lambda log: "DHCPRELEASE" in log, seconds=5)
 
 
 def test_the_command_line_refuses_an_interface_that_is_not_a_port(lab):
