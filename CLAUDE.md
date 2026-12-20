@@ -101,13 +101,13 @@ from other repos:
   `ansible/inventory/host_vars/fpgas.online.yml` is the source.
   FPGA boards: Arty, NeTV2, Fomu, TT FPGA, Acorn CLE-215+.
 - **`ps1.fpgas.online`** -- Pumping Station: One hackerspace, Chicago, IL.
-  The gateway was reinstalled: a read on 6 October 2026 found it calling itself
-  `kas1`, on Debian 13; older notes call it `val2`. docs.fpgas.online's
-  `docs/sites/ps1-gateway.md` has that read.
+  A read on 6 October 2026 found the gateway calling itself `kas1`, on Debian
+  13; the site notes call it `val2` (fpgas.online-test-designs issue 294).
+  docs.fpgas.online's `docs/sites/ps1-gateway.md` has that read.
   Two network interfaces: eth-local (10.21.0.1/24, RPi network) and eth-uplink (76.227.131.147/25).
   PoE switch: Netgear FS728TPv2. Which boards are on which host: the site notes,
-  `docs/hardware/site-ps1.md` in fpgas.online-test-designs, which predate the
-  reinstall (fpgas.online-test-designs issue 294).
+  `docs/hardware/site-ps1.md` in fpgas.online-test-designs, which differ from
+  that read (the same issue 294).
 
 ### Testing
 
