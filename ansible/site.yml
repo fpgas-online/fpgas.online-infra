@@ -2,8 +2,9 @@
 - name: Configure the server network interfaces
   hosts: nbp
   roles:
-    # First: every later role that installs a package on the server goes
-    # through the site apt proxy it configures.
+    # First: every later role that installs a package on the server uses
+    # the apt settings it writes (the site apt proxy, when the site has one;
+    # without one it removes any earlier proxy file before apt is used).
     - apt_client
     - netif
   tasks:
