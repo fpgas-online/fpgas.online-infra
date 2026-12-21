@@ -257,7 +257,8 @@
   ansible.builtin.assert:
     that:
       - site_v_deploy_hold.status == 200
-      - site_v_deploy_hold.json.state in ['held', 'not held']
+      - site_v_deploy_hold.json is defined
+      - site_v_deploy_hold.json.state | default('') in ['held', 'not held']
     fail_msg: >-
       GET /fleet/deploy-hold.json gave {{ site_v_deploy_hold.status }}
       {{ site_v_deploy_hold.json | default(site_v_deploy_hold.content | default('')) }};
