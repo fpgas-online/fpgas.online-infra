@@ -131,6 +131,21 @@
   notify:
     - Restart django services
 
+# Where the site reads whether a deploy is in progress (/fleet/deploy-hold.json,
+# fpgas.online-site issue 277): the fleet watchdog's own configuration, which
+# names the boards' root and the wave window (roles/fleet_watchdog). Only where
+# that role writes it, the gateways with switches; elsewhere the line is
+# removed and the page is 404, a site without the feature. The file is 0644, and
+# the site runs as the watchdog's own user, so it needs no grant.
+- name: FLEET_WATCHDOG_CONFIG
+  ansible.builtin.lineinfile:
+    path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
+    state: "{{ 'present' if switches is defined else 'absent' }}"
+    regexp: '^FLEET_WATCHDOG_CONFIG = '
+    line: "FLEET_WATCHDOG_CONFIG = '/etc/fpgas/watchdog.yml'"
+  notify:
+    - Restart django services
+
 # The fleet consumer's MQTT client id (site issue 258). The broker keeps the
 # consumer's session under that id, and a second client that connects with it
 # takes the session over; the old fixed id was in the site's public code. So
