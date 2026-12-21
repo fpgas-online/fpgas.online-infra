@@ -49,7 +49,11 @@ jobs:
     timeout-minutes: 60
     outputs:
       scratch: ${{ steps.stages.outputs.scratch }}
-    steps:
+      # 'true' when this runner cannot run 32-bit ARM programs: stages_again
+      # then rebuilds the stages on a fresh runner.
+      retry: ${{ steps.aarch32.outputs.ok == 'false' }}
+    # stages_again runs these same steps (the alias below).
+    steps: &stages_steps
       - uses: actions/checkout@v6
 
       - name: Log in to GHCR
@@ -59,20 +63,63 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The stages are the Pi's own 32-bit programs too, and not every
+      # ubuntu-24.04-arm machine can run them (#345). As `build` does
+      # (#403): `stages` hands over to stages_again, which gets a fresh
+      # runner; only when that one cannot either does the run fail. The same
+      # check, by alias, is `build`'s. Asks the kernel, which refuses the
+      # personality when the CPU cannot; runs no 32-bit program itself.
+      - name: Check that this machine runs 32-bit ARM programs
+        id: aarch32
+        run: &aarch32_check |
+          lscpu
+          if setarch linux32 true; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            case "$GITHUB_JOB" in
+              build | stages)
+                echo "::warning::This runner cannot run 32-bit ARM programs, which the Pi root build needs. The job '$GITHUB_JOB again' does this job's work on a fresh runner."
+                echo "ok=false" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "::error::This runner cannot run 32-bit ARM programs either (the first runner for this job could not). Rerun the failed jobs."
+                exit 1
+                ;;
+            esac
+          fi
+
       - name: Set up the build
+        if: steps.aarch32.outputs.ok == 'true'
         uses: ./.github/actions/nfsroot-setup
 
       - name: Rebuild the RasPiOS stages
+        if: steps.aarch32.outputs.ok == 'true'
         id: stages
         run: >-
           uv run tests/ci/nfsroot_stages.py
           ${{ github.event_name == 'workflow_dispatch' && 'all' || 'scheduled' }}
 
-  build:
-    # After `stages` when it runs (the schedules), at once when it is
-    # skipped (PR and push builds).
+  # The same stage rebuild on a fresh runner, when `stages` landed on one
+  # that cannot run 32-bit ARM programs. `build` waits for it.
+  stages_again:
+    name: stages again
     needs: stages
-    if: ${{ !cancelled() && needs.stages.result != 'failure' }}
+    if: ${{ !cancelled() && needs.stages.outputs.retry == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      scratch: ${{ steps.stages.outputs.scratch }}
+    steps: *stages_steps
+
+  build:
+    # After `stages` (or `stages again`) when it runs (the schedules), at
+    # once when it is skipped (PR and push builds). A handed-over `stages`
+    # passes with no stages built: `stages again` then has the outputs.
+    needs: [stages, stages_again]
+    if: >-
+      ${{ !cancelled()
+      && needs.stages.result != 'failure'
+      && needs.stages_again.result != 'failure' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     outputs:
@@ -98,7 +145,7 @@ jobs:
       # after the stages were rebuilt from the download: that run exists to
       # build on them.
       - name: Reuse an image built from the same inputs
-        if: needs.stages.outputs.scratch != 'true'
+        if: (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'
         id: reuse
         env:
           NFSROOT_EXTRA_TAG: ${{ inputs.extra_tag }}
@@ -113,17 +160,7 @@ jobs:
       - name: Check that this machine runs 32-bit ARM programs
         if: steps.reuse.outputs.reused != 'true'
         id: aarch32
-        run: |
-          lscpu
-          if setarch linux32 true; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          elif [ "$GITHUB_JOB" = build ]; then
-            echo "::warning::This runner cannot run 32-bit ARM programs, which the Pi root build needs. The job 'build again' builds on a fresh runner."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::This runner cannot run 32-bit ARM programs either (the first build runner could not). Rerun the failed jobs."
-            exit 1
-          fi
+        run: *aarch32_check
 
       - name: Set up the build
         if: steps.aarch32.outputs.ok == 'true'
@@ -140,7 +177,7 @@ jobs:
       - name: Start from main's latest image (warm build)
         if: >-
           steps.aarch32.outputs.ok == 'true'
-          && needs.stages.outputs.scratch != 'true'
+          && (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'
           && !inputs.from_scratch
         id: warm
         run: python3 tests/ci/nfsroot_warm.py ghcr.io/fpgas-online/nfsroot:bookworm-armhf /srv/nfs/rpi/bookworm
@@ -205,7 +242,7 @@ jobs:
   # (tests/ci/nfsroot_wait_guard.py).
   build_again:
     name: build again
-    needs: [stages, build]
+    needs: [stages, stages_again, build]
     if: ${{ !cancelled() && needs.build.outputs.retry == 'true' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60

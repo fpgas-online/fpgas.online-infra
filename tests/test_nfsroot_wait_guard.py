@@ -188,7 +188,7 @@ def test_build_again_is_the_same_build_on_a_fresh_runner_only_when_needed():
     build, again = wf["jobs"]["build"], wf["jobs"]["build_again"]
     assert again["steps"] == build["steps"]  # the YAML alias
     assert again["runs-on"] == build["runs-on"]
-    assert set(again["needs"]) == {"stages", "build"}
+    assert set(again["needs"]) == {"stages", "stages_again", "build"}
     assert "needs.build.outputs.retry == 'true'" in again["if"]
     assert build["outputs"]["retry"] == "${{ steps.aarch32.outputs.ok == 'false' }}"
     assert again["outputs"]["image"] == build["outputs"]["image"]
@@ -196,11 +196,36 @@ def test_build_again_is_the_same_build_on_a_fresh_runner_only_when_needed():
     assert out == "${{ jobs.build.outputs.image || jobs.build_again.outputs.image }}"
 
 
-def test_no_build_step_runs_on_a_runner_without_32_bit_arm():
-    steps = build_workflow()["jobs"]["build"]["steps"]
+def test_stages_again_is_the_same_stage_rebuild_on_a_fresh_runner_only_when_needed():
+    jobs = build_workflow()["jobs"]
+    stages, again, build = jobs["stages"], jobs["stages_again"], jobs["build"]
+    assert again["steps"] == stages["steps"]  # the YAML alias
+    assert again["runs-on"] == stages["runs-on"]
+    assert again["needs"] == "stages"
+    assert "needs.stages.outputs.retry == 'true'" in again["if"]
+    assert stages["outputs"]["retry"] == "${{ steps.aarch32.outputs.ok == 'false' }}"
+    assert again["outputs"]["scratch"] == stages["outputs"]["scratch"]
+    # build waits for whichever ran, and does not run after either failed
+    assert set(build["needs"]) == {"stages", "stages_again"}
+    for job in ("stages", "stages_again"):
+        assert f"needs.{job}.result != 'failure'" in build["if"]
+
+
+def test_the_stage_and_build_jobs_run_the_same_check():
+    jobs = build_workflow()["jobs"]
+    run = {j: next(s for s in jobs[j]["steps"] if s.get("id") == "aarch32")["run"] for j in ("stages", "build")}
+    assert run["stages"] == run["build"]  # the YAML alias
+
+
+@pytest.mark.parametrize("job", ["build", "stages"])
+def test_no_step_runs_on_a_runner_without_32_bit_arm(job):
+    steps = build_workflow()["jobs"][job]["steps"]
     ids = [s.get("id") for s in steps]
     check = ids.index("aarch32")
-    assert ids.index("reuse") < check < ids.index("setup")
+    if job == "build":
+        assert ids.index("reuse") < check < ids.index("setup")
+    else:
+        assert check < ids.index("stages")
     for step in steps[check + 1:]:
         assert step["if"].startswith("steps.aarch32.outputs.ok == 'true'"), step.get("name")
 
@@ -210,6 +235,10 @@ def test_no_build_step_runs_on_a_runner_without_32_bit_arm():
     (0, "build_again", 0, "true"),
     (1, "build", 0, "false"),          # hands over, does not fail
     (1, "build_again", 1, None),       # the fresh runner cannot either: fail loud
+    (0, "stages", 0, "true"),
+    (0, "stages_again", 0, "true"),
+    (1, "stages", 0, "false"),
+    (1, "stages_again", 1, None),
 ])
 def test_the_check_hands_over_once_then_fails(tmp_path, setarch_exit, job_id, code, ok):
     step = next(s for s in build_workflow()["jobs"]["build"]["steps"] if s.get("id") == "aarch32")
@@ -227,7 +256,7 @@ def test_the_check_hands_over_once_then_fails(tmp_path, setarch_exit, job_id, co
     if code:
         assert "::error::This runner cannot run 32-bit ARM programs either" in p.stdout
     elif ok == "false":
-        assert "::warning::" in p.stdout and "'build again'" in p.stdout
+        assert "::warning::" in p.stdout and f"'{job_id} again'" in p.stdout
 
 
 def test_the_vm_test_runs_under_the_guard_with_the_token_it_needs():
