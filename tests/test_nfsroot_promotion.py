@@ -57,7 +57,7 @@ def test_scheduled_runs_decide_scratch_by_age_not_by_cron():
     assert "github.event.schedule" not in text
     assert "'scheduled'" in str(build["jobs"]["stages"]["steps"])
     steps = {s.get("id"): s for s in build["jobs"]["build"]["steps"]}
-    scratch = "needs.stages.outputs.scratch != 'true'"
+    scratch = "(needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'"
     assert scratch in steps["reuse"]["if"]
     assert scratch in steps["warm"]["if"]
 
