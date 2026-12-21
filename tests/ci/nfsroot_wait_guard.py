@@ -22,7 +22,9 @@ on to the child's whole process group, so the test can clean up.
 The build jobs are nfsroot-build.yml's `build` and `build_again` (which
 runs the same steps on a fresh runner when `build` landed on one that
 cannot run 32-bit ARM programs), called from vm-test.yml's `nfsroot` job,
-so GitHub names them "nfsroot / <name>".
+so GitHub names them "nfsroot / <name>". When the stage rebuild fails
+(`stages`, or `stages again` after a hand-over), `build` is skipped, and
+the guard stops the test on that.
 
 An API error does not stop the test: it is reported as a warning and the
 guard looks again on the next round. The child's own exit status is the
