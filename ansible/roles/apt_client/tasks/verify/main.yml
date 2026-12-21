@@ -19,15 +19,18 @@
   ansible.builtin.command: apt-config dump --format '%v%n' Acquire::http::Proxy
   changed_when: false
   register: apt_client_v_proxy
-  when: apt_client_proxy | length > 0
 
-- name: Assert apt uses the site apt proxy
+# With a proxy configured, apt uses exactly that one; without, none at all
+# (a leftover file or installer line would keep apt on a proxy the site no
+# longer means to use).
+- name: Assert apt uses the configured apt proxy, or none
   ansible.builtin.assert:
-    that: apt_client_v_proxy.stdout_lines == [apt_client_proxy]
+    that: >-
+      apt_client_v_proxy.stdout_lines | select | list
+      == ([apt_client_proxy] if apt_client_proxy | length > 0 else [])
     fail_msg: >-
       apt's Acquire::http::Proxy is {{ apt_client_v_proxy.stdout_lines }},
-      not {{ apt_client_proxy }}
-  when: apt_client_proxy | length > 0
+      not {{ apt_client_proxy | default('none', true) }}
 
 # Read-only query (noqa: command-instead-of-module): the apt module installs
 # and removes packages; it cannot list the index targets apt resolves.
