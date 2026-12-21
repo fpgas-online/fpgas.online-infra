@@ -238,6 +238,33 @@
     fail_msg: "GET /fleet/ returned {{ site_v_fleet_page.status }}, expected 200"
   when: fleet_broker | default(false)
 
+# Whether a deploy is in progress (fpgas.online-site issue 277): on a gateway
+# with switches the site reads it from the fleet watchdog's configuration and
+# the boards' root, and "unknown" means it cannot (the error says why).
+- name: GET /fleet/deploy-hold.json from the app server
+  ansible.builtin.uri:
+    url: http://localhost/fleet/deploy-hold.json
+    unix_socket: /run/gunicorn.sock
+    headers:
+      Host: "{{ domain_name }}"
+    follow_redirects: none
+    return_content: true
+  register: site_v_deploy_hold
+  failed_when: false
+  when: switches is defined
+
+- name: Assert the site can tell whether a deploy is in progress
+  ansible.builtin.assert:
+    that:
+      - site_v_deploy_hold.status == 200
+      - site_v_deploy_hold.json is defined
+      - site_v_deploy_hold.json.state | default('') in ['held', 'not held']
+    fail_msg: >-
+      GET /fleet/deploy-hold.json gave {{ site_v_deploy_hold.status }}
+      {{ site_v_deploy_hold.json | default(site_v_deploy_hold.content | default('')) }};
+      expected 200 with state "held" or "not held"
+  when: switches is defined
+
 # --- the pages through nginx ------------------------------------------------
 # The probes above go straight to gunicorn's socket, so they cannot see a
 # location include that nginx lost or never had: /management/ gave 403/404 on
