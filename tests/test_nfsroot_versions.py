@@ -22,7 +22,7 @@ SRV = REPO / "ansible/inventory/group_vars/all/srv.yml"
 SITE = REPO / "ansible/site.yml"
 
 
-def play(tmp_path: Path, tasks_from: str, variables: dict) -> subprocess.CompletedProcess:
+def play(tmp_path: Path, tasks_from: str, variables: dict, check: bool = False) -> subprocess.CompletedProcess:
     """Run one task file of roles/nfsroot_versions on localhost."""
     inv = tmp_path / "hosts"
     inv.write_text(f"[nbp]\nserver ansible_connection=local ansible_python_interpreter={sys.executable}\n")
@@ -42,7 +42,7 @@ def play(tmp_path: Path, tasks_from: str, variables: dict) -> subprocess.Complet
         "ANSIBLE_LOCALHOST_WARNING": "False",
         "ANSIBLE_STDOUT_CALLBACK": "ansible.builtin.default",
     }
-    r = subprocess.run(["ansible-playbook", "-i", str(inv), str(pb)],
+    r = subprocess.run(["ansible-playbook", "-i", str(inv), str(pb), *(["--check"] if check else [])],
                        capture_output=True, text=True, env=env, cwd=tmp_path, stdin=subprocess.DEVNULL)
     uid = os.getuid()
     for p in [tmp_path, *tmp_path.rglob("*")]:
@@ -275,6 +275,58 @@ def test_the_layout_refuses_without_the_free_space(tmp_path, base):
     assert not (base / "current").is_symlink()
 
 
+def free_gb(path: Path) -> float:
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize / 1e9
+
+
+def test_the_free_space_is_measured_in_gb(tmp_path, base):
+    """Passes 1 GB below the real figure and fails 1 GB above it, naming it."""
+    free = free_gb(base)
+    ok(play(tmp_path, "layout.yml", site_vars(base, nfsroot_versions_min_free_gb=max(0, int(free) - 1))))
+    out = failed(play(tmp_path, "layout.yml", site_vars(base, nfsroot_versions_min_free_gb=int(free) + 2)),
+                 "GB free and a deploy needs")
+    said = float(out.split(" GB free and a deploy needs")[0].rsplit(" ", 1)[1])
+    assert abs(said - free) < 1, (said, free)
+
+
+def test_a_check_run_of_a_fresh_gateway_passes_and_writes_nothing(tmp_path, base):
+    ok(play(tmp_path, "layout.yml", site_vars(base), check=True))
+    assert tree(base) == {}
+    legacy(base)
+    before = tree(base)
+    ok(play(tmp_path, "layout.yml", site_vars(base), check=True))
+    assert tree(base) == before
+
+
+def test_a_check_run_without_even_the_base_passes(tmp_path):
+    ok(play(tmp_path, "layout.yml", site_vars(tmp_path / "absent"), check=True))
+    assert not (tmp_path / "absent").exists()
+
+
+def test_current_is_not_recreated_over_a_version(tmp_path, base):
+    """Someone removed current: naming the legacy root again would roll the fleet back."""
+    legacy(base)
+    ok(play(tmp_path, "layout.yml", site_vars(base)))
+    (base / "versions/20261223T000000Z-0123456789ab/boot").mkdir(parents=True)
+    (base / "current").unlink()
+    failed(play(tmp_path, "layout.yml", site_vars(base)),
+           "current is missing, but versions/ holds 20261223T000000Z-0123456789ab", "nfsroot-generation rollback")
+    assert not (base / "current").is_symlink()
+
+
+def test_the_layout_refuses_a_legacy_root_outside_the_base(tmp_path, base):
+    failed(play(tmp_path, "layout.yml", site_vars(base, nfsroot_legacy_dir=str(tmp_path / "bookworm"))),
+           "must be directly in")
+    assert tree(base) == {}
+
+
+def test_the_layout_refuses_a_legacy_root_that_is_a_file(tmp_path, base):
+    (base / "bookworm").write_text("")
+    failed(play(tmp_path, "layout.yml", site_vars(base)), "is not a directory with boot/ and root/")
+    assert tree(base) == {"bookworm": "file"}
+
+
 def test_the_layout_refuses_a_site_without_the_flag(tmp_path, base):
     failed(play(tmp_path, "layout.yml", site_vars(base, nfsroot_versioned=False)), "nfsroot_versioned true")
     assert tree(base) == {}
@@ -298,8 +350,10 @@ def test_site_yml_runs_the_guard_first_and_the_layout_after_the_install():
 
 
 def test_no_inventory_turns_the_flag_on_yet():
-    """Until step 8, no site and no test inventory has the layout on."""
-    for f in [*REPO.glob("ansible/**/*.yml"), *REPO.glob("ansible/**/hosts"), *REPO.glob("tests/inventory/**/*")]:
-        if f.is_file():
-            text = f.read_text()
-            assert not re.search(r"nfsroot_versioned\s*[:=]\s*(?!false)", text) or f.resolve() == SRV, f
+    """Until step 8, srv.yml sets it false and nothing else under ansible/ or the
+    test inventory sets it at all."""
+    assert re.search(r"^nfsroot_versioned: false$", SRV.read_text(), re.M)
+    files = [*REPO.glob("ansible/**/*"), *REPO.glob("tests/inventory/**/*")]
+    setters = [f for f in files if f.is_file() and f.resolve() != SRV
+               and re.search(r"nfsroot_versioned\s*[:=]", f.read_text(errors="replace"))]
+    assert setters == []
