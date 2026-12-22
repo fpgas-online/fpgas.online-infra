@@ -1,0 +1,89 @@
+---
+# Step 7 of the deploy: the finished build tree, before it becomes a version.
+# A version is never written after this, so what is wrong here is refused
+# here.
+
+- name: Read the files a bootable version has
+  ansible.builtin.stat:
+    path: "{{ __nfsroot_versions_build }}/{{ item }}"
+    get_checksum: false
+  loop: "{{ __nfsroot_versions_required }}"
+  register: __nfsroot_versions_required_stat
+  vars:
+    __nfsroot_versions_required: >-
+      {{ ['root/bin/bash', 'root/etc/os-release', 'boot/kernel8.img',
+          'root/home/pi/.ssh/authorized_keys']
+         + (nfsroot_versions_key_files | map(attribute='path') | map('regex_replace', '^', 'root/') | list) }}
+
+- name: Refuse a tree without them
+  ansible.builtin.assert:
+    that: __nfsroot_versions_absent | length == 0
+    fail_msg: "{{ __nfsroot_versions_build }} has no {{ __nfsroot_versions_absent | join(', ') }}."
+    quiet: true
+  vars:
+    __nfsroot_versions_absent: >-
+      {{ __nfsroot_versions_required_stat.results | rejectattr('stat.exists')
+         | map(attribute='item') | list }}
+
+# The server side of nfsroot-watchdog's protocol is written into a version
+# only by `nfsroot-generation publish`; one that a deploy wrote would be
+# taken for a published version and refused.
+- name: Read the server-side nfsroot-watchdog directory
+  ansible.builtin.stat:
+    path: "{{ __nfsroot_versions_build }}/root/etc/nfsroot-watchdog"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_watchdog_stat
+
+- name: Refuse a tree with nfsroot-watchdog's server-side files
+  ansible.builtin.assert:
+    that: not __nfsroot_versions_watchdog_stat.stat.exists
+    fail_msg: >-
+      {{ __nfsroot_versions_build }}/root/etc/nfsroot-watchdog exists: only
+      `nfsroot-generation publish` writes it.
+    quiet: true
+
+- name: Read the image digest the tree was copied from
+  ansible.builtin.slurp:
+    path: "{{ __nfsroot_versions_build }}/.image-digest"
+  register: __nfsroot_versions_digest_file
+
+- name: Refuse a tree copied from another image
+  ansible.builtin.assert:
+    that: (__nfsroot_versions_digest_file.content | b64decode | trim) == img_digest.stdout
+    fail_msg: >-
+      {{ __nfsroot_versions_build }}/.image-digest is
+      {{ __nfsroot_versions_digest_file.content | b64decode | trim }}, not the
+      pulled {{ img_digest.stdout }}.
+    quiet: true
+
+# Each version's boot files name its own root, never `current` (the spec's
+# "Variables": nfsroot_mount_dir).
+- name: Read the boot files that name the root
+  ansible.builtin.slurp:
+    path: "{{ __nfsroot_versions_build }}/{{ item }}"
+  loop: >-
+    {{ ['boot/cmdline.txt', 'boot/cmdline-pi5.txt', 'root/etc/fstab']
+       + (['boot/pxelinux.cfg/default-arm-sunxi'] if sunxi_boards is defined else []) }}
+  register: __nfsroot_versions_boot_files
+
+- name: Refuse boot files that do not name this version
+  ansible.builtin.assert:
+    that: __nfsroot_versions_wrong | length == 0
+    fail_msg: >-
+      {{ __nfsroot_versions_wrong | join(', ') }} in {{ __nfsroot_versions_build }}
+      do not name {{ __nfsroot_versions_dest }}/root (and fstab its /boot), or
+      name {{ nfsroot_base_dir }}/current.
+    quiet: true
+  vars:
+    __nfsroot_versions_wrong: >-
+      {%- set wrong = [] -%}
+      {%- for r in __nfsroot_versions_boot_files.results -%}
+      {%-   set text = r.content | b64decode -%}
+      {%-   if (__nfsroot_versions_dest ~ '/root') not in text
+              or (nfsroot_base_dir ~ '/current') in text
+              or (r.item == 'root/etc/fstab' and (__nfsroot_versions_dest ~ '/boot') not in text) -%}
+      {%-     set _ = wrong.append(r.item) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ wrong }}

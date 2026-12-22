@@ -238,7 +238,7 @@ def test_the_guard_refuses_the_layout_on_a_mac_table_site(tmp_path, base):
 
 def test_the_guard_refuses_the_layout_until_the_deploy_exists(tmp_path, base):
     """Step 8's PR removes this refusal; until then no site can turn the flag on."""
-    failed(play(tmp_path, "guard.yml", site_vars(base)), "only the variables, this guard and the layout")
+    failed(play(tmp_path, "guard.yml", site_vars(base)), "nothing runs the", "deploy yet")
     assert tree(base) == {}
 
 

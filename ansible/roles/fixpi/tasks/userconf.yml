@@ -49,12 +49,14 @@
 # Inline, not a handler (noqa): a handler only runs if the rest of the play
 # succeeds, and this warning must not be lost when the shadow was replaced
 # and a later task then fails.
+# Not on a versioned site: every version is a fresh tree without the hash, and
+# the boards booted from an older version keep their own shadow file.
 - name: Reboot every Pi booted from this root (their sshd cannot read the replaced shadow)
   ansible.builtin.debug:
     msg: >-
       {{ nfs_root }}/root/etc/shadow was replaced. Every Pi booted from it
       now refuses SSH until rebooted: PoE-cycle their switch ports.
-  when: fixpi_pi_pw_set is changed  # noqa: no-handler
+  when: fixpi_pi_pw_set is changed and not nfsroot_versioned | bool  # noqa: no-handler
 
 # Nothing reads these: the RPi OS first-boot wizard that would apply
 # boot/userconf.txt is masked in the NFS root (netboot.yml), and password.txt
@@ -124,9 +126,12 @@
     - root
     - home/pi
 
+# On a versioned site the keypairs come from the vault (nfsroot_versions
+# keys.yml, before fixpi): never replace them, whatever their type or size.
 - name: Generate ssh keys for pi users pi and root
   community.crypto.openssh_keypair:
     path: "{{ nfs_root }}/root/{{ item }}/.ssh/id_ssh_rsa"
+    regenerate: "{{ 'never' if nfsroot_versioned | bool else omit }}"
   with_items:
     - root
     - home/pi

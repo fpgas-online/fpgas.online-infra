@@ -214,7 +214,7 @@ asserts `switches is defined` when `nfsroot_versioned` is on.
 | `nfsroot_mount_dir` (the path a board mounts) | `deploy.yml`'s include `vars:`; `inventory-ci-nfsroot` | `{{ nfs_root }}` | `<base>/versions/<id>`; **undefined** outside the deploy |
 | `nfsroot_legacy_dir` | inventory (`srv.yml`), a literal | unused | `<base>/bookworm`; used only after a `stat` shows it exists |
 | `vault_nfsroot_*`, `nfsroot_*_pub` (the keys) | host_vars | unused | see "Keys" |
-| `nfsroot_versions_min_free_gb`, `nfsroot_versions_legacy_name`, `nfsroot_versions_publish`, `nfsroot_versions_root_uid`, `nfsroot_versions_pi_uid` | role defaults | unused | `12`, `legacy-bookworm`, `true`, `0`, `1000` |
+| `nfsroot_versions_min_free_gb`, `nfsroot_versions_legacy_name`, `nfsroot_versions_publish`, `nfsroot_versions_root_uid`, `nfsroot_versions_pi_uid`, `nfsroot_versions_root_gid`, `nfsroot_versions_pi_gid` | role defaults | unused | `12`, `legacy-bookworm`, `true`, `0`, `1000`, `0`, `1000` |
 
 The 188 uses of `nfs_root` under `ansible/` are not edited: `nfs_root` means
 "the tree this run works on", and `deploy.yml` sets it and `nfsroot_mount_dir`
@@ -325,8 +325,9 @@ state on the gateway.
 Every task that handles private key material has `no_log: true` and
 `diff: false`, because the deploy runbooks use `--diff`, which would print a
 `copy content:` in full, on failure too. The owners come from
-`nfsroot_versions_root_uid` and `nfsroot_versions_pi_uid`, which the pytest
-job sets to its own uid. On a versioned site the role fails before building if
+`nfsroot_versions_root_uid` and `nfsroot_versions_pi_uid`, and the groups from
+`nfsroot_versions_root_gid` and `nfsroot_versions_pi_gid`, which the pytest
+job sets to its own uid and gid (a CI runner's gid is not its uid). On a versioned site the role fails before building if
 any key variable is undefined. The CI VM gets throwaway test keys in plain
 text in `tests/inventory/host_vars/test-vm.yml`. While `nfsroot_legacy_dir`
 exists, the role also fails if `nfsroot_ssh_host_ed25519_key_pub` differs from
@@ -823,7 +824,12 @@ passes `verify-pi.yml`. Added:
    does not read `/etc/nfsroot-watchdog/generation` through the overlay:
    `publish` replaced A's marker, so that one file can answer ESTALE there,
    which is expected and harmless. The timer only runs every 60 s, hence the
-   explicit check.
+   explicit check. Then, still before any restart, two **new** SSH logins to
+   the Pi, which is still running A: one by the pi password (the way a
+   visitor logs in) and one by key (the gateway's, as `verify-pi.yml` does).
+   Each runs a command and must succeed. This is the promise the whole
+   change exists for: publishing B must not break a new login on a board
+   that has not rebooted yet (amendment, 23 Dec 2026).
 3. Power-cycle the Pi. The harness has none (`-monitor none`,
    `tests/vm/vm_manager.py:416`), so it kills QEMU and runs `start_pi` again.
    The kernel prints `Kernel command line: ... nfsroot=.../versions/<B>/root`
@@ -852,7 +858,10 @@ to 7 are exercised only by the pytest job until step 8.
 2. The variables (including the versioned `tftp_root`), the guard, the layout
    step, and the nfsroot-watchdog checkout in the pytest job.
 3. The deploy: `deploy.yml`, the img split, the template and writer edits, the
-   build lock, the keys, the link-dest rsync and rename.
+   build lock, the keys, the link-dest rsync and rename. In two PRs: 3a the
+   img split and the build and mount paths, 3b the role's deploy files.
+   `deploy.yml` is included nowhere until step 6, which makes it the "Update
+   the Pi NFS root" play of a versioned site together with `publish`.
 4. Exports.
 5. TFTP: the `/srv/tftp` links and the `pxe`/`fixpi` verify tasks.
 6. Publish wiring. **Needs `publish` (nfsroot-watchdog #9) and #10.**

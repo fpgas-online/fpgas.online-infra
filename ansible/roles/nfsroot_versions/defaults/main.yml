@@ -18,3 +18,13 @@ nfsroot_versions_legacy_name: legacy-bookworm
 # The owner of the layout's directories. The tests, which never escalate, set
 # it to their own uid.
 nfsroot_versions_root_uid: 0
+
+# The owner of the pi user's files that keys.yml writes (home/pi/.ssh), and
+# the groups of both. The tests set all four to their own uid and gid.
+nfsroot_versions_pi_uid: 1000
+nfsroot_versions_root_gid: 0
+nfsroot_versions_pi_gid: 1000
+
+# false: deploy.yml builds the version and stops before publishing it,
+# leaving an orphan on purpose (the VM test's second version).
+nfsroot_versions_publish: true

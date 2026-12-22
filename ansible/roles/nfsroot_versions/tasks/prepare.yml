@@ -1,0 +1,58 @@
+---
+# Steps 3 of the deploy (the spec's "Deploying a version"), under the build
+# lock: clear what a run that died left in work/, choose the new version's id
+# from the time and the pulled image's digest (img_digest, from img's
+# pull.yml), and create work/<id>, the empty tree img's extract.yml copies
+# the image into.
+
+- name: Refuse a digest that cannot name a version
+  ansible.builtin.assert:
+    that: img_digest.stdout is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: "The pulled image's digest is {{ img_digest.stdout | to_json }}, not sha256:<64 hex>."
+    quiet: true
+
+- name: Find what an earlier run left in work/
+  ansible.builtin.find:
+    paths: "{{ nfsroot_base_dir }}/work"
+    file_type: any
+    hidden: true
+  register: __nfsroot_versions_leftovers
+
+- name: Delete what an earlier run left in work/
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ __nfsroot_versions_leftovers.files | map(attribute='path') | sort }}"
+
+# The UTC time first, so that the ids sort by age (store.yml's --link-dest
+# order and `nfsroot-generation`'s listing rely on it).
+- name: Choose the new version's id
+  ansible.builtin.set_fact:
+    __nfsroot_versions_id: >-
+      {{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}-{{ img_digest.stdout[7:19] }}
+
+- name: Name the new version's paths
+  ansible.builtin.set_fact:
+    __nfsroot_versions_build: "{{ nfsroot_base_dir }}/work/{{ __nfsroot_versions_id }}"
+    __nfsroot_versions_dest: "{{ nfsroot_base_dir }}/versions/{{ __nfsroot_versions_id }}"
+
+- name: Read the new version's name in versions/
+  ansible.builtin.stat:
+    path: "{{ __nfsroot_versions_dest }}"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_dest_stat
+
+- name: Refuse an id that is taken
+  ansible.builtin.assert:
+    that: not __nfsroot_versions_dest_stat.stat.exists
+    fail_msg: "{{ __nfsroot_versions_dest }} exists: a version is never written again."
+    quiet: true
+
+- name: Create the new version's build tree
+  ansible.builtin.file:
+    path: "{{ __nfsroot_versions_build }}"
+    state: directory
+    owner: "{{ nfsroot_versions_root_uid }}"
+    group: "{{ nfsroot_versions_root_gid }}"
+    mode: "0755"
