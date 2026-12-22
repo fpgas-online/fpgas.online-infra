@@ -12,7 +12,25 @@ zip_name: "{{ img_name }}.xz"
 
 user: pi
 
-nfs_root: "/srv/nfs/rpi/{{ dist }}"
+# The Pi NFS root. With `nfsroot_versioned` off (every site today) it is one
+# tree, updated in place: <base>/<dist>. With it on, each deploy builds a new
+# tree in <base>/versions/<id> and `current` names the one the boards boot
+# (docs/superpowers/specs/2026-10-02-nfsroot-versions-design.md, "Variables").
+# Once a site has the versioned layout the flag never goes back to false:
+# site.yml's first play refuses that (roles/nfsroot_versions, tasks/guard.yml).
+nfsroot_versioned: false
+nfsroot_base_dir: /srv/nfs/rpi
+# The path every role reads outside a deploy. On a versioned site `nfs_root`
+# is overridden inside the deploy with the tree being built; a variable
+# cannot refer to an inventory variable of its own name, hence this one.
+nfsroot_served_dir: >-
+  {{ (nfsroot_base_dir ~ '/current') if nfsroot_versioned | bool
+  else (nfsroot_base_dir ~ '/' ~ dist) }}
+nfs_root: "{{ nfsroot_served_dir }}"
+# The in-place tree a site had before it turned the layout on: a literal, not
+# from `dist`, so a later change of `dist` cannot move it. Read only after a
+# stat shows it exists.
+nfsroot_legacy_dir: "{{ nfsroot_base_dir }}/bookworm"
 
 # TFTP root served by dnsmasq. Per-port VLAN hosts (switches defined) serve
 # the Pi boot partition directly: the RPi 4 bootloader asks for
@@ -20,7 +38,11 @@ nfs_root: "/srv/nfs/rpi/{{ dist }}"
 # cleared" (TFTP_PREFIX, Raspberry Pi bootloader docs) and every file comes
 # from the root -- so no per-Pi serial registration is needed. Legacy
 # MAC-table hosts keep /srv/tftp with per-serial symlinks from switch.nos.
-tftp_root: "{{ (nfs_root ~ '/boot') if switches is defined else '/srv/tftp' }}"
+# A versioned site serves `current`'s boot/: dnsmasq opens the root string
+# plus the file name on each request, so `current` is resolved per request.
+tftp_root: >-
+  {{ (nfsroot_served_dir ~ '/boot') if nfsroot_versioned | bool
+  else ((nfs_root ~ '/boot') if switches is defined else '/srv/tftp') }}
 
 # The setup / config port's boot tree (roles/fixpi setup-port.yml), served by
 # dnsmasq to port `setup_port` of every switch (roles/pxe ports.conf.j2). A
