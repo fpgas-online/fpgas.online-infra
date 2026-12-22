@@ -211,7 +211,7 @@ def test_the_tree_is_built_last_and_never_in_the_image():
     (build,) = [t for t in tasks if "ansible.builtin.script" in t]
     assert build["when"] == ["setup_port is defined", "not (fixpi_image_build | bool)"]
     assert build["ansible.builtin.script"]["cmd"] == \
-        "files/scripts/setup_port_tree.py {{ tftp_root }} {{ setup_port_tftp_root }}"
+        "files/scripts/setup_port_tree.py {{ nfsroot_boot_build_dir }} {{ nfsroot_setup_build_dir }}"
 
 
 def test_every_boot_tree_gives_a_pi_5_its_full_usb_current():

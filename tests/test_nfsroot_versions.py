@@ -108,11 +108,15 @@ def tree(base: Path) -> dict:
 
 # --- the variables -------------------------------------------------------------
 
-def render(tmp_path: Path, **host_vars) -> dict:
+NAMES = ["nfs_root", "tftp_root", "setup_port_tftp_root", "nfsroot_served_dir",
+         "nfsroot_base_dir", "nfsroot_legacy_dir", "nfsroot_versioned",
+         "nfsroot_boot_build_dir", "nfsroot_setup_build_dir"]
+
+
+def render(tmp_path: Path, names: list[str] = NAMES, expect_fail: bool = False, **host_vars) -> dict | str:
     """srv.yml's values for one host, as Ansible renders them from an inventory
-    whose group_vars/all/srv.yml is the real one and whose host_vars are these."""
-    names = ["nfs_root", "tftp_root", "setup_port_tftp_root", "nfsroot_served_dir",
-             "nfsroot_base_dir", "nfsroot_legacy_dir", "nfsroot_versioned"]
+    whose group_vars/all/srv.yml is the real one and whose host_vars are these.
+    With expect_fail, the run must fail; its output is returned."""
     inv = tmp_path / "inventory"
     (inv / "group_vars/all").mkdir(parents=True, exist_ok=True)
     (inv / "host_vars").mkdir(exist_ok=True)
@@ -135,6 +139,9 @@ def render(tmp_path: Path, **host_vars) -> dict:
     env = {**os.environ, "ANSIBLE_BECOME": "False", "ANSIBLE_NOCOLOR": "1", "ANSIBLE_LOCALHOST_WARNING": "False"}
     r = subprocess.run(["ansible-playbook", "-i", str(inv / "hosts"), str(pb)], capture_output=True, text=True,
                        env=env, cwd=tmp_path, stdin=subprocess.DEVNULL)
+    if expect_fail:
+        assert r.returncode != 0, r.stdout + r.stderr
+        return r.stdout + r.stderr
     assert r.returncode == 0, r.stdout + r.stderr
     return json.loads(out.read_text())
 
@@ -155,6 +162,45 @@ def test_a_dist_change_moves_the_single_root_but_not_the_legacy_name(tmp_path):
     v = render(tmp_path, dist="trixie", switches=[])
     assert v["nfs_root"] == "/srv/nfs/rpi/trixie"
     assert v["nfsroot_legacy_dir"] == "/srv/nfs/rpi/bookworm"
+
+
+@pytest.mark.parametrize("switches", [[{"name": "sw1"}], None])
+def test_with_the_flag_off_the_build_and_mount_paths_are_the_served_ones(tmp_path, switches):
+    """Step 3a: the templates and writers moved to these names; with the flag
+    off each is exactly the name it replaced."""
+    hv = {"switches": switches} if switches else {}
+    v = render(tmp_path, names=[*NAMES, "nfsroot_mount_dir"], **hv)
+    assert v["nfsroot_mount_dir"] == v["nfs_root"] == "/srv/nfs/rpi/bookworm"
+    assert v["nfsroot_boot_build_dir"] == v["tftp_root"]
+    assert v["nfsroot_setup_build_dir"] == v["setup_port_tftp_root"] == "/srv/nfs/rpi/bookworm/boot-setup"
+
+
+def test_inside_a_versioned_deploy_the_build_paths_are_the_tree_being_built(tmp_path):
+    """The deploy sets nfs_root (and nfsroot_mount_dir) on its includes; here a
+    host var stands in for that, since host vars outrank group_vars too."""
+    work = "/srv/nfs/rpi/work/20261223T000000Z-0123456789ab"
+    v = render(tmp_path, nfsroot_versioned=True, switches=[{"name": "sw1"}], nfs_root=work)
+    assert v["nfsroot_boot_build_dir"] == work + "/boot"
+    assert v["nfsroot_setup_build_dir"] == work + "/boot-setup"
+    assert v["tftp_root"] == "/srv/nfs/rpi/current/boot"  # dnsmasq still serves current
+
+
+def test_outside_the_deploy_a_versioned_site_has_no_mount_dir(tmp_path):
+    out = render(tmp_path, names=["nfsroot_mount_dir"], expect_fail=True,
+                 nfsroot_versioned=True, switches=[{"name": "sw1"}])
+    assert "nfsroot_mount_dir is set only inside the versioned deploy" in out
+
+
+@pytest.mark.parametrize("template, count", [
+    ("ansible/roles/fixpi/templates/boot/cmdline.txt.j2", 1),
+    ("ansible/roles/fixpi/templates/boot/cmdline-pi5.txt.j2", 1),
+    ("ansible/roles/fixpi/templates/etc/fstab.j2", 2),
+    ("ansible/roles/fixpi/templates/boot/default-arm-sunxi.j2", 1),
+])
+def test_the_boot_files_name_the_mount_dir_not_nfs_root(template, count):
+    text = (REPO / template).read_text()
+    assert text.count("{{ nfsroot_mount_dir }}/") == count
+    assert "nfs_root" not in text
 
 
 def test_with_the_flag_on_everything_goes_through_current(tmp_path):

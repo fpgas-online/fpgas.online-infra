@@ -31,6 +31,14 @@ nfs_root: "{{ nfsroot_served_dir }}"
 # from `dist`, so a later change of `dist` cannot move it. Read only after a
 # stat shows it exists.
 nfsroot_legacy_dir: "{{ nfsroot_base_dir }}/bookworm"
+# The path a board mounts as its root, which the boot files and fstab name
+# (fixpi's cmdline, cmdline-pi5, fstab and sunxi PXE templates). On a
+# versioned site each version names its own root, versions/<id>/root, never
+# current: the deploy sets it, and outside the deploy it is undefined, so a
+# task that renders it there fails instead of naming the wrong tree.
+nfsroot_mount_dir: >-
+  {{ nfs_root if not nfsroot_versioned | bool
+  else undef(hint='nfsroot_mount_dir is set only inside the versioned deploy (roles/nfsroot_versions)') }}
 
 # TFTP root served by dnsmasq. Per-port VLAN hosts (switches defined) serve
 # the Pi boot partition directly: the RPi 4 bootloader asks for
@@ -43,8 +51,19 @@ nfsroot_legacy_dir: "{{ nfsroot_base_dir }}/bookworm"
 tftp_root: >-
   {{ (nfsroot_served_dir ~ '/boot') if nfsroot_versioned | bool
   else ((nfs_root ~ '/boot') if switches is defined else '/srv/tftp') }}
+# Where the site layer writes boot files (fixpi's sunxi.yml): the tree being
+# built. On a single-root site that is what dnsmasq serves; on a versioned
+# site it is the deploy's tree, not current.
+nfsroot_boot_build_dir: >-
+  {{ (nfs_root ~ '/boot') if nfsroot_versioned | bool
+  else ((nfs_root ~ '/boot') if switches is defined else '/srv/tftp') }}
 
 # The setup / config port's boot tree (roles/fixpi setup-port.yml), served by
 # dnsmasq to port `setup_port` of every switch (roles/pxe ports.conf.j2). A
 # site names its setup port in its host_vars; with none, there is no tree.
 setup_port_tftp_root: "{{ nfs_root }}/boot-setup"
+# Where fixpi builds that tree: on a versioned site, inside the version being
+# built (the spec's "The setup port's boot tree"); on a single-root site, the
+# served path above.
+nfsroot_setup_build_dir: >-
+  {{ (nfs_root ~ '/boot-setup') if nfsroot_versioned | bool else setup_port_tftp_root }}
