@@ -11,7 +11,7 @@ import json
 import os
 import subprocess
 import sys
-import textwrap
+import re
 from pathlib import Path
 
 import pytest
@@ -298,9 +298,8 @@ def test_site_yml_runs_the_guard_first_and_the_layout_after_the_install():
 
 
 def test_no_inventory_turns_the_flag_on_yet():
-    for f in REPO.glob("**/*.yml"):
-        if ".worktrees" in f.parts or "docs" in f.parts:
-            continue
-        text = f.read_text()
-        assert "nfsroot_versioned: true" not in text.replace(" ", " "), f
-        assert textwrap.dedent("nfsroot_versioned=true") not in text, f
+    """Until step 8, no site and no test inventory has the layout on."""
+    for f in [*REPO.glob("ansible/**/*.yml"), *REPO.glob("ansible/**/hosts"), *REPO.glob("tests/inventory/**/*")]:
+        if f.is_file():
+            text = f.read_text()
+            assert not re.search(r"nfsroot_versioned\s*[:=]\s*(?!false)", text) or f.resolve() == SRV, f
