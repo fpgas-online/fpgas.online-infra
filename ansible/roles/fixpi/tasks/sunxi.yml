@@ -1,6 +1,6 @@
 ---
 # Orange Pi H3 (sunxi) netboot, per site: publish the armmp kernel the image
-# carries (sunxi-image.yml, CI build) under <tftp_root>/sunxi/ for U-Boot's
+# carries (sunxi-image.yml, CI build) under <nfsroot_boot_build_dir>/sunxi/ for U-Boot's
 # distro-boot PXE. File work only. Only runs on hosts that declare
 # sunxi_boards (multi-host guard rule). Spec:
 # docs/superpowers/specs/2026-08-28-orange-pi-netboot-design.md
@@ -24,7 +24,7 @@
 
 - name: Create tftp sunxi directories
   ansible.builtin.file:
-    path: "{{ tftp_root }}/{{ item }}"
+    path: "{{ nfsroot_boot_build_dir }}/{{ item }}"
     state: directory
     mode: "0755"
   loop: [sunxi, sunxi/dtbs, pxelinux.cfg]
@@ -33,7 +33,7 @@
   ansible.builtin.copy:
     remote_src: true
     src: "{{ nfs_root }}/root/boot/{{ item.src }}-{{ fixpi_sunxi_kver }}"
-    dest: "{{ tftp_root }}/sunxi/{{ item.dest }}"
+    dest: "{{ nfsroot_boot_build_dir }}/sunxi/{{ item.dest }}"
     mode: "0644"
   loop:
     - {src: vmlinuz, dest: vmlinuz}
@@ -58,7 +58,7 @@
   ansible.builtin.shell: |
     set -eu
     src='{{ nfs_root }}/root/usr/lib/linux-image-{{ fixpi_sunxi_kver }}/{{ item }}'
-    dst='{{ tftp_root }}/sunxi/dtbs/{{ item }}'
+    dst='{{ nfsroot_boot_build_dir }}/sunxi/dtbs/{{ item }}'
     staged="$dst.staged"
     trap 'rm -f "$staged"' EXIT
     cp "$src" "$staged"
@@ -81,5 +81,5 @@
 - name: U-Boot PXE config for the sunxi boards
   ansible.builtin.template:
     src: templates/boot/default-arm-sunxi.j2
-    dest: "{{ tftp_root }}/pxelinux.cfg/default-arm-sunxi"
+    dest: "{{ nfsroot_boot_build_dir }}/pxelinux.cfg/default-arm-sunxi"
     mode: "0644"
