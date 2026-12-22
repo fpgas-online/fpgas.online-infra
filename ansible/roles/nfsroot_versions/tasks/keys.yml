@@ -1,0 +1,33 @@
+---
+# Step 5 of the deploy: the site's ssh host keys and the pi and root keypairs,
+# from the inventory (preflight.yml has checked that every one is defined),
+# into the new version's root, before fixpi runs there. fixpi's generators
+# then find them and leave them: the host-key task runs only when the key is
+# absent, and the keypair task has `regenerate: never` on a versioned site.
+#
+# no_log and diff: false on every task that handles a private key: the deploy
+# runbooks use --diff, which would print the key in full, on failure too.
+
+- name: Create the .ssh directories the keypairs go into
+  ansible.builtin.file:
+    path: "{{ __nfsroot_versions_build }}/root/{{ item.path }}"
+    state: directory
+    owner: "{{ lookup('vars', 'nfsroot_versions_' ~ item.owner ~ '_uid') }}"
+    group: "{{ lookup('vars', 'nfsroot_versions_' ~ item.owner ~ '_gid') }}"
+    mode: "0700"
+  loop:
+    - {path: root/.ssh, owner: root}
+    - {path: home/pi/.ssh, owner: pi}
+
+- name: Write the site's keys into the new version
+  ansible.builtin.copy:
+    content: "{{ lookup('vars', item.var) | trim }}\n"
+    dest: "{{ __nfsroot_versions_build }}/root/{{ item.path }}"
+    owner: "{{ lookup('vars', 'nfsroot_versions_' ~ item.owner ~ '_uid') }}"
+    group: "{{ lookup('vars', 'nfsroot_versions_' ~ item.owner ~ '_gid') }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ nfsroot_versions_key_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  no_log: true
+  diff: false

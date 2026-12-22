@@ -1,0 +1,21 @@
+---
+# The build lock: one deploy at a time builds in work/. mkdir fails when the
+# directory exists, which `file: state=directory` would not. deploy.yml takes
+# it before the block whose always: removes it, so only the run that made it
+# removes it. A run that was killed, or whose host went unreachable (Ansible
+# then runs no always:), leaves it, and the next run stops here.
+
+- name: Take the build lock
+  ansible.builtin.command: mkdir {{ nfsroot_base_dir }}/work.lock
+  register: __nfsroot_versions_lock
+  failed_when: false
+  changed_when: __nfsroot_versions_lock.rc == 0
+
+- name: Stop at a build lock that another run holds or left
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_base_dir }}/work.lock exists ({{ __nfsroot_versions_lock.stderr }}):
+      another site.yml is building a version, or one died and left it. Once no
+      other site.yml is running on this gateway, remove it with
+      `rmdir {{ nfsroot_base_dir }}/work.lock` and run again.
+  when: __nfsroot_versions_lock.rc != 0

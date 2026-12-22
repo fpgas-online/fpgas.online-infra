@@ -1,0 +1,57 @@
+---
+# What deploy.yml checks before it takes the build lock and writes anything:
+# that this is a versioned site, that no single-root option was left on the
+# command line, and that the site's keys are all in the inventory and agree
+# with the legacy root's host key.
+
+- name: Refuse a deploy on a site that has not turned the layout on
+  ansible.builtin.assert:
+    that: nfsroot_versioned | bool
+    fail_msg: deploy.yml is for sites with nfsroot_versioned true.
+    quiet: true
+
+# nfsroot-generation's --bump is begin.yml/end.yml's (single-root sites): a
+# versioned deploy always makes a new version, which `publish` makes current.
+- name: Refuse nfsroot_generation_bump on a versioned site
+  ansible.builtin.fail:
+    msg: >-
+      nfsroot_generation_bump={{ nfsroot_generation_bump }} has no meaning on a
+      versioned site: every deploy builds a new version and publishes it. To keep
+      the boards from rebooting into it, run `nfsroot-generation inhibit` on the
+      gateway before the deploy instead.
+  when: nfsroot_generation_bump | default('auto') != 'auto'
+
+- name: Refuse a deploy without every key of the site
+  ansible.builtin.assert:
+    that: __nfsroot_versions_missing | length == 0
+    fail_msg: >-
+      The inventory does not define {{ __nfsroot_versions_missing | join(', ') }}.
+      A versioned site keeps its ssh host keys and the pi and root keypairs in
+      host_vars (the private halves vaulted), so that every version has the same
+      keys; without them each version would get new ones.
+    quiet: true
+  vars:
+    __nfsroot_versions_missing: >-
+      {{ nfsroot_versions_key_files | map(attribute='var')
+         | reject('in', query('varnames', '.+')) | list }}
+
+- name: Read the legacy root's ssh host key
+  ansible.builtin.slurp:
+    path: "{{ nfsroot_legacy_dir }}/root/etc/ssh/ssh_host_ed25519_key.pub"
+  register: __nfsroot_versions_legacy_host_key
+  failed_when: false
+
+# Every board's users have pinned the legacy root's host key: a vault key that
+# differs (a missed capture) would change it on the first version.
+- name: Refuse a host key that differs from the legacy root's
+  ansible.builtin.assert:
+    that: >-
+      (__nfsroot_versions_legacy_host_key.content | b64decode).split()[:2]
+      == nfsroot_ssh_host_ed25519_key_pub.split()[:2]
+    fail_msg: >-
+      nfsroot_ssh_host_ed25519_key_pub is not the host key of the legacy root
+      ({{ nfsroot_legacy_dir }}/root/etc/ssh/ssh_host_ed25519_key.pub). The vault
+      keys must be the ones the boards have now: capture them from the legacy
+      root again.
+    quiet: true
+  when: __nfsroot_versions_legacy_host_key.content is defined

@@ -1,0 +1,81 @@
+---
+# Step 8 of the deploy: the checked build tree becomes versions/<id>.
+#
+# One rsync copies it to work/<id>.version with --link-dest naming the
+# versions already there, so every file that is the same as in one of them
+# (contents by --checksum, and owner, mode, mtime, ACLs and xattrs by -aHAX)
+# becomes a hard link to that version's inode instead of a copy. No existing
+# version is written: rsync only reads the --link-dest trees and links to
+# them. Then a rename, on the same filesystem (layout.yml asserts it), puts
+# the whole tree in versions/ at once, and work/<id> is deleted.
+#
+# A file the site layer rewrote has a fresh mtime, so it is not linked; a
+# changed file whose size and mtime happen to match is not linked either,
+# because --checksum compares contents.
+
+- name: Read the versions there are
+  ansible.builtin.find:
+    paths: "{{ nfsroot_base_dir }}/versions"
+    file_type: any
+  register: __nfsroot_versions_existing
+
+- name: Read what current names
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/current"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_current
+
+# current's version first, then the other id-named versions newest first (the
+# id starts with the UTC time), then the legacy entry; each once, and at most
+# rsync's 20. After a rollback current is older than the newest version, and
+# the newest may still share most of its files with the new one.
+- name: Choose the versions the new one may share files with
+  ansible.builtin.set_fact:
+    __nfsroot_versions_link_dest: >-
+      {%- set names = __nfsroot_versions_existing.files | map(attribute='path') | map('basename') | list -%}
+      {%- set ids = names | select('match', '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$') | sort(reverse=true) | list -%}
+      {%- set cur = (__nfsroot_versions_current.stat.lnk_target | default('')) | basename -%}
+      {%- set order = ([cur] if cur in names else []) + ids
+                      + ([nfsroot_versions_legacy_name] if nfsroot_versions_legacy_name in names else []) -%}
+      {{ (order | unique | list)[:20] | map('regex_replace', '^', nfsroot_base_dir ~ '/versions/') | list }}
+
+# noqa: command-instead-of-module -- synchronize is built for controller<->host
+# transfers and has no --link-dest list; the exact flags are what makes the
+# sharing safe (see the top of this file).
+- name: Copy the build tree, sharing the files that are the same  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv: >-
+      {{ ['rsync', '-aHAX', '--numeric-ids', '--checksum']
+         + (__nfsroot_versions_link_dest | map('regex_replace', '^', '--link-dest=') | list)
+         + [__nfsroot_versions_build ~ '/', __nfsroot_versions_build ~ '.version/'] }}
+  changed_when: true
+
+- name: Count the files the new version shares
+  ansible.builtin.command:
+    argv: [find, "{{ __nfsroot_versions_build }}.version", -type, f, -printf, "%n\n"]
+  register: __nfsroot_versions_links
+  changed_when: false
+
+# A low share is a bug (the spec's "Deploying a version"): the new version
+# would cost a whole tree of disk.
+- name: Report the files the new version shares
+  ansible.builtin.debug:
+    msg: >-
+      {{ __nfsroot_versions_id }}: {{ __nfsroot_versions_shared }} of
+      {{ __nfsroot_versions_counts | length }} files have more than one link,
+      shared with {{ __nfsroot_versions_link_dest | map('basename') | join(', ') or 'no version' }}
+      (a hard link inside the image counts too).
+  vars:
+    __nfsroot_versions_counts: "{{ __nfsroot_versions_links.stdout_lines | map('int') | list }}"
+    __nfsroot_versions_shared: "{{ __nfsroot_versions_counts | select('gt', 1) | list | length }}"
+
+- name: Put the new version in versions/
+  ansible.builtin.command:
+    argv: [mv, --no-target-directory, "{{ __nfsroot_versions_build }}.version", "{{ __nfsroot_versions_dest }}"]
+    creates: "{{ __nfsroot_versions_dest }}"
+
+- name: Delete the build tree
+  ansible.builtin.file:
+    path: "{{ __nfsroot_versions_build }}"
+    state: absent

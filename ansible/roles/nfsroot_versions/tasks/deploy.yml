@@ -1,0 +1,75 @@
+---
+# One deploy of the versioned Pi NFS root (the spec's "Deploying a version"):
+# a new version, built from a fresh copy of the pulled image in work/<id> and
+# never from a copy of another version, then stored as versions/<id>. No
+# existing version and nothing a booted board mounts is written.
+#
+# Not included anywhere yet: the PR that wires publishing (the spec's
+# "Implementation order" step 6) makes it the "Update the Pi NFS root" play
+# of a versioned site and adds `nfsroot-generation publish` after store.yml;
+# the VM test includes it from step 8. The guard refuses nfsroot_versioned
+# true until then.
+
+# First, as on a single-root site: a GitHub outage fails the run here, before
+# the lock is taken.
+- name: Download the NFS root's GitHub keys
+  ansible.builtin.include_role:
+    name: fixpi
+    tasks_from: github_keys.yml
+
+- name: Check the deploy can make a version
+  ansible.builtin.include_tasks: preflight.yml
+
+# The digest names the version.
+- name: Pull the Pi NFS root image and read its digest
+  ansible.builtin.include_role:
+    name: img
+    tasks_from: pull.yml
+
+- name: Take the build lock
+  ansible.builtin.include_tasks: lock.yml
+
+- name: Build and store the new version
+  block:
+    - name: Clear work/ and create the new version's build tree
+      ansible.builtin.include_tasks: prepare.yml
+
+    # nfs_root is "the tree this run works on": here the build tree. The
+    # boot files name the root the boards will mount, the version's place
+    # in versions/ (nfsroot_mount_dir).
+    # noqa: var-naming[no-role-prefix] -- nfs_root and nfsroot_mount_dir are
+    # shared inventory variables (group_vars/all/srv.yml), not the roles'
+    # own: the deploy sets them for the included role on purpose (the spec's
+    # "Variables": task vars outrank inventory vars).
+    - name: Copy the pulled image into the build tree  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.include_role:
+        name: img
+        tasks_from: extract.yml
+      vars:
+        nfs_root: "{{ __nfsroot_versions_build }}"
+
+    - name: Write the site's keys into the build tree
+      ansible.builtin.include_tasks: keys.yml
+
+    - name: Point the build tree's apt sources at the site cache  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.include_role:
+        name: apt_cache
+        tasks_from: nfsroot.yml
+      vars:
+        nfs_root: "{{ __nfsroot_versions_build }}"
+
+    - name: Apply the site layer to the build tree  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.include_role:
+        name: fixpi
+      vars:
+        nfs_root: "{{ __nfsroot_versions_build }}"
+        nfsroot_mount_dir: "{{ __nfsroot_versions_dest }}"
+
+    - name: Check the build tree
+      ansible.builtin.include_tasks: check.yml
+
+    - name: Store the build tree as a version
+      ansible.builtin.include_tasks: store.yml
+  always:
+    - name: Release the build lock
+      ansible.builtin.include_tasks: unlock.yml
