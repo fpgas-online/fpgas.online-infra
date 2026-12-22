@@ -75,12 +75,27 @@
   register: fixpi_verify_sunxi_pxe
   when: sunxi_boards is defined
 
+# On a versioned site the config names its own version's root, never
+# current: the root of the tree current resolves to (versions/<id>, or the
+# legacy tree that versions/legacy-bookworm names). stat's lnk_source is that
+# fully resolved path.
+- name: Resolve the tree current names, for the sunxi PXE config
+  ansible.builtin.stat:
+    path: "{{ nfs_root }}"
+    follow: false
+    get_checksum: false
+  register: fixpi_verify_served_tree
+  when: sunxi_boards is defined and nfsroot_versioned | bool
+
 - name: Assert sunxi PXE config names the default DTB and the NFS root
   ansible.builtin.assert:
     that:
       - fixpi_verify_sunxi_pxe.content | b64decode is search('fdt sunxi/dtbs/' ~ sunxi_default_dtb)
-      - fixpi_verify_sunxi_pxe.content | b64decode is search('nfsroot=' ~ eth_local_address ~ ':' ~ nfs_root ~ '/root')
-    fail_msg: "{{ tftp_root }}/pxelinux.cfg/default-arm-sunxi does not point at {{ sunxi_default_dtb }} / {{ nfs_root }}/root"
+      - fixpi_verify_sunxi_pxe.content | b64decode is search('nfsroot=' ~ eth_local_address ~ ':' ~ fixpi_verify_root)
+    fail_msg: "{{ tftp_root }}/pxelinux.cfg/default-arm-sunxi does not point at {{ sunxi_default_dtb }} / {{ fixpi_verify_root }}"
+  vars:
+    fixpi_verify_root: >-
+      {{ (fixpi_verify_served_tree.stat.lnk_source if nfsroot_versioned | bool else nfs_root) ~ '/root' }}
   when: sunxi_boards is defined
 
 # Every image carries the armmp kernel (fixpi/sunxi-image.yml, CI build),
