@@ -42,10 +42,24 @@
   changed_when: false
   register: nfs_exports_content
 
-- name: Assert /etc/exports contains nfs_root
+- name: Choose the directories /etc/exports must name
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/export_dirs.yml"
+
+- name: Assert /etc/exports exports each of them
   ansible.builtin.assert:
-    that: "nfs_root in nfs_exports_content.stdout"
-    fail_msg: "/etc/exports does not contain nfs_root path {{ nfs_root }}"
+    that: __nfs_missing | length == 0
+    fail_msg: "/etc/exports has no line for {{ __nfs_missing | join(', ') }}"
+  vars:
+    __nfs_exported: "{{ nfs_exports_content.stdout_lines | reject('match', '^\\s*(#|$)') | map('split') | map('first') | list }}"
+    __nfs_missing: "{{ nfs_export_dirs | reject('in', __nfs_exported) | list }}"
+
+# A line for current would be resolved again by every `exportfs -r`, which
+# withdraws the version booted boards mount.
+- name: Assert /etc/exports does not export current
+  ansible.builtin.assert:
+    that: (nfsroot_base_dir ~ '/current') not in nfs_exports_content.stdout
+    fail_msg: "/etc/exports names {{ nfsroot_base_dir }}/current"
+  when: nfsroot_versioned | bool
 
 - name: Check NFS root directory exists
   ansible.builtin.stat:
