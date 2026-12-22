@@ -409,7 +409,7 @@ checking `/lib/modules/$(uname -r)`. Either needs a power-cycle.
 
 ## The setup port's boot tree (amendment, 23 Dec 2026)
 
-Added after this spec was written (infra 83e29f8, 18 Oct 2026, "the setup /
+Added after this spec was written (infra 6edc49e, 18 Oct 2026, "the setup /
 config port"): on a site with `setup_port` (welland has port 1; the VM test
 port 2), fixpi's `setup-port.yml` runs `setup_port_tree.py <tftp_root>
 <setup_port_tftp_root>`, which builds `<nfs_root>/boot-setup` from the
