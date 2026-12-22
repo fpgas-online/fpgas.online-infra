@@ -70,10 +70,25 @@
     __nfsroot_versions_counts: "{{ __nfsroot_versions_links.stdout_lines | map('int') | list }}"
     __nfsroot_versions_shared: "{{ __nfsroot_versions_counts | select('gt', 1) | list | length }}"
 
+# Again just before the rename (prepare.yml checked it first): mv -T would
+# replace an empty directory of that name without a word.
+- name: Read the new version's name in versions/ before the rename
+  ansible.builtin.stat:
+    path: "{{ __nfsroot_versions_dest }}"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_dest_late
+
+- name: Refuse a name that was taken during the build
+  ansible.builtin.assert:
+    that: not __nfsroot_versions_dest_late.stat.exists
+    fail_msg: "{{ __nfsroot_versions_dest }} appeared during the build: a version is never written again."
+    quiet: true
+
 - name: Put the new version in versions/
   ansible.builtin.command:
     argv: [mv, --no-target-directory, "{{ __nfsroot_versions_build }}.version", "{{ __nfsroot_versions_dest }}"]
-    creates: "{{ __nfsroot_versions_dest }}"
+  changed_when: true
 
 - name: Delete the build tree
   ansible.builtin.file:

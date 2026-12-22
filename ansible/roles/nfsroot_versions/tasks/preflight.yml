@@ -25,33 +25,49 @@
   ansible.builtin.assert:
     that: __nfsroot_versions_missing | length == 0
     fail_msg: >-
-      The inventory does not define {{ __nfsroot_versions_missing | join(', ') }}.
-      A versioned site keeps its ssh host keys and the pi and root keypairs in
-      host_vars (the private halves vaulted), so that every version has the same
-      keys; without them each version would get new ones.
+      The inventory does not define {{ __nfsroot_versions_missing | join(', ') }},
+      or defines it empty. A versioned site keeps its ssh host keys and the pi and
+      root keypairs in host_vars (the private halves vaulted), so that every
+      version has the same keys; without them each version would get new ones.
     quiet: true
   vars:
     __nfsroot_versions_missing: >-
-      {{ nfsroot_versions_key_files | map(attribute='var')
-         | reject('in', query('varnames', '.+')) | list }}
+      {%- set missing = [] -%}
+      {%- for k in nfsroot_versions_key_files -%}
+      {%-   if k.var not in query('varnames', '.+') or (lookup('vars', k.var) | string | trim | length == 0) -%}
+      {%-     set _ = missing.append(k.var) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ missing }}
 
-- name: Read the legacy root's ssh host key
+- name: Read the legacy root
+  ansible.builtin.stat:
+    path: "{{ nfsroot_legacy_dir }}/root"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_legacy_root
+
+# Every board's users have pinned the legacy root's host keys: vault keys that
+# differ (a missed capture) would change them on the first version. Where the
+# legacy root exists, its public host keys must be readable.
+- name: Read the legacy root's ssh host keys
   ansible.builtin.slurp:
-    path: "{{ nfsroot_legacy_dir }}/root/etc/ssh/ssh_host_ed25519_key.pub"
-  register: __nfsroot_versions_legacy_host_key
-  failed_when: false
+    path: "{{ nfsroot_legacy_dir }}/root/etc/ssh/ssh_host_{{ item }}_key.pub"
+  loop: [rsa, ecdsa, ed25519]
+  register: __nfsroot_versions_legacy_host_keys
+  when: __nfsroot_versions_legacy_root.stat.isdir | default(false)
 
-# Every board's users have pinned the legacy root's host key: a vault key that
-# differs (a missed capture) would change it on the first version.
-- name: Refuse a host key that differs from the legacy root's
+- name: Refuse host keys that differ from the legacy root's
   ansible.builtin.assert:
     that: >-
-      (__nfsroot_versions_legacy_host_key.content | b64decode).split()[:2]
-      == nfsroot_ssh_host_ed25519_key_pub.split()[:2]
+      (item.content | b64decode).split()[:2]
+      == lookup('vars', 'nfsroot_ssh_host_' ~ item.item ~ '_key_pub').split()[:2]
     fail_msg: >-
-      nfsroot_ssh_host_ed25519_key_pub is not the host key of the legacy root
-      ({{ nfsroot_legacy_dir }}/root/etc/ssh/ssh_host_ed25519_key.pub). The vault
-      keys must be the ones the boards have now: capture them from the legacy
-      root again.
+      nfsroot_ssh_host_{{ item.item }}_key_pub is not the host key of the legacy
+      root ({{ nfsroot_legacy_dir }}/root/etc/ssh/ssh_host_{{ item.item }}_key.pub).
+      The vault keys must be the ones the boards have now: capture them from the
+      legacy root again.
     quiet: true
-  when: __nfsroot_versions_legacy_host_key.content is defined
+  loop: "{{ __nfsroot_versions_legacy_host_keys.results | default([]) | selectattr('content', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item }}"

@@ -72,13 +72,17 @@
     that: __nfsroot_versions_wrong | length == 0
     fail_msg: >-
       {{ __nfsroot_versions_wrong | join(', ') }} in {{ __nfsroot_versions_build }}
-      do not name {{ __nfsroot_versions_dest }}/root.
+      do not name {{ __nfsroot_versions_dest }}/root (and fstab its /boot), or
+      name {{ nfsroot_base_dir }}/current.
     quiet: true
   vars:
     __nfsroot_versions_wrong: >-
       {%- set wrong = [] -%}
       {%- for r in __nfsroot_versions_boot_files.results -%}
-      {%-   if (__nfsroot_versions_dest ~ '/root') not in (r.content | b64decode) -%}
+      {%-   set text = r.content | b64decode -%}
+      {%-   if (__nfsroot_versions_dest ~ '/root') not in text
+              or (nfsroot_base_dir ~ '/current') in text
+              or (r.item == 'root/etc/fstab' and (__nfsroot_versions_dest ~ '/boot') not in text) -%}
       {%-     set _ = wrong.append(r.item) -%}
       {%-   endif -%}
       {%- endfor -%}

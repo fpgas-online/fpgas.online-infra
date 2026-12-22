@@ -8,7 +8,8 @@
 - name: Take the build lock
   ansible.builtin.command: mkdir {{ nfsroot_base_dir }}/work.lock
   register: __nfsroot_versions_lock
-  failed_when: false
+  # Only "it exists" is the lock being held; any other failure is itself.
+  failed_when: __nfsroot_versions_lock.rc != 0 and 'File exists' not in __nfsroot_versions_lock.stderr
   changed_when: __nfsroot_versions_lock.rc == 0
 
 - name: Stop at a build lock that another run holds or left
