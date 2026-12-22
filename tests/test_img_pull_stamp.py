@@ -125,3 +125,13 @@ def test_any_image_is_copied_whole_after_a_copy_that_died(gateway, tree, digest,
     assert gateway.files() == dict.fromkeys(ALL, name)
     assert gateway.stamp.read_text() == digest + "\n"
     assert not stamp_left, "a half-copied root must name no image"
+
+
+def test_the_role_pulls_then_extracts():
+    """site.yml runs the role's main.yml: the pull, then the copy, in that order
+    (the tests above build their own play from the two files)."""
+    main = yaml.safe_load((REPO / "ansible/roles/img/tasks/main.yml").read_text())
+    assert [t["ansible.builtin.import_tasks"] for t in main] == ["pull.yml", "extract.yml"]
+    pull = yaml.safe_load(PULL.read_text())
+    assert pull[-1]["name"] == "Read the pulled image digest"
+    assert yaml.safe_load(EXTRACT.read_text())[0]["name"] == "Read the extraction stamp"
