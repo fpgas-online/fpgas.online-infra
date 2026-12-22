@@ -1,6 +1,13 @@
 ---
 - name: Configure the server network interfaces
   hosts: nbp
+  pre_tasks:
+    # First of all, before anything writes: a site that has the versioned NFS
+    # root layout must never run with nfsroot_versioned off.
+    - name: Check the NFS root layout against nfsroot_versioned
+      ansible.builtin.include_role:
+        name: nfsroot_versions
+        tasks_from: guard.yml
   roles:
     # First: every later role that installs a package on the server uses
     # the apt settings it writes (the site apt proxy, when the site has one;
@@ -15,6 +22,14 @@
       ansible.builtin.include_role:
         name: nfsroot_generation
         tasks_from: install.yml
+
+    # After nfsroot-generation, which owns `current`, and before the background
+    # image pull (its free-space check) and pxe (dnsmasq opens current/boot).
+    - name: Lay out the versioned NFS root
+      ansible.builtin.include_role:
+        name: nfsroot_versions
+        tasks_from: layout.yml
+      when: nfsroot_versioned | bool
 
 # The Pi NFS root image is several GB: start pulling it now (after netif,
 # which may reboot the server) so the download overlaps everything up to

@@ -407,6 +407,46 @@ all (no watchdog runs; `verify-pi.yml` sees the board unreachable) or run on
 the current version with missing modules, which `verify-pi.yml` finds by
 checking `/lib/modules/$(uname -r)`. Either needs a power-cycle.
 
+## The setup port's boot tree (amendment, 23 Dec 2026)
+
+Added after this spec was written (infra 6edc49e, 18 Oct 2026, "the setup /
+config port"): on a site with `setup_port` (welland has port 1; the VM test
+port 2), fixpi's `setup-port.yml` runs `setup_port_tree.py <tftp_root>
+<setup_port_tftp_root>`, which builds `<nfs_root>/boot-setup` from the
+fleet's `boot/`: hard links file by file, except `config.txt` and the two
+cmdline files, which it rewrites. `pxe` creates that directory
+(`pxe/tasks/main.yml`, "Create the setup port's TFTP root"), `ports.conf.j2`
+gives it to each switch's setup-port VLAN as its `tftp-root`, and
+`verify-server.yml` compares it with the fleet's tree. Today
+`setup_port_tftp_root` is `{{ nfs_root }}/boot-setup`, one path for building
+and serving.
+
+On a versioned site it is part of each version:
+
+- **Built inside the deploy:** fixpi builds `work/<id>/boot-setup` from
+  `work/<id>/boot` (the deploy's `nfs_root`), after `tweeks.yml` has written
+  that version's `config.txt`. Its cmdline files are derived from the
+  version's own, so they name `versions/<id>/root` like the fleet's. The
+  script's hard links stay inside the one version; the link-dest rsync (`-H`)
+  keeps them.
+- **Served through `current`:** dnsmasq's per-VLAN `tftp-root`, `pxe`'s
+  directory task and `verify-server.yml` use the served path,
+  `{{ nfsroot_served_dir }}/boot-setup`. So the variable splits like
+  `tftp_root` and `nfsroot_boot_build_dir`: `setup_port_tftp_root` (served)
+  is `{{ nfsroot_served_dir }}/boot-setup`, and the script's second argument
+  becomes a build variable, `{{ nfs_root }}/boot-setup`. On a single-root site
+  both are today's path.
+- **Never created through `current`:** `pxe`'s "Create the setup port's TFTP
+  root" would otherwise write into the legacy tree or a published version. On
+  a versioned site it is skipped; the layout step creates `empty/boot-setup`
+  beside `empty/boot` on a site with `setup_port`, and the legacy tree already
+  has its own.
+- **Checked:** step 7 of the deploy ("Check the tree") also checks that
+  `boot-setup/cmdline.txt` and `cmdline-pi5.txt` name `versions/<id>`.
+
+This belongs to steps 3 (the build, the split variable, the check) and 5 (the
+served path, `pxe`, `empty/boot-setup`) of "Implementation order".
+
 ## CI publishing (part of this series)
 
 Tim: "When a new image has identical contents to an old image, the old image
@@ -665,6 +705,7 @@ Before:
 | `ansible/roles/apt_cache/tasks/nfsroot.yml` | none |
 | `ansible/roles/fixpi/templates/boot/cmdline.txt.j2:1`, `cmdline-pi5.txt.j2:1`, `default-arm-sunxi.j2:18`, `templates/etc/fstab.j2:2-3` | `nfs_root` becomes `nfsroot_mount_dir` |
 | `ansible/roles/fixpi/tasks/userconf.yml:52-56,107-112,121` | the shadow warning skipped on a versioned site; `regenerate: never`; hardcoded `/srv/nfs/rpi/{{ dist }}` becomes `{{ nfs_root }}` (it would chown the legacy root and leave the new `.ssh` owned by root) |
+| `ansible/roles/fixpi/tasks/setup-port.yml`, `ansible/roles/pxe/tasks/main.yml` ("Create the setup port's TFTP root"), `pxe/templates/ports.conf.j2`, `verify-server.yml` (the setup tree's checks) | "The setup port's boot tree": built in `work/<id>/boot-setup`, served through `current`, never created through it |
 | `ansible/roles/fixpi/tasks/sunxi.yml:27,36,47,66,67,80` | `tftp_root` becomes `nfsroot_boot_build_dir` |
 | `ansible/roles/fixpi/tasks/netboot.yml:8-22` | the `/srv/tftp` links name `{{ nfsroot_served_dir }}/boot`, with `force: true` (the target is absent while `current -> empty`) |
 | `ansible/roles/fixpi/tasks/verify/main.yml:94` | expect the resolved version path in the sunxi PXE config |

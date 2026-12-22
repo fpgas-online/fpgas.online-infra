@@ -1,0 +1,20 @@
+---
+# Versions of the Pi NFS root: one directory per version, and `current`
+# naming the one the boards boot
+# (docs/superpowers/specs/2026-10-02-nfsroot-versions-design.md).
+# The shared inventory variables (nfsroot_versioned, nfsroot_base_dir,
+# nfsroot_served_dir, nfsroot_legacy_dir) are in group_vars/all/srv.yml.
+
+# The layout step fails when the base has less free than this, in GB: two
+# full trees (a deploy holds work/<id> and work/<id>.version at once) plus
+# headroom. podman's image store is not counted.
+nfsroot_versions_min_free_gb: 12
+
+# The entry in versions/ that names the in-place tree a site had before it
+# turned the layout on (nfsroot_legacy_dir), so that nfsroot-generation can
+# publish to it and roll back to it.
+nfsroot_versions_legacy_name: legacy-bookworm
+
+# The owner of the layout's directories. The tests, which never escalate, set
+# it to their own uid.
+nfsroot_versions_root_uid: 0

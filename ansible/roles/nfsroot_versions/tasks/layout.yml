@@ -1,0 +1,253 @@
+---
+# The versioned layout under nfsroot_base_dir, on a site with
+# nfsroot_versioned on. site.yml runs it in its first play, after
+# nfsroot-generation is installed and before the background image pull and
+# the pxe role (dnsmasq exits at start if it cannot open its TFTP root,
+# current/boot).
+#
+#   versions/                  the one NFS export versioned boards use
+#     <id>/{boot,root}         one per deploy, never written after its publish
+#     <legacy name> -> ../<legacy dir>   only where the in-place tree exists
+#   current -> versions/<id>   written only by nfsroot-generation, after this
+#   work/                      a deploy's temporary trees, outside the export
+#   empty/{boot,root}          what current names on a fresh gateway
+#
+# It never re-points an existing `current`: a link task that ran every time
+# would roll the fleet back. work.lock (the build lock) and
+# nfsroot-generation.lock (that command's flock file) are made by their
+# users; this only checks that they are what they should be.
+
+- name: Refuse the layout on a site that has not turned it on
+  ansible.builtin.assert:
+    that: nfsroot_versioned | bool
+    fail_msg: layout.yml is for sites with nfsroot_versioned true.
+    quiet: true
+
+- name: Refuse a legacy root outside the base
+  ansible.builtin.assert:
+    that: nfsroot_legacy_dir | dirname == nfsroot_base_dir
+    fail_msg: >-
+      nfsroot_legacy_dir ({{ nfsroot_legacy_dir }}) must be directly in
+      nfsroot_base_dir ({{ nfsroot_base_dir }}): versions/{{ nfsroot_versions_legacy_name }}
+      names it relatively.
+    quiet: true
+
+- name: Read what the layout's names are now
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - versions
+    - work
+    - work.lock
+    - empty
+    - nfsroot-generation.lock
+    - current
+  register: __nfsroot_versions_layout_stat
+
+- name: Keep the stats by name
+  ansible.builtin.set_fact:
+    __nfsroot_versions_have: >-
+      {{ dict(__nfsroot_versions_layout_stat.results | map(attribute='item')
+         | zip(__nfsroot_versions_layout_stat.results | map(attribute='stat'))) }}
+    __nfsroot_versions_legacy_entry: versions/{{ nfsroot_versions_legacy_name }}
+    __nfsroot_versions_legacy_target: ../{{ nfsroot_legacy_dir | basename }}
+
+- name: Read the legacy root
+  ansible.builtin.stat:
+    path: "{{ nfsroot_legacy_dir }}"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_legacy_stat
+
+- name: Read the legacy root's generation marker
+  ansible.builtin.stat:
+    path: "{{ nfsroot_legacy_dir }}/root/etc/nfsroot-watchdog/generation"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_legacy_marker
+  when: __nfsroot_versions_legacy_stat.stat.isdir | default(false)
+
+# No name is assumed free: an earlier hand-made directory of the same name
+# would otherwise be taken over.
+- name: Refuse a layout name that is something else
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_base_dir }}/{{ item.key }} exists and is not {{ item.value }}.
+      Move it away by hand; this step does not decide what it is.
+  loop: "{{ __nfsroot_versions_kind | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  vars:
+    __nfsroot_versions_kind: >-
+      {{ {'versions': 'a directory', 'work': 'a directory', 'work.lock': 'a directory',
+          'empty': 'a directory', 'nfsroot-generation.lock': 'a regular file',
+          'current': 'a symbolic link'} }}
+    __nfsroot_versions_st: "{{ __nfsroot_versions_have[item.key] }}"
+  when:
+    - __nfsroot_versions_st.exists
+    - >-
+      not (__nfsroot_versions_st.isdir if item.value == 'a directory'
+      else __nfsroot_versions_st.isreg if item.value == 'a regular file'
+      else __nfsroot_versions_st.islnk)
+
+# Read once versions/ is known to be a directory, or absent.
+- name: Read the legacy root's entry in versions/
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/{{ __nfsroot_versions_legacy_entry }}"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_legacy_entry_stat
+
+- name: Refuse a legacy entry that names something else
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_base_dir }}/{{ __nfsroot_versions_legacy_entry }} exists and is not
+      a symbolic link to {{ __nfsroot_versions_legacy_target }}. Move it away by hand;
+      this step does not decide what it is.
+  when:
+    - __nfsroot_versions_legacy_entry_stat.stat.exists
+    - >-
+      not (__nfsroot_versions_legacy_entry_stat.stat.islnk
+      and __nfsroot_versions_legacy_entry_stat.stat.lnk_target == __nfsroot_versions_legacy_target)
+
+- name: Refuse a legacy root that is not a directory
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_legacy_dir }} exists and is not a directory with boot/ and root/.
+  when:
+    - __nfsroot_versions_legacy_stat.stat.exists
+    - not __nfsroot_versions_legacy_stat.stat.isdir
+
+# nfsroot-generation counts an entry as published only when it has a marker.
+# A legacy entry without one is an orphan: the first publish would not write
+# its marker, and the boards on it would never move to the new version.
+- name: Refuse a legacy root without a generation marker
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_legacy_dir }} has no root/etc/nfsroot-watchdog/generation. Boards
+      booted from it would never see a new version. Run site.yml once with
+      nfsroot_versioned false (it writes the marker), then turn the flag on.
+  when:
+    - __nfsroot_versions_legacy_stat.stat.exists
+    - not __nfsroot_versions_legacy_entry_stat.stat.exists
+    - not __nfsroot_versions_legacy_marker.stat.exists
+
+- name: List versions/ before anything is written
+  ansible.builtin.find:
+    paths: "{{ nfsroot_base_dir }}/versions"
+    file_type: any
+    hidden: true
+  register: __nfsroot_versions_entries
+  when: not __nfsroot_versions_have['current'].exists
+
+# A missing `current` beside a published version means someone removed it:
+# naming the legacy root or the empty tree again would roll the fleet back.
+# Before the first write, so a refused run leaves nothing behind.
+- name: Refuse to recreate current when versions/ holds a version
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_base_dir }}/current is missing, but versions/ holds
+      {{ __nfsroot_versions_versions | join(', ') }}. This step makes current only on a
+      site that has no version yet. Point it with
+      `nfsroot-generation rollback {{ nfsroot_base_dir }} <name>` (a published version).
+  vars:
+    __nfsroot_versions_versions: >-
+      {{ __nfsroot_versions_entries.files | map(attribute='path') | map('basename')
+         | reject('equalto', nfsroot_versions_legacy_name) | sort | list }}
+  when:
+    - not __nfsroot_versions_have['current'].exists
+    - __nfsroot_versions_versions | length > 0
+
+- name: Create the layout's directories
+  ansible.builtin.file:
+    path: "{{ nfsroot_base_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ nfsroot_versions_root_uid }}"
+    group: "{{ nfsroot_versions_root_uid }}"
+    mode: "0755"
+  loop: [versions, work]
+
+# The free space and the filesystem: work/<id> is hard-linked and renamed
+# into versions/, which needs one filesystem. Read-only, so they also run in
+# --check, where the directories above were not made: a check of a fresh
+# gateway reads the base, or skips when not even that exists.
+- name: Read the base and the devices of versions/ and work/
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/{{ item }}"
+    follow: true
+    get_checksum: false
+  loop: ["", versions, work]
+  register: __nfsroot_versions_dev
+
+- name: Read the free space under the base
+  ansible.builtin.command:
+    argv: [stat, --file-system, --format, "%a %S", "{{ nfsroot_base_dir }}"]
+  register: __nfsroot_versions_df
+  changed_when: false
+  check_mode: false
+  when: __nfsroot_versions_dev.results[0].stat.exists
+
+- name: Refuse versions/ and work/ on different filesystems
+  ansible.builtin.assert:
+    that: __nfsroot_versions_dev.results[1].stat.dev == __nfsroot_versions_dev.results[2].stat.dev
+    fail_msg: >-
+      {{ nfsroot_base_dir }}/versions and {{ nfsroot_base_dir }}/work are on
+      different filesystems: a deploy hard-links into work/ and renames into versions/.
+    quiet: true
+  when:
+    - __nfsroot_versions_dev.results[1].stat.exists
+    - __nfsroot_versions_dev.results[2].stat.exists
+
+- name: Refuse a deploy without the free space for two trees
+  ansible.builtin.assert:
+    that: __nfsroot_versions_free_gb | float >= nfsroot_versions_min_free_gb | float
+    fail_msg: >-
+      {{ nfsroot_base_dir }} has {{ __nfsroot_versions_free_gb }} GB free and a deploy
+      needs {{ nfsroot_versions_min_free_gb }} (nfsroot_versions_min_free_gb). Delete an
+      old version by hand: `nfsroot-generation list {{ nfsroot_base_dir }}`, then
+      `rm -rf {{ nfsroot_base_dir }}/versions/<id>` for one that is neither current nor
+      the one before it, once verify-pi.yml shows no board on it.
+    quiet: true
+  vars:
+    __nfsroot_versions_free_gb: >-
+      {{ ((__nfsroot_versions_df.stdout.split()[0] | int)
+          * (__nfsroot_versions_df.stdout.split()[1] | int) / 1e9) | round(1) }}
+  when: __nfsroot_versions_dev.results[0].stat.exists
+
+- name: Name the legacy root as an entry of versions/
+  ansible.builtin.file:
+    path: "{{ nfsroot_base_dir }}/{{ __nfsroot_versions_legacy_entry }}"
+    src: "{{ __nfsroot_versions_legacy_target }}"
+    state: link
+    # In --check versions/ was not made, so ../ does not resolve yet.
+    force: "{{ ansible_check_mode }}"
+  when:
+    - __nfsroot_versions_legacy_stat.stat.exists
+    - not __nfsroot_versions_legacy_entry_stat.stat.exists
+
+- name: Create the empty tree a fresh gateway's current names
+  ansible.builtin.file:
+    path: "{{ nfsroot_base_dir }}/empty/{{ item }}"
+    state: directory
+    owner: "{{ nfsroot_versions_root_uid }}"
+    group: "{{ nfsroot_versions_root_uid }}"
+    mode: "0755"
+  loop: [boot, root]
+  when:
+    - not __nfsroot_versions_legacy_stat.stat.exists
+    - not __nfsroot_versions_have['current'].exists
+
+# Only when absent: an existing `current` is nfsroot-generation's to change.
+- name: Create current, naming the legacy root or the empty tree
+  ansible.builtin.file:
+    path: "{{ nfsroot_base_dir }}/current"
+    src: >-
+      {{ ('versions/' ~ nfsroot_versions_legacy_name)
+         if __nfsroot_versions_legacy_stat.stat.exists else 'empty' }}
+    state: link
+    # In --check the target was not made above; a real run makes it first and
+    # must not link to nothing.
+    force: "{{ ansible_check_mode }}"
+  when: not __nfsroot_versions_have['current'].exists
