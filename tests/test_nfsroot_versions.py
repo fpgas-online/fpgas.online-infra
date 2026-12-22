@@ -310,9 +310,12 @@ def test_current_is_not_recreated_over_a_version(tmp_path, base):
     ok(play(tmp_path, "layout.yml", site_vars(base)))
     (base / "versions/20261223T000000Z-0123456789ab/boot").mkdir(parents=True)
     (base / "current").unlink()
+    (base / "work").rmdir()
+    (base / "versions/legacy-bookworm").unlink()
+    before = tree(base)
     failed(play(tmp_path, "layout.yml", site_vars(base)),
            "current is missing, but versions/ holds 20261223T000000Z-0123456789ab", "nfsroot-generation rollback")
-    assert not (base / "current").is_symlink()
+    assert tree(base) == before  # refused before any write
 
 
 def test_the_layout_refuses_a_legacy_root_outside_the_base(tmp_path, base):

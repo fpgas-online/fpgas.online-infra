@@ -134,6 +134,32 @@
     - not __nfsroot_versions_legacy_entry_stat.stat.exists
     - not __nfsroot_versions_legacy_marker.stat.exists
 
+- name: List versions/ before anything is written
+  ansible.builtin.find:
+    paths: "{{ nfsroot_base_dir }}/versions"
+    file_type: any
+    hidden: true
+  register: __nfsroot_versions_entries
+  when: not __nfsroot_versions_have['current'].exists
+
+# A missing `current` beside a published version means someone removed it:
+# naming the legacy root or the empty tree again would roll the fleet back.
+# Before the first write, so a refused run leaves nothing behind.
+- name: Refuse to recreate current when versions/ holds a version
+  ansible.builtin.fail:
+    msg: >-
+      {{ nfsroot_base_dir }}/current is missing, but versions/ holds
+      {{ __nfsroot_versions_versions | join(', ') }}. This step makes current only on a
+      site that has no version yet. Point it with
+      `nfsroot-generation rollback {{ nfsroot_base_dir }} <name>` (a published version).
+  vars:
+    __nfsroot_versions_versions: >-
+      {{ __nfsroot_versions_entries.files | map(attribute='path') | map('basename')
+         | reject('equalto', nfsroot_versions_legacy_name) | sort | list }}
+  when:
+    - not __nfsroot_versions_have['current'].exists
+    - __nfsroot_versions_versions | length > 0
+
 - name: Create the layout's directories
   ansible.builtin.file:
     path: "{{ nfsroot_base_dir }}/{{ item }}"
@@ -212,31 +238,6 @@
   when:
     - not __nfsroot_versions_legacy_stat.stat.exists
     - not __nfsroot_versions_have['current'].exists
-
-- name: List versions/ before creating current
-  ansible.builtin.find:
-    paths: "{{ nfsroot_base_dir }}/versions"
-    file_type: any
-    hidden: true
-  register: __nfsroot_versions_entries
-  when: not __nfsroot_versions_have['current'].exists
-
-# A missing `current` beside a published version means someone removed it:
-# naming the legacy root or the empty tree again would roll the fleet back.
-- name: Refuse to recreate current when versions/ holds a version
-  ansible.builtin.fail:
-    msg: >-
-      {{ nfsroot_base_dir }}/current is missing, but versions/ holds
-      {{ __nfsroot_versions_versions | join(', ') }}. This step makes current only on a
-      site that has no version yet. Point it with
-      `nfsroot-generation rollback {{ nfsroot_base_dir }} <name>` (a published version).
-  vars:
-    __nfsroot_versions_versions: >-
-      {{ __nfsroot_versions_entries.files | map(attribute='path') | map('basename')
-         | reject('equalto', nfsroot_versions_legacy_name) | sort | list }}
-  when:
-    - not __nfsroot_versions_have['current'].exists
-    - __nfsroot_versions_versions | length > 0
 
 # Only when absent: an existing `current` is nfsroot-generation's to change.
 - name: Create current, naming the legacy root or the empty tree
