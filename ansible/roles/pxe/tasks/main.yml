@@ -79,12 +79,16 @@
     label: "switch {{ item }}"
   when: switches is defined and setup_port is defined
 
+# On a versioned site the path is through `current`: creating it would write
+# into a published version or the legacy tree. Each version carries its own
+# (fixpi's setup-port.yml builds it in the deploy), and the layout step makes
+# empty/boot-setup for a fresh gateway (roles/nfsroot_versions, layout.yml).
 - name: Create the setup port's TFTP root
   ansible.builtin.file:
     path: "{{ setup_port_tftp_root }}"
     state: directory
     mode: "0755"
-  when: switches is defined and setup_port is defined
+  when: switches is defined and setup_port is defined and not nfsroot_versioned | bool
 
 - name: Create dnsmasq.d ports.conf (per-port hosts)
   ansible.builtin.template:

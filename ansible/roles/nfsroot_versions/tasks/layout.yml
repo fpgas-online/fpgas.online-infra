@@ -227,6 +227,11 @@
     - __nfsroot_versions_legacy_stat.stat.exists
     - not __nfsroot_versions_legacy_entry_stat.stat.exists
 
+# boot-setup on a site with a setup port: dnsmasq gives it to that port's
+# VLAN as its tftp-root, through current, and will not start without it. Also
+# while current names the empty tree, so a setup port named after the first
+# layout run gets its directory too (directories only; nothing is written in
+# a version or the legacy tree).
 - name: Create the empty tree a fresh gateway's current names
   ansible.builtin.file:
     path: "{{ nfsroot_base_dir }}/empty/{{ item }}"
@@ -234,10 +239,11 @@
     owner: "{{ nfsroot_versions_root_uid }}"
     group: "{{ nfsroot_versions_root_uid }}"
     mode: "0755"
-  loop: [boot, root]
-  when:
-    - not __nfsroot_versions_legacy_stat.stat.exists
-    - not __nfsroot_versions_have['current'].exists
+  loop: "{{ ['boot', 'root'] + (['boot-setup'] if setup_port is defined else []) }}"
+  when: >-
+    (not __nfsroot_versions_legacy_stat.stat.exists and not __nfsroot_versions_have['current'].exists)
+    or (__nfsroot_versions_have['current'].exists and __nfsroot_versions_have['current'].islnk
+        and __nfsroot_versions_have['current'].lnk_target == 'empty')
 
 # Only when absent: an existing `current` is nfsroot-generation's to change.
 - name: Create current, naming the legacy root or the empty tree

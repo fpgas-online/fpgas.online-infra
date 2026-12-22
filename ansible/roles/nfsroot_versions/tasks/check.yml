@@ -13,7 +13,8 @@
     __nfsroot_versions_required: >-
       {{ ['root/bin/bash', 'root/etc/os-release', 'boot/kernel8.img',
           'root/home/pi/.ssh/authorized_keys']
-         + (nfsroot_versions_key_files | map(attribute='path') | map('regex_replace', '^', 'root/') | list) }}
+         + (nfsroot_versions_key_files | map(attribute='path') | map('regex_replace', '^', 'root/') | list)
+         + (['boot-setup/cmdline.txt', 'boot-setup/cmdline-pi5.txt'] if setup_port is defined else []) }}
 
 - name: Refuse a tree without them
   ansible.builtin.assert:
@@ -58,13 +59,16 @@
     quiet: true
 
 # Each version's boot files name its own root, never `current` (the spec's
-# "Variables": nfsroot_mount_dir).
+# "Variables": nfsroot_mount_dir). The setup port's tree is derived from the
+# fleet's (fixpi's setup-port.yml) and must name it too ("The setup port's
+# boot tree").
 - name: Read the boot files that name the root
   ansible.builtin.slurp:
     path: "{{ __nfsroot_versions_build }}/{{ item }}"
   loop: >-
     {{ ['boot/cmdline.txt', 'boot/cmdline-pi5.txt', 'root/etc/fstab']
-       + (['boot/pxelinux.cfg/default-arm-sunxi'] if sunxi_boards is defined else []) }}
+       + (['boot/pxelinux.cfg/default-arm-sunxi'] if sunxi_boards is defined else [])
+       + (['boot-setup/cmdline.txt', 'boot-setup/cmdline-pi5.txt'] if setup_port is defined else []) }}
   register: __nfsroot_versions_boot_files
 
 - name: Refuse boot files that do not name this version

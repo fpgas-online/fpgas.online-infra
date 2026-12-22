@@ -239,6 +239,40 @@ def test_the_checks_refuse_a_tree_from_another_image(tmp_path, base):
     assert versions(base) == []
 
 
+def setup_tree(names: str) -> dict:
+    """Stand in for fixpi's setup-port.yml: the setup port's cmdline files
+    (setup_port_tree.py makes the directory itself)."""
+    return {"name": "Stand in for the setup port's tree", "block": [
+        {"ansible.builtin.file": {"path": "{{ __nfsroot_versions_build }}/boot-setup", "state": "directory",
+                                  "mode": "0755"}},
+        {"ansible.builtin.copy": {
+            "content": f"nfsroot=10.21.0.1:{names},nfsvers=3 fpgas.setup_port=1\n",
+            "dest": "{{ __nfsroot_versions_build }}/boot-setup/{{ item }}", "mode": "0644"},
+         "loop": ["cmdline.txt", "cmdline-pi5.txt"]}]}
+
+
+def test_a_site_with_a_setup_port_stores_its_tree_naming_the_version(tmp_path, base):
+    own = "{{ __nfsroot_versions_dest }}/root"
+    ok(chain(tmp_path, deploy_vars(base, setup_port=1), DIGEST_A, fixture(tmp_path / "image"),
+             before_store=[setup_tree(own)]))
+    (v,) = versions(base)
+    assert f"{v}/root" in (v / "boot-setup/cmdline.txt").read_text()
+
+
+@pytest.mark.parametrize("names", ["{{ __nfsroot_versions_dest }}/root {{ nfsroot_base_dir }}/current/root",
+                                   "{{ nfsroot_base_dir }}/bookworm/root"])
+def test_the_checks_refuse_a_setup_port_tree_that_does_not_name_the_version(tmp_path, base, names):
+    failed(chain(tmp_path, deploy_vars(base, setup_port=1), DIGEST_A, fixture(tmp_path / "image"),
+                 before_store=[setup_tree(names)]), "do not name", "boot-setup/cmdline.txt")
+    assert versions(base) == []
+
+
+def test_a_site_with_a_setup_port_refuses_a_version_without_its_tree(tmp_path, base):
+    failed(chain(tmp_path, deploy_vars(base, setup_port=1), DIGEST_A, fixture(tmp_path / "image")),
+           "has no boot-setup/cmdline.txt, boot-setup/cmdline-pi5.txt")
+    assert versions(base) == []
+
+
 def test_the_checks_refuse_boot_files_that_also_name_current(tmp_path, base):
     failed(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image"),
                  boot_names=f"{{{{ __nfsroot_versions_dest }}}}/root {base}/current/root"), "do not name")
@@ -361,8 +395,9 @@ def included_task_files() -> dict[str, str]:
 def test_the_deploy_s_tasks_never_name_the_served_tree():
     """The spec's static test: nothing the deploy runs writes through current,
     the served boot dir or a literal root path. The exceptions: netboot.yml's
-    /srv/tftp links (step 5 moves them to nfsroot_served_dir), and the role's
-    own read of current (store.yml) and of the legacy root (preflight.yml)."""
+    /srv/tftp links, which name the served tree on purpose (step 5), and the
+    role's own read of current (store.yml) and of the legacy root
+    (preflight.yml)."""
     files = included_task_files()
     assert "ansible/roles/fixpi/tasks/userconf.yml" in files and "ansible/roles/fixpi/tasks/sunxi.yml" in files
     bad = []
@@ -370,9 +405,16 @@ def test_the_deploy_s_tasks_never_name_the_served_tree():
         for n, line in enumerate(text.splitlines(), 1):
             code = line.split("#", 1)[0]
             for word in ["tftp_root", "nfsroot_served_dir", "/srv/nfs", "/srv/tftp"]:
-                if word in code and not (path.endswith("fixpi/tasks/netboot.yml") and word == "/srv/tftp"):
+                if word in code and not (path.endswith("fixpi/tasks/netboot.yml") and netboot_link_line(word, code)):
                     bad.append(f"{path}:{n}: {line.strip()}")
     assert bad == []
+
+
+def netboot_link_line(word: str, code: str) -> bool:
+    """netboot.yml's /srv/tftp lines, and the links' sources, which name the
+    served tree. tftp_root and setup_port_tftp_root stay forbidden there too."""
+    return word == "/srv/tftp" or (word == "nfsroot_served_dir" and code.strip().startswith(
+        'src: "{{ nfsroot_served_dir }}/boot'))
 
 
 def test_the_private_keys_are_never_logged():

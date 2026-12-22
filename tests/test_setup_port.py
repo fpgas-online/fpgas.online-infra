@@ -185,7 +185,9 @@ def test_welland_names_its_setup_port_and_the_tree_path_is_shared():
     welland = (REPO / "ansible/inventory/host_vars/fpgas.online.yml").read_text().splitlines()
     assert [line for line in welland if line.startswith("setup_port:")] == ["setup_port: 1"]
     srv = yaml.safe_load((REPO / "ansible/inventory/group_vars/all/srv.yml").read_text())
-    assert srv["setup_port_tftp_root"] == "{{ nfs_root }}/boot-setup"
+    # The served path: nfs_root's own outside a deploy, and through current on a
+    # versioned site (the nfsroot versions spec, "The setup port's boot tree").
+    assert srv["setup_port_tftp_root"] == "{{ nfsroot_served_dir }}/boot-setup"
 
 
 def test_the_vm_test_builds_a_setup_tree_and_its_pi_boots_the_fleets():
