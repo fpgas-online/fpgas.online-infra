@@ -83,13 +83,20 @@ def test_a_versioned_site_keeps_the_legacy_lines_while_the_tree_exists(tmp_path,
 
 
 @pytest.mark.parametrize("make", ["file", "link"])
-def test_a_legacy_name_that_is_not_a_directory_is_not_exported(tmp_path, base, make):
+def test_a_legacy_name_that_is_not_a_directory_is_refused(tmp_path, base, make):
+    """Not dropped: a dropped line would be withdrawn from the boards that mounted it."""
     (base / "bookworm").mkdir()
     (base / "bookworm/root").mkdir()
     if make == "file":
         (base / "bookworm/boot").write_text("")
     else:
         (base / "bookworm/boot").symlink_to(base / "bookworm/root")
+    with pytest.raises(AssertionError, match="exists but is not a directory"):
+        exports(tmp_path, **versioned(base))
+
+
+def test_a_legacy_tree_half_removed_by_hand_keeps_the_line_that_exists(tmp_path, base):
+    (base / "bookworm/root").mkdir(parents=True)
     assert exports(tmp_path, **versioned(base)) == [f"{base}/versions {OPTS}", f"{base}/bookworm/root {OPTS}"]
 
 

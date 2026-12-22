@@ -19,6 +19,24 @@
   register: nfs_legacy_stat
   when: nfsroot_versioned | bool
 
+# A legacy boot or root that exists but is not a directory (a link, a file)
+# would otherwise just lose its line, and `exportfs -r` would withdraw it from
+# every board that mounted it.
+- name: Refuse a legacy boot or root that is not a directory
+  ansible.builtin.assert:
+    that: __nfs_not_dirs | length == 0
+    fail_msg: >-
+      {{ __nfs_not_dirs | join(' and ') }} exists but is not a directory: the
+      legacy root's export lines name real directories, and boards booted from
+      them would go stale if the line were dropped. Put the directory back.
+    quiet: true
+  vars:
+    __nfs_not_dirs: >-
+      {{ nfs_legacy_stat.results | default([]) | selectattr('stat', 'defined')
+         | selectattr('stat.exists') | rejectattr('stat.isdir')
+         | map(attribute='stat.path') | list }}
+  when: nfsroot_versioned | bool
+
 - name: Choose the directories to export
   ansible.builtin.set_fact:
     nfs_export_dirs: >-
