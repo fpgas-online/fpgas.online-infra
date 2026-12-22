@@ -269,6 +269,24 @@ def test_a_fresh_gateway_with_a_setup_port_gets_its_empty_tftp_root_too(tmp_path
     assert (base / "current/boot-setup").is_dir()
 
 
+def test_a_setup_port_named_while_current_is_empty_gets_its_tftp_root(tmp_path, base):
+    """Review of PR 440, finding 2: the first layout run had no setup port."""
+    ok(play(tmp_path, "layout.yml", site_vars(base)))
+    assert not (base / "empty/boot-setup").exists()
+    ok(play(tmp_path, "layout.yml", site_vars(base, setup_port=1)))
+    assert (base / "current/boot-setup").is_dir()
+
+
+def test_the_empty_tree_is_left_alone_once_current_names_a_version(tmp_path, base):
+    ok(play(tmp_path, "layout.yml", site_vars(base)))
+    (base / "versions/v1/boot").mkdir(parents=True)
+    (base / "current").unlink()
+    (base / "current").symlink_to("versions/v1")
+    before = tree(base)
+    assert changed(ok(play(tmp_path, "layout.yml", site_vars(base, setup_port=1)))) == 0
+    assert tree(base) == before
+
+
 def test_a_site_with_the_in_place_tree_gets_it_as_an_entry(tmp_path, base):
     legacy(base)
     ok(play(tmp_path, "layout.yml", site_vars(base)))

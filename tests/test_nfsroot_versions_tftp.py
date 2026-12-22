@@ -154,6 +154,8 @@ def test_a_versioned_site_never_creates_the_setup_port_s_tftp_root_through_curre
 
 SUNXI = ("Read the sunxi PXE config",
          "Resolve the tree current names, for the sunxi PXE config",
+         "Resolve the base, for the sunxi PXE config",
+         "Assert current names a tree under the base",
          "Assert sunxi PXE config names the default DTB and the NFS root")
 
 
@@ -179,7 +181,7 @@ def test_a_versioned_site_expects_the_version_current_names(tmp_path, base):
     version = base / "versions/20261223T000000Z-0123456789ab"
     version.mkdir(parents=True)
     (base / "current").symlink_to(f"versions/{version.name}")
-    v = {"nfsroot_versioned": True, "nfs_root": str(base / "current")}
+    v = {"nfsroot_versioned": True, "nfs_root": str(base / "current"), "nfsroot_base_dir": str(base)}
     ok(sunxi(tmp_path, base / "current", f"{version}/root", **v))
     failed(sunxi(tmp_path, base / "current", f"{base}/current/root", **v), "does not point at", f"{version}/root")
 
@@ -191,6 +193,25 @@ def test_a_versioned_site_serving_the_legacy_tree_expects_the_legacy_root(tmp_pa
     (base / "versions").mkdir()
     (base / "versions/legacy-bookworm").symlink_to("../bookworm")
     (base / "current").symlink_to("versions/legacy-bookworm")
-    v = {"nfsroot_versioned": True, "nfs_root": str(base / "current")}
+    v = {"nfsroot_versioned": True, "nfs_root": str(base / "current"), "nfsroot_base_dir": str(base)}
     ok(sunxi(tmp_path, base / "current", f"{base}/bookworm/root", **v))
     failed(sunxi(tmp_path, base / "current", f"{base}/versions/legacy-bookworm/root", **v), "does not point at")
+
+
+def test_a_base_reached_through_a_link_expects_the_path_the_config_names(tmp_path):
+    """The config names <base>/versions/<id>/root as written, not the base's
+    real path (review of PR 440, finding 1)."""
+    real = tmp_path / "data/rpi"
+    version = real / "versions/20261223T000000Z-0123456789ab"
+    version.mkdir(parents=True)
+    (real / "current").symlink_to(f"versions/{version.name}")
+    base = tmp_path / "srv"
+    base.symlink_to(real)
+    v = {"nfsroot_versioned": True, "nfs_root": str(base / "current"), "nfsroot_base_dir": str(base)}
+    ok(sunxi(tmp_path, base / "current", f"{base}/versions/{version.name}/root", **v))
+
+
+def test_a_current_that_is_not_a_link_fails_loud(tmp_path, base):
+    (base / "current/boot").mkdir(parents=True)
+    v = {"nfsroot_versioned": True, "nfs_root": str(base / "current"), "nfsroot_base_dir": str(base)}
+    failed(sunxi(tmp_path, base / "current", f"{base}/current/root", **v), "is not a link to a tree under")

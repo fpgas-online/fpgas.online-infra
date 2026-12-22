@@ -78,13 +78,31 @@
 # On a versioned site the config names its own version's root, never
 # current: the root of the tree current resolves to (versions/<id>, or the
 # legacy tree that versions/legacy-bookworm names). stat's lnk_source is that
-# fully resolved path.
+# path fully resolved, so it is written back under nfsroot_base_dir as the
+# config names it, in case the base itself is reached through a link.
 - name: Resolve the tree current names, for the sunxi PXE config
   ansible.builtin.stat:
     path: "{{ nfs_root }}"
     follow: false
     get_checksum: false
   register: fixpi_verify_served_tree
+  when: sunxi_boards is defined and nfsroot_versioned | bool
+
+- name: Resolve the base, for the sunxi PXE config
+  ansible.builtin.command: realpath -e -- "{{ nfsroot_base_dir }}"
+  changed_when: false
+  register: fixpi_verify_real_base
+  when: sunxi_boards is defined and nfsroot_versioned | bool
+
+- name: Assert current names a tree under the base
+  ansible.builtin.assert:
+    that:
+      - fixpi_verify_served_tree.stat.islnk | default(false)
+      - fixpi_verify_served_tree.stat.lnk_source.startswith(fixpi_verify_real_base.stdout ~ '/')
+    fail_msg: >-
+      {{ nfs_root }} is not a link to a tree under {{ nfsroot_base_dir }}
+      ({{ fixpi_verify_served_tree.stat.lnk_source | default('not a link') }}).
+    quiet: true
   when: sunxi_boards is defined and nfsroot_versioned | bool
 
 - name: Assert sunxi PXE config names the default DTB and the NFS root
@@ -95,7 +113,9 @@
     fail_msg: "{{ tftp_root }}/pxelinux.cfg/default-arm-sunxi does not point at {{ sunxi_default_dtb }} / {{ fixpi_verify_root }}"
   vars:
     fixpi_verify_root: >-
-      {{ (fixpi_verify_served_tree.stat.lnk_source if nfsroot_versioned | bool else nfs_root) ~ '/root' }}
+      {{ ((nfsroot_base_dir
+           ~ fixpi_verify_served_tree.stat.lnk_source[fixpi_verify_real_base.stdout | length:])
+          if nfsroot_versioned | bool else nfs_root) ~ '/root' }}
   when: sunxi_boards is defined
 
 # Every image carries the armmp kernel (fixpi/sunxi-image.yml, CI build),
