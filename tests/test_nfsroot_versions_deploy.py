@@ -19,28 +19,35 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.test_nfsroot_versions import REPO, failed, legacy, ok, site_vars, tree
+from tests.test_nfsroot_versions import REPO, failed, legacy, ok, play, site_vars, tree
 
 ROLE = REPO / "ansible/roles/nfsroot_versions"
 KEY_FILES = yaml.safe_load((ROLE / "vars/main.yml").read_text())["nfsroot_versions_key_files"]
 DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
-HOST_KEY_PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGVyaWNhIHRlc3Qga2V5IG9ubHkgbm90IHJlYWwgYXQgYWxs test"
+HOST_KEY_PUBS = {t: f"ssh-{t} AAAAtest{t}key test" for t in ["rsa", "ecdsa", "ed25519"]}
 
 
 def keys() -> dict:
     """Throwaway key values: only their bytes and modes matter here."""
     out = {k["var"]: f"TEST {k['var']}\n" for k in KEY_FILES}
-    out["nfsroot_ssh_host_ed25519_key_pub"] = HOST_KEY_PUB
+    out |= {f"nfsroot_ssh_host_{t}_key_pub": v for t, v in HOST_KEY_PUBS.items()}
     return out
 
 
+def legacy_host_keys(old: Path, **override: str) -> None:
+    """The in-place tree's public host keys: the inventory's, but for override."""
+    (old / "root/etc/ssh").mkdir(parents=True, exist_ok=True)
+    for t, v in HOST_KEY_PUBS.items():
+        (old / f"root/etc/ssh/ssh_host_{t}_key.pub").write_text(override.get(t, v.rsplit(" ", 1)[0] + " root@tweed") + "\n")
+
+
 def deploy_vars(base: Path, **more) -> dict:
-    return site_vars(base, **keys(),
-                     nfsroot_versions_pi_uid=os.getuid(),
-                     nfsroot_versions_root_gid=os.getgid(),
-                     nfsroot_versions_pi_gid=os.getgid(),
-                     **more)
+    return site_vars(base, **{**keys(),
+                              "nfsroot_versions_pi_uid": os.getuid(),
+                              "nfsroot_versions_root_gid": os.getgid(),
+                              "nfsroot_versions_pi_gid": os.getgid(),
+                              **more})
 
 
 def role(tasks_from: str) -> dict:
@@ -75,7 +82,7 @@ def chain(tmp_path: Path, variables: dict, digest: str, tree_from: Path, boot_na
     copied in where img's extract.yml and fixpi run."""
     inv = tmp_path / "hosts"
     inv.write_text(f"[nbp]\nserver ansible_connection=local ansible_python_interpreter={sys.executable}\n")
-    names = boot_names or "{{ __nfsroot_versions_dest }}/root"
+    names = boot_names or "{{ __nfsroot_versions_dest }}/boot {{ __nfsroot_versions_dest }}/root"
     build = [
         role("prepare.yml"),
         {"name": "Stand in for img's extraction", "ansible.builtin.command": {
@@ -177,8 +184,7 @@ def test_the_keys_are_the_inventory_s_with_their_modes(tmp_path, base):
 def test_the_first_version_on_a_site_with_the_in_place_tree_shares_its_files(tmp_path, base):
     old = legacy(base)
     fixture(old)
-    (old / "root/etc/ssh").mkdir(parents=True, exist_ok=True)
-    (old / "root/etc/ssh/ssh_host_ed25519_key.pub").write_text(HOST_KEY_PUB.rsplit(" ", 1)[0] + " other-comment\n")
+    legacy_host_keys(old)
     (old / "root/etc/nfsroot-watchdog").chmod(0o755)
     out = ok(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image")))
     [v] = versions(base)
@@ -233,6 +239,12 @@ def test_the_checks_refuse_a_tree_from_another_image(tmp_path, base):
     assert versions(base) == []
 
 
+def test_the_checks_refuse_boot_files_that_also_name_current(tmp_path, base):
+    failed(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image"),
+                 boot_names=f"{{{{ __nfsroot_versions_dest }}}}/root {base}/current/root"), "do not name")
+    assert versions(base) == []
+
+
 def test_a_digest_that_cannot_name_a_version_is_refused(tmp_path, base):
     failed(chain(tmp_path, deploy_vars(base), "sha256:XYZ", fixture(tmp_path / "image")), "not sha256:<64 hex>")
 
@@ -247,11 +259,39 @@ def test_a_missing_key_is_refused_before_anything_is_written(tmp_path, base):
 
 
 def test_a_host_key_that_differs_from_the_in_place_tree_s_is_refused(tmp_path, base):
-    old = legacy(base)
-    (old / "root/etc/ssh").mkdir(parents=True)
-    (old / "root/etc/ssh/ssh_host_ed25519_key.pub").write_text("ssh-ed25519 AAAAotherkey root@tweed\n")
-    failed(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image")), "capture them")
+    legacy_host_keys(legacy(base), ecdsa="ssh-ecdsa AAAAotherkey root@tweed")
+    failed(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image")),
+           "nfsroot_ssh_host_ecdsa_key_pub is not the host key", "capture them")
     assert not (base / "work.lock").exists()
+
+
+def test_an_in_place_tree_without_its_host_keys_is_refused(tmp_path, base):
+    """Not a silent skip: the boards' pinned keys could not be compared."""
+    legacy(base)
+    failed(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image")), "ssh_host_rsa_key.pub")
+    assert not (base / "work.lock").exists() and versions(base) == []
+
+
+def test_an_empty_key_is_refused(tmp_path, base):
+    out = failed(chain(tmp_path, deploy_vars(base, vault_nfsroot_root_id_ssh_rsa="  \n"), DIGEST_A,
+                       fixture(tmp_path / "image")), "vault_nfsroot_root_id_ssh_rsa", "or defines it empty")
+    assert "TEST vault" not in out
+    assert not (base / "work.lock").exists()
+
+
+def test_a_lock_that_cannot_be_made_says_why(tmp_path):
+    """Only an existing work.lock is "another run": any other mkdir failure is itself."""
+    out = failed(play(tmp_path, "lock.yml", site_vars(tmp_path / "no-such-base")), "No such file or directory")
+    assert "another site.yml" not in out
+
+
+def test_a_name_taken_during_the_build_is_refused(tmp_path, base):
+    squat = {"name": "Stand in for a version that appears during the build", "ansible.builtin.file": {
+        "path": "{{ __nfsroot_versions_dest }}", "state": "directory", "mode": "0755"}}
+    failed(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image"), before_store=[squat]),
+           "appeared during the build")
+    [v] = versions(base)
+    assert list(v.iterdir()) == []
 
 
 @pytest.mark.parametrize("bump", ["never", "always"])
