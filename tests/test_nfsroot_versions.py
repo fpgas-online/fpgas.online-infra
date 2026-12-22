@@ -182,7 +182,9 @@ def test_inside_a_versioned_deploy_the_build_paths_are_the_tree_being_built(tmp_
     v = render(tmp_path, nfsroot_versioned=True, switches=[{"name": "sw1"}], nfs_root=work)
     assert v["nfsroot_boot_build_dir"] == work + "/boot"
     assert v["nfsroot_setup_build_dir"] == work + "/boot-setup"
-    assert v["tftp_root"] == "/srv/nfs/rpi/current/boot"  # dnsmasq still serves current
+    # dnsmasq still serves current, the fleet's tree and the setup port's
+    assert v["tftp_root"] == "/srv/nfs/rpi/current/boot"
+    assert v["setup_port_tftp_root"] == "/srv/nfs/rpi/current/boot-setup"
 
 
 def test_outside_the_deploy_a_versioned_site_has_no_mount_dir(tmp_path):
@@ -208,6 +210,7 @@ def test_with_the_flag_on_everything_goes_through_current(tmp_path):
     assert v["nfsroot_served_dir"] == "/srv/nfs/rpi/current"
     assert v["nfs_root"] == "/srv/nfs/rpi/current"
     assert v["tftp_root"] == "/srv/nfs/rpi/current/boot"
+    assert v["setup_port_tftp_root"] == "/srv/nfs/rpi/current/boot-setup"
 
 
 # --- the guard -----------------------------------------------------------------
@@ -254,6 +257,16 @@ def test_a_fresh_gateway_gets_current_naming_the_empty_tree(tmp_path, base):
     }
     assert (base / "current/boot").is_dir()  # dnsmasq can open its TFTP root
     assert changed(ok(play(tmp_path, "layout.yml", site_vars(base)))) == 0
+
+
+def test_a_fresh_gateway_with_a_setup_port_gets_its_empty_tftp_root_too(tmp_path, base):
+    """dnsmasq gives current/boot-setup to the setup port's VLAN, and does not
+    start if it cannot open a TFTP root."""
+    ok(play(tmp_path, "layout.yml", site_vars(base, setup_port=1)))
+    t = tree(base)
+    assert t["empty/boot-setup"] == "dir"
+    assert {k for k in t if k.startswith("empty/")} == {"empty/boot", "empty/root", "empty/boot-setup"}
+    assert (base / "current/boot-setup").is_dir()
 
 
 def test_a_site_with_the_in_place_tree_gets_it_as_an_entry(tmp_path, base):
