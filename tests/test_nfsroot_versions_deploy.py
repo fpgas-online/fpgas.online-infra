@@ -504,11 +504,15 @@ def test_site_yml_runs_deploy_yml_on_a_versioned_site_and_the_single_root_chain_
                      {"name": "nfsroot_generation", "tasks_from": "begin.yml"},
                      {"name": "img"}, {"name": "apt_cache", "tasks_from": "nfsroot.yml"}, {"name": "fixpi"},
                      {"name": "nfsroot_generation"}]
-    # Nothing else runs the deploy but site.yml and (from step 8) the VM test.
-    users = [f for f in [*REPO.glob("ansible/**/*.yml"), *REPO.glob("tests/vm/**/*")]
-             if f.is_file() and ROLE not in f.parents
-             and re.search(r"tasks_from:\s*deploy\.yml", f.read_text(errors="replace"))]
-    assert users == [REPO / "ansible/site.yml"]
+    # Nothing else runs the deploy but site.yml and the VM test's second version, which never publishes.
+    users = sorted(f for f in [*REPO.glob("ansible/**/*.yml"), *REPO.glob("tests/vm/**/*")]
+                   if f.is_file() and ROLE not in f.parents
+                   and re.search(r"tasks_from:\s*deploy\.yml", f.read_text(errors="replace")))
+    assert users == [REPO / "ansible/site.yml", REPO / "tests/vm/nfsroot_version_b.yml"]
+    [b_play] = yaml.safe_load((REPO / "tests/vm/nfsroot_version_b.yml").read_text())
+    [b_task] = b_play["tasks"]
+    assert b_task["ansible.builtin.include_role"] == {"name": "nfsroot_versions", "tasks_from": "deploy.yml"}
+    assert b_task["vars"] == {"nfsroot_versions_publish": False}
 
 
 def included_task_files() -> dict[str, str]:

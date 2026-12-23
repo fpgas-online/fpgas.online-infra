@@ -24,7 +24,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import apt_cache_check, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
+from tests.vm import apt_cache_check, nfsroot_versions_vm, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
 from tests.vm.network import proxy_jump_string
 from tests.vm.shared_session import shared_session_fault
 from tests.vm.ssh_auth import openssh_password_attempt, probe
@@ -49,6 +49,8 @@ ANSIBLE_DIR = REPO_ROOT / "ansible"
 TEST_INVENTORY = REPO_ROOT / "tests" / "inventory" / "test-hosts"
 # The dry run of roles/server_user ahead of site.yml (see the playbook).
 SERVER_USER_CHECK = Path(__file__).parent / "server_user_check.yml"
+# The second version of the versioned Pi NFS root, built and not published (see the playbook).
+NFSROOT_VERSION_B = Path(__file__).parent / "nfsroot_version_b.yml"
 
 SSH_PORT = 2222
 # The runner's port QEMU forwards to the gateway's per-board ssh port of switch 1 port 1 (tests/vm/uplink_rule.py).
@@ -614,6 +616,27 @@ def check_cert_renewal(server: VMManager, key_path: Path) -> bool:
     return True
 
 
+def inventory_versioned() -> bool:
+    """Whether the test inventory turns the versioned Pi NFS root on (nfsroot_versioned in test-vm.yml)."""
+    return yaml.safe_load((TEST_INVENTORY.parent / "host_vars/test-vm.yml").read_text()).get("nfsroot_versioned") is True
+
+
+def server_side(args, server: VMManager, log_path: Path, version_b_log: Path) -> bool:
+    """The server's half of the Pi phase, in the background: verify-server.yml, then (with the versioned NFS root)
+    version B built by tests/vm/nfsroot_version_b.yml. B comes after verify-server, which so never sees work/ or
+    work.lock. The playbook's output goes to version_b_log, printed by main()."""
+    ok = verify_server(args, server, log_path)
+    if args.inventory == "production" or not inventory_versioned():
+        return ok
+    started = time.monotonic()
+    rc = run_ansible(NFSROOT_VERSION_B, server.ansible_inventory, "test-vm", server.ansible_extra,
+                     log_path=version_b_log)
+    print(f"[server] version B built in {time.monotonic() - started:.0f} s (rc={rc})")
+    if rc != 0:
+        print(f"ERROR: {NFSROOT_VERSION_B.name} failed with exit code {rc}")
+    return ok and rc == 0
+
+
 def verify_server(args, server: VMManager, log_path: Path | None = None) -> bool:
     """Run verify-server.yml against the converged server VM."""
     rc = run_ansible("verify-server.yml", server.ansible_inventory, "test-vm", server.ansible_extra,
@@ -910,10 +933,43 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
     # A second boot of the same root, nothing changed between (fpgas.online-infra #271; decided 14 Oct 2026): the
     # root is read-only NFS under a tmpfs overlay (overlayroot=tmpfs), so anything a first boot wrote is gone.
     # verify-pi passing again proves no check rested on a write into the overlay.
+    # The versioned NFS root (tests/vm/nfsroot_versions_vm.py; the spec's "In the VM CI"): version B, built by
+    # the server's thread after verify-server, is published while the Pi runs A; the Pi reads through its root
+    # without ESTALE and its watchdog schedules a reboot. The second boot below then boots B.
+    on_server = lambda cmd: server_run(server, key_path, cmd, timeout=300)  # noqa: E731
+    versioned = args.inventory != "production" and inventory_versioned()
+    versions = None
+    if rc == 0 and versioned:
+        server_quiet()
+        try:
+            versions = nfsroot_versions_vm.a_and_b(nfsroot_versions_vm.listing(on_server))
+            nfsroot_versions_vm.publish(on_server, versions[1])
+        except AssertionError as e:
+            print(f"ERROR: {e}")
+            rc = 1
+        if rc == 0 and not nfsroot_versions_vm.pi_after_publish(pi_shell(pi, pi_host, key_path, proxy), *versions):
+            rc = 1
+    reset_at = pi.serial_log.stat().st_size if pi.serial_log.exists() else 0
     if rc == 0 and not second_boot(pi, first_boot, pi_host, key_path, proxy):
         rc = 1
+    # After the reset: the kernel mounted B's root, and current, every marker and TFTP's cmdline name B.
+    if rc == 0 and versions:
+        log = pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else ""
+        if not (nfsroot_versions_vm.booted_version(log, reset_at, versions[1])
+                and nfsroot_versions_vm.server_names(on_server, versions[1], VLAN)):
+            rc = 1
     if rc == 0:
         rc = run_ansible("verify-pi.yml", inventory, "test-pi")
+    # verify-pi has passed on B: roll back to A. The server names A again; the Pi is not rebooted again (it would
+    # reboot into A by itself, its marker naming A).
+    if rc == 0 and versions:
+        try:
+            nfsroot_versions_vm.publish(on_server, versions[0], rollback=True)
+        except AssertionError as e:
+            print(f"ERROR: {e}")
+            rc = 1
+        if rc == 0 and not nfsroot_versions_vm.server_names(on_server, versions[0], VLAN):
+            rc = 1
     if rc != 0:
         print(f"ERROR: verify-pi.yml failed with exit code {rc}")
         print("[server] network view of the Pi at failure:\n"
@@ -1027,11 +1083,15 @@ def main():
                 sys.exit(1)
             server_log = workdir / "verify-server.log"
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                server_ok = pool.submit(verify_server, args, server, server_log)
+                server_ok = pool.submit(server_side, args, server, server_log, workdir / "nfsroot-version-b.log")
                 pi_ok = phase_pi(args, workdir, server, pi, server_quiet=server_ok.result)
                 server_passed = server_ok.result()
             print(f"\n{'=' * 60}\nverify-server.yml output (ran alongside the Pi phase)\n{'=' * 60}")
             print(server_log.read_text(errors="replace"))
+            version_b_log = workdir / "nfsroot-version-b.log"
+            if version_b_log.exists():
+                print(f"\n{'=' * 60}\n{NFSROOT_VERSION_B.name} output (version B, after verify-server)\n{'=' * 60}")
+                print(version_b_log.read_text(errors="replace"))
             print(f"\nSERVER PHASE {'PASSED' if server_passed else 'FAILED'}")
             print(f"PI PHASE {'PASSED' if pi_ok else 'FAILED'}")
             if not (server_passed and pi_ok):
