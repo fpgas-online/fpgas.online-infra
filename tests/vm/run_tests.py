@@ -187,6 +187,25 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     return who == "pi" and fault is None
 
 
+def pi_password_run(host: str, password: str, key_path: Path, proxy_jump: str, cmd: str) -> str:
+    """Open a NEW login to the Pi as `pi` with the shared password (as pi_password_login_works does, through the
+    server) and run cmd; return "rc=N\n" + stdout + stderr. A refused password is rc=255 with paramiko's error."""
+    sock = open_proxied_socket(proxy_jump, key_path, host, 22)
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        client.connect(host, port=22, username="pi", password=password, look_for_keys=False, allow_agent=False,
+                       timeout=5, auth_timeout=10, sock=sock)
+    except (paramiko.SSHException, OSError) as exc:  # AuthenticationException is an SSHException
+        client.close()
+        return f"rc=255\npassword login failed: {type(exc).__name__}: {exc}\n"
+    try:
+        rc, out, err = run_command(client, cmd, 120)
+        return f"rc={rc}\n{out}{err}"
+    finally:
+        client.close()
+
+
 def run_ansible(playbook: str | Path, inventory: Path, limit: str, extra_args: list[str] | None = None,
                 log_path: Path | None = None) -> int:
     """Run an ansible-playbook command and return exit code.
@@ -773,6 +792,10 @@ def versioned_boots(pi: VMManager, boot: str, host: str, key_path: Path, proxy: 
         return 1
     if not nfsroot_versions_vm.pi_after_publish(pi_shell(pi, host, key_path, proxy), a, b):
         return 1
+    if not nfsroot_versions_vm.new_logins(
+            lambda cmd: pi_password_run(host, pi_password_from_inventory(), key_path, proxy, cmd),
+            on_server, host, b):
+        return 1
     if second_boot(pi, boot, host, key_path, proxy, label=f"boot of version {b}") is None:
         return 1
     if not (nfsroot_versions_vm.booted_version(pi_shell(pi, host, key_path, proxy), b)
@@ -978,7 +1001,7 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
         rc = versioned_boots(pi, second, pi_host, key_path, proxy, inventory,
                              lambda cmd: server_run(server, key_path, cmd, timeout=300), server_quiet)
     if rc != 0:
-        print(f"ERROR: verify-pi.yml failed with exit code {rc}")
+        print(f"ERROR: the Pi phase failed (rc {rc}): the first ERROR above says at which step")
         print("[server] network view of the Pi at failure:\n"
               + server_run(server, key_path, SERVER_NET_DIAG))
         text = pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else ""

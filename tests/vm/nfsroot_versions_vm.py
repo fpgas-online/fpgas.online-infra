@@ -97,6 +97,39 @@ def pi_after_publish(pi: Run, a: str, b: str) -> bool:
     return not problems
 
 
+# The command each new login runs: the file whose ESTALE broke ssh in September, then who it is.
+LOGIN_COMMAND = "cat /home/pi/.ssh/authorized_keys > /dev/null && id -un"
+
+
+def gateway_key_login_command(host: str) -> str:
+    """A new key login from the gateway, as verify-pi's "The gateway jump account reaches this Pi with its own key"
+    makes it: the jump account (roles/jump, `pi` on the gateway) runs ssh with its own key; BatchMode, so a refused
+    key fails instead of asking for the password."""
+    inner = f"ssh -o BatchMode=yes -o ConnectTimeout=60 pi@{host} {shlex.quote(LOGIN_COMMAND)}"
+    return f"sudo su - pi -c {shlex.quote(inner)}"
+
+
+def new_logins(by_password: Run, gateway: Run, host: str, b: str) -> bool:
+    """The spec's promise (amendment, 23 Dec 2026): after publishing B, two NEW logins to the Pi, still on A, work:
+    one by the pi password, the way a visitor logs in, and one by the gateway's key. Each must print `pi` and nothing
+    may answer ESTALE. by_password(cmd) opens a fresh password login and runs cmd; gateway(cmd) runs cmd on the gateway."""
+    ok = True
+    for how, out in (("by the pi password", by_password(LOGIN_COMMAND)),
+                     ("by the gateway's key", gateway(gateway_key_login_command(host)))):
+        print(f"[pi] new login {how} after publishing {b}:\n{out}")
+        problems = []
+        if rc_of(out) != 0:
+            problems.append("the command failed")
+        if STALE in out:
+            problems.append(f"a read answered ESTALE ({STALE})")
+        if not re.search(r"^pi$", body(out), re.M):
+            problems.append("it did not log in as pi")
+        for problem in problems:
+            print(f"ERROR: a new login {how} after publishing {b}: {problem}")
+        ok = ok and not problems
+    return ok
+
+
 # What the Pi's kernel was booted with, and where its root came from: the kernel's own record, read after the
 # reset (the serial console does not carry the command line; U-Boot's log does, but that is what was handed over,
 # not what booted).

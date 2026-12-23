@@ -72,6 +72,31 @@ def test_the_pi_after_publish_fails_on_each_fault(out):
     assert not v.pi_after_publish(lambda cmd: out, A, B)
 
 
+def test_the_gateway_login_is_the_jump_accounts_key_hop():
+    cmd = v.gateway_key_login_command("10.21.1.1")
+    assert cmd.startswith("sudo su - pi -c ")
+    assert "BatchMode=yes" in cmd and "pi@10.21.1.1" in cmd and "authorized_keys" in cmd
+
+
+def test_both_new_logins_pass():
+    seen = []
+    def gateway(cmd):
+        seen.append(cmd)
+        return "rc=0\npi\n"
+    assert v.new_logins(lambda cmd: "rc=0\npi\n", gateway, "10.21.1.1", B)
+    assert seen == [v.gateway_key_login_command("10.21.1.1")]
+
+
+@pytest.mark.parametrize("password_out, gateway_out", [
+    ("rc=255\npassword login failed: AuthenticationException: Authentication failed.\n", "rc=0\npi\n"),
+    ("rc=0\npi\n", "rc=255\nPermission denied (publickey).\n"),
+    ("rc=1\ncat: /home/pi/.ssh/authorized_keys: Stale file handle\n", "rc=0\npi\n"),
+    ("rc=0\npi\n", "rc=0\nansible\n"),
+])
+def test_the_new_logins_fail_on_each_fault(password_out, gateway_out):
+    assert not v.new_logins(lambda cmd: password_out, lambda cmd: gateway_out, "10.21.1.1", B)
+
+
 def booted(version, mounted=None):
     """PI_BOOTED's output on a Pi booted with `version` and its lower layer mounted from `mounted`."""
     return (f"rc=0\nconsole=ttyAMA0 root=/dev/nfs nfsroot=10.21.0.1:/srv/nfs/rpi/versions/{version}/root,nfsvers=3,tcp ro\n"
