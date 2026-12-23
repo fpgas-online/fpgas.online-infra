@@ -732,10 +732,11 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
     return run
 
 
-def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str, timeout: int = 1200) -> bool:
+def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str, timeout: int = 1200,
+                label: str = "second boot") -> str | None:
     """Hard-reset the virtual Pi (QMP system_reset, as a PoE cycle does) and wait until it answers ssh with a boot
-    id other than `first`. The firmware netboots the same root again."""
-    print(f"[pi] second boot: resetting the Pi (boot {first})")
+    id other than `first`; return that boot id, or None. The firmware netboots whatever the server serves."""
+    print(f"[pi] {label}: resetting the Pi (boot {first})")
     pi.monitor.command("system_reset")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -751,11 +752,42 @@ def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str
         finally:
             ssh.close()
         if now and now != first:
-            print(f"[pi] second boot: up as boot {now}")
-            return True
-    print(f"ERROR: the Pi did not come back with a new boot id within {timeout} s of the reset")
+            print(f"[pi] {label}: up as boot {now}")
+            return now
+    print(f"ERROR: {label}: the Pi did not come back with a new boot id within {timeout} s of the reset")
     dump_pi_serial_logs(pi)
-    return False
+    return None
+
+
+def versioned_boots(pi: VMManager, boot: str, host: str, key_path: Path, proxy: str, inventory: Path,
+                    on_server: Callable[[str], str], server_quiet: Callable[[], object]) -> int:
+    """Publish version B while the Pi runs A, boot it into B, verify it there, then roll the server back to A.
+    Returns the phase's rc. The Pi is not rebooted after the rollback: its marker names A, so it would reboot into A
+    by itself."""
+    server_quiet()
+    try:
+        a, b = nfsroot_versions_vm.a_and_b(nfsroot_versions_vm.listing(on_server))
+        nfsroot_versions_vm.publish(on_server, b)
+    except AssertionError as e:
+        print(f"ERROR: {e}")
+        return 1
+    if not nfsroot_versions_vm.pi_after_publish(pi_shell(pi, host, key_path, proxy), a, b):
+        return 1
+    reset_at = pi.serial_log.stat().st_size if pi.serial_log.exists() else 0
+    if second_boot(pi, boot, host, key_path, proxy, label=f"boot of version {b}") is None:
+        return 1
+    log = pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else ""
+    if not (nfsroot_versions_vm.booted_version(log, reset_at, b) and nfsroot_versions_vm.server_names(on_server, b, VLAN)):
+        return 1
+    rc = run_ansible("verify-pi.yml", inventory, "test-pi")
+    if rc != 0:
+        return rc
+    try:
+        nfsroot_versions_vm.publish(on_server, a, rollback=True)
+    except AssertionError as e:
+        print(f"ERROR: {e}")
+        return 1
+    return 0 if nfsroot_versions_vm.server_names(on_server, a, VLAN) else 1
 
 
 def start_pi(workdir: Path, switch: AccessPortSwitch) -> VMManager | None:
@@ -932,44 +964,20 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
             rc = 1
     # A second boot of the same root, nothing changed between (fpgas.online-infra #271; decided 14 Oct 2026): the
     # root is read-only NFS under a tmpfs overlay (overlayroot=tmpfs), so anything a first boot wrote is gone.
-    # verify-pi passing again proves no check rested on a write into the overlay.
-    # The versioned NFS root (tests/vm/nfsroot_versions_vm.py; the spec's "In the VM CI"): version B, built by
-    # the server's thread after verify-server, is published while the Pi runs A; the Pi reads through its root
-    # without ESTALE and its watchdog schedules a reboot. The second boot below then boots B.
-    on_server = lambda cmd: server_run(server, key_path, cmd, timeout=300)  # noqa: E731
-    versioned = args.inventory != "production" and inventory_versioned()
-    versions = None
-    if rc == 0 and versioned:
-        server_quiet()
-        try:
-            versions = nfsroot_versions_vm.a_and_b(nfsroot_versions_vm.listing(on_server))
-            nfsroot_versions_vm.publish(on_server, versions[1])
-        except AssertionError as e:
-            print(f"ERROR: {e}")
-            rc = 1
-        if rc == 0 and not nfsroot_versions_vm.pi_after_publish(pi_shell(pi, pi_host, key_path, proxy), *versions):
-            rc = 1
-    reset_at = pi.serial_log.stat().st_size if pi.serial_log.exists() else 0
-    if rc == 0 and not second_boot(pi, first_boot, pi_host, key_path, proxy):
+    # verify-pi passing again proves no check rested on a write into the overlay. It also brings the Pi back:
+    # the network steps above leave it unreachable on purpose.
+    second = second_boot(pi, first_boot, pi_host, key_path, proxy) if rc == 0 else None
+    if rc == 0 and second is None:
         rc = 1
-    # After the reset: the kernel mounted B's root, and current, every marker and TFTP's cmdline name B.
-    if rc == 0 and versions:
-        log = pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else ""
-        if not (nfsroot_versions_vm.booted_version(log, reset_at, versions[1])
-                and nfsroot_versions_vm.server_names(on_server, versions[1], VLAN)):
-            rc = 1
     if rc == 0:
         rc = run_ansible("verify-pi.yml", inventory, "test-pi")
-    # verify-pi has passed on B: roll back to A. The server names A again; the Pi is not rebooted again (it would
-    # reboot into A by itself, its marker naming A).
-    if rc == 0 and versions:
-        try:
-            nfsroot_versions_vm.publish(on_server, versions[0], rollback=True)
-        except AssertionError as e:
-            print(f"ERROR: {e}")
-            rc = 1
-        if rc == 0 and not nfsroot_versions_vm.server_names(on_server, versions[0], VLAN):
-            rc = 1
+    # The versioned NFS root (tests/vm/nfsroot_versions_vm.py; the spec's "In the VM CI"): version B, built by
+    # the server's thread after verify-server, is published while the Pi runs A; the Pi reads through its root
+    # without ESTALE and its watchdog schedules a reboot. A third boot, a reset as a PoE cycle is, boots B: the
+    # kernel mounts B's root, the server names B, and verify-pi passes on B. Then a rollback to A.
+    if rc == 0 and args.inventory != "production" and inventory_versioned():
+        rc = versioned_boots(pi, second, pi_host, key_path, proxy, inventory,
+                             lambda cmd: server_run(server, key_path, cmd, timeout=300), server_quiet)
     if rc != 0:
         print(f"ERROR: verify-pi.yml failed with exit code {rc}")
         print("[server] network view of the Pi at failure:\n"
