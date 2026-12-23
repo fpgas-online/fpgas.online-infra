@@ -6,8 +6,7 @@
 #
 # site.yml's "Update the Pi NFS root" play runs this file on a versioned site
 # (nfsroot_versioned true) in place of the single-root chain; the VM test
-# includes it from step 8. The guard refuses nfsroot_versioned true until
-# step 8 removes that refusal.
+# includes it again for a second version (tests/vm/nfsroot_version_b.yml).
 #
 # Not safe in --check: the build lock's mkdir and the publish are commands
 # whose results are read, and a command does not run in check mode.

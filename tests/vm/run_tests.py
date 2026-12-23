@@ -334,6 +334,37 @@ def server_pubkey_only(key_path: Path) -> bool:
     return ok
 
 
+# The NFS root's keys on a versioned site (roles/nfsroot_versions/vars/main.yml, the spec's "Keys"): production keeps
+# them in its vault; the test inventory, which turns the layout on, gets throwaway ones made for each run, so no
+# private key is kept in the repo. ssh-keygen type and the variables of its private and public halves.
+NFSROOT_KEYS = [
+    ("rsa", "vault_nfsroot_ssh_host_rsa_key", "nfsroot_ssh_host_rsa_key_pub"),
+    ("ecdsa", "vault_nfsroot_ssh_host_ecdsa_key", "nfsroot_ssh_host_ecdsa_key_pub"),
+    ("ed25519", "vault_nfsroot_ssh_host_ed25519_key", "nfsroot_ssh_host_ed25519_key_pub"),
+    ("rsa", "vault_nfsroot_root_id_ssh_rsa", "nfsroot_root_id_ssh_rsa_pub"),
+    ("rsa", "vault_nfsroot_pi_id_ssh_rsa", "nfsroot_pi_id_ssh_rsa_pub"),
+]
+
+
+def nfsroot_keys(directory: Path) -> Path:
+    """Make NFSROOT_KEYS afresh in `directory` and write them as an Ansible extra-vars file (0600); its path."""
+    directory.mkdir(parents=True, exist_ok=True)
+    found = {}
+    for kind, private, public in NFSROOT_KEYS:
+        key = directory / private
+        for old in (key, key.with_suffix(".pub")):
+            old.unlink(missing_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-C", f"{public} vm-test", "-f", str(key)],
+                       check=True, stdin=subprocess.DEVNULL)
+        found[private] = key.read_text()
+        found[public] = key.with_suffix(".pub").read_text().strip()
+    out = directory / "vars.yml"
+    out.touch(mode=0o600)
+    out.chmod(0o600)
+    out.write_text(yaml.safe_dump(found, default_style="|"))
+    return out
+
+
 def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | None:
     """Run the server phase: boot VM, apply roles, verify."""
     dist = args.distro
@@ -403,6 +434,9 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
     # PR's own roles baked in.
     extra.extend(["-e", f"img_nfsroot_image={args.nfsroot_image}"])
     extra.extend(package_overrides(args.site_ref, args.poe_ref))
+    # The test inventory turns the versioned NFS root on; its keys are made for this run (nfsroot_keys).
+    if args.inventory != "production":
+        extra.extend(["-e", f"@{nfsroot_keys(workdir / 'nfsroot-keys')}"])
 
     # The key and become come from the inventory and ansible.cfg, as in
     # production (tests/inventory/group_vars/all/controller.yml names the
@@ -490,11 +524,11 @@ if getent passwd {SERVER_USER_OLD}; then echo "{SERVER_USER_OLD} still exists"; 
 getent passwd {SERVER_USER_NEW} | grep -q ':/home/{SERVER_USER_NEW}:'
 pub=$(sudo cat /home/{SERVER_USER_NEW}/.ssh/id_rsa.pub)
 case "$pub" in *" pre-rename") ;; *) echo "keypair was regenerated: $pub"; exit 1;; esac
-sudo grep -qxF "$pub" /srv/nfs/rpi/bookworm/root/home/pi/.ssh/authorized_keys
+sudo grep -qxF "$pub" /srv/nfs/rpi/current/root/home/pi/.ssh/authorized_keys
 static={STATIC_TEST_KEY!r}
-sudo grep -qxF "$static" /srv/nfs/rpi/bookworm/root/home/pi/.ssh/authorized_keys || {{ echo "static key missing from home/pi"; exit 1; }}
+sudo grep -qxF "$static" /srv/nfs/rpi/current/root/home/pi/.ssh/authorized_keys || {{ echo "static key missing from home/pi"; exit 1; }}
 for other in root home/ansible; do
-  if sudo grep -qF "{STATIC_TEST_KEY.split()[1]}" /srv/nfs/rpi/bookworm/root/$other/.ssh/authorized_keys; then echo "static key in $other"; exit 1; fi
+  if sudo grep -qF "{STATIC_TEST_KEY.split()[1]}" /srv/nfs/rpi/current/root/$other/.ssh/authorized_keys; then echo "static key in $other"; exit 1; fi
 done
 systemctl is-active server-user-probe.service
 test "$(ps -o user= -p "$(systemctl show -p MainPID --value server-user-probe.service)")" = {SERVER_USER_NEW}

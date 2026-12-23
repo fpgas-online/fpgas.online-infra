@@ -166,6 +166,12 @@ tt_commander_legacy_embed_sha256: "1e8e992cf017911bcf964e50a018a5d463c7ff4c51585
 img_pull_retries: 270
 img_pull_delay: 10
 
+# The versioned Pi NFS root (roles/nfsroot_versions; the spec's step 8): the converge lays it out on the fresh
+# server and publishes version A, the Pi boots through current, and the harness builds, publishes, boots and
+# rolls back a version B (tests/vm/run_tests.py). The NFS root's keys (roles/nfsroot_versions/vars/main.yml) are
+# made fresh for each run by the harness and passed as extra vars, so no private key is kept in the repo.
+nfsroot_versioned: true
+
 # Orange Pi netboot rendering (fixpi/sunxi.yml): publishes the armmp kernel
 # the pulled image carries (baked in by the CI build, fixpi/sunxi-image.yml).
 sunxi_default_dtb: sun8i-h3-orangepi-pc.dtb
