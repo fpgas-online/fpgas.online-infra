@@ -14,6 +14,13 @@
   hosts: nbp
   gather_facts: false
   tasks:
+    # The deploy's site layer reads apt_cache_url (apt_cache/tasks/nfsroot.yml, fixpi), which site.yml's earlier
+    # plays set; this run is its own, so it reads the same facts (a stat and a set_fact, nothing written).
+    - name: Read the apt cache's URL, as site.yml's apt_cache role does
+      ansible.builtin.include_role:
+        name: apt_cache
+        tasks_from: facts.yml
+
     - name: Build and store a version of the Pi NFS root
       ansible.builtin.include_role:
         name: nfsroot_versions

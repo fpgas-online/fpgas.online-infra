@@ -84,9 +84,11 @@
       NFS server does not serve it.
   when: nfsroot_versioned | bool
 
+# On a versioned site nfs_root is current, a link to versions/<id>: what must be a directory is its target.
 - name: Check NFS root directory exists
   ansible.builtin.stat:
     path: "{{ nfs_root }}"
+    follow: true
   register: nfs_root_stat
 
 - name: Assert NFS root directory exists

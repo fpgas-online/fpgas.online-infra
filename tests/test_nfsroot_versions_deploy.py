@@ -510,7 +510,8 @@ def test_site_yml_runs_deploy_yml_on_a_versioned_site_and_the_single_root_chain_
                    and re.search(r"tasks_from:\s*deploy\.yml", f.read_text(errors="replace")))
     assert users == [REPO / "ansible/site.yml", REPO / "tests/vm/nfsroot_version_b.yml"]
     [b_play] = yaml.safe_load((REPO / "tests/vm/nfsroot_version_b.yml").read_text())
-    [b_task] = b_play["tasks"]
+    facts, b_task = b_play["tasks"]
+    assert facts["ansible.builtin.include_role"] == {"name": "apt_cache", "tasks_from": "facts.yml"}
     assert b_task["ansible.builtin.include_role"] == {"name": "nfsroot_versions", "tasks_from": "deploy.yml"}
     assert b_task["vars"] == {"nfsroot_versions_publish": False}
 
