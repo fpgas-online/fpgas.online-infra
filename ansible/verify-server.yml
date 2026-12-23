@@ -293,6 +293,14 @@
           the last site.yml run did not finish, and no netbooted board will
           reboot itself for a stale root until one does.
 
+    # A versioned site: every entry of versions/, not only current's (the
+    # checks above read nfs_root, which is current there).
+    - name: Check the versioned NFS root
+      ansible.builtin.include_role:
+        name: nfsroot_versions
+        tasks_from: verify.yml
+      when: nfsroot_versioned | bool
+
     - name: Check nfs-common installed in NFS root
       ansible.builtin.command: dpkg --root={{ nfs_root }}/root -l nfs-common
       changed_when: false

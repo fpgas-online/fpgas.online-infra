@@ -462,6 +462,13 @@
               "identity": {"rc": 0, "stdout_lines": [serial, boot_id, fleet_agent["stdout"]]},
               "facts": {"hostname": uname.nodename.split(".")[0], "kernel": uname.release,
                         "architecture": uname.machine},
+              # The running kernel's modules are in the root it booted (a version
+              # built for another kernel would load none).
+              "kernel_modules": exists("/lib/modules/" + uname.release),
+              # The version file of the root this board booted: the NFS lower
+              # layer, the path `nfsroot-watchdog status` must print (asserted
+              # below). Present only on a versioned site's root.
+              "nfsroot_version_file": exists("/media/root-ro/etc/nfsroot-watchdog/version"),
           }))
 
     - name: Results of the collected checks
@@ -508,8 +515,18 @@
         ansible_hostname: "{{ verify_pi_state.facts.hostname }}"
         ansible_kernel: "{{ verify_pi_state.facts.kernel }}"
         ansible_architecture: "{{ verify_pi_state.facts.architecture }}"
+        verify_pi_kernel_modules: "{{ verify_pi_state.kernel_modules }}"
+        verify_pi_nfsroot_version_file: "{{ verify_pi_state.nfsroot_version_file }}"
       vars:
         verify_pi_state: "{{ verify_pi_collected.stdout | from_json }}"
+
+    - name: Assert the running kernel's modules are in the root
+      ansible.builtin.assert:
+        that: verify_pi_kernel_modules.stat.exists
+        fail_msg: >-
+          {{ ansible_hostname }} runs kernel {{ ansible_kernel }}, but the root it
+          booted has no /lib/modules/{{ ansible_kernel }}: no module loads (a root
+          built for another kernel, or the boot files of another version).
 
     # The root's time zone is UTC, as the gateway's (#288): Raspberry Pi
     # OS's Europe/London put the boards an hour ahead of the gateway in summer.
@@ -945,6 +962,44 @@
           (rc={{ verify_pi_watchdog_status.rc }},
           out={{ verify_pi_watchdog_status.stdout }}
           err={{ verify_pi_watchdog_status.stderr }})
+
+    # The versioned NFS root (the spec's "Verification"): a board on a version
+    # reboots when the marker names another version, so the version it
+    # booted must be the one its marker names. Read from the same output:
+    # "label:" padded, then the value (the client's documented form).
+    - name: Read the version lines of nfsroot-watchdog's status
+      ansible.builtin.set_fact:
+        # None when the client printed no version: line.
+        verify_pi_watchdog_version: >-
+          {{ verify_pi_watchdog_status.stdout_lines | select('match', 'version:\s')
+             | map('regex_replace', '^version:\s+', '') | first | default(None) }}
+        verify_pi_watchdog_generation: >-
+          {{ verify_pi_watchdog_status.stdout_lines | select('match', 'root generation:\s')
+             | map('regex_replace', '^root generation:\s+', '') | first | default('') }}
+
+    - name: Assert the booted version is the one the marker names
+      ansible.builtin.assert:
+        that:
+          - verify_pi_watchdog_generation.split() | length >= 3
+          - verify_pi_watchdog_version == verify_pi_watchdog_generation.split()[2]
+        fail_msg: >-
+          {{ ansible_hostname }} booted version {{ verify_pi_watchdog_version }}, but
+          its marker reads "{{ verify_pi_watchdog_generation }}"
+          (the third field names the version boards should run): it reboots
+          into that one, or the publish did not finish.
+      when: verify_pi_watchdog_version is not none
+
+    # No "version:" line on a root that has the version file: a client too old
+    # to read it, which never reboots into a new version.
+    - name: Assert a versioned root's client prints its version
+      ansible.builtin.assert:
+        that: not verify_pi_nfsroot_version_file.stat.exists
+        fail_msg: >-
+          {{ ansible_hostname }}'s root has etc/nfsroot-watchdog/version, but
+          `nfsroot-watchdog status` prints no version: line. The client in this
+          root is older than the version rule (nfsroot-watchdog PR 8) and will
+          never reboot into a new version.
+      when: verify_pi_watchdog_version is none
 
     # JTAG tools: roles/onpi/tasks/apt.yml installs the fpgas.online builds
     # from fpgas.online-fpga-tools (source: roles/fpgas_apt/tasks/
