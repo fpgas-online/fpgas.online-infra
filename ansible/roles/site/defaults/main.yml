@@ -38,8 +38,9 @@ site_unfinished_file: /var/lib/fpgas-site-web-run-unfinished
 site_upload_max_body_size: 64m
 
 # Whether this site's switch poller switches on the port a Reset left off (fpgas.online-poe's
-# SNMP_SWITCH_OWED_ON_FINISHER, written to local_settings.py, which every process of the site reads: the PoE views in
-# gunicorn, the fleet consumer's power cycles, the switch poller). Where true, a Reset holds the power off for
+# SNMP_SWITCH_OWED_ON_FINISHER, written to local_settings.py, which the processes that power cycle read: the PoE views
+# in gunicorn, the fleet consumer, leave_port_off. The poller does not read it: it switches on whatever a power cycle
+# left owed, whatever the setting says. Its handlers restart it as well). Where true, a Reset holds the power off for
 # SNMP_SWITCH_ON_AFTER_OFF (10 s; Tim, 17 Oct 2026: "The time delay between power off to power on should be ~10
 # seconds") and answers once the off is confirmed, its on sent by a thread of the PoE views, or by the poller if that
 # thread dies; the site's own power cycles (the fleet consumer's) hold the off 10 s too and send the on themselves.

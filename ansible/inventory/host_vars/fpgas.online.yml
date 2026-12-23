@@ -185,8 +185,9 @@ site_contact_emails: [me@mith.ro, carl@NextDayVideo.com]
 fleet_broker: true
 fleet_site: welland
 
-# This site's switch poller switches on the port a Reset left off: shown on its switch on 24 Dec 2026 (04:26, poe
-# badd020), so a Reset here holds the power off 10 s and answers at once (roles/site/defaults/main.yml).
+# This site's switch poller switches on the port a Reset left off: shown on its switch on 24 Dec 2026 (04:26:33
+# ACDT, poe badd020; the poller's journal line "switched on by the switch poller"), so a Reset here holds the power
+# off 10 s and answers at once (roles/site/defaults/main.yml).
 site_snmp_switch_owed_on_finisher: true
 
 # Tim's
