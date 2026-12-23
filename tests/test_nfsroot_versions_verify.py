@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.test_nfsroot_versions import REPO, failed, ok, play
-from tests.test_nfsroot_versions_deploy import (DIGEST_A, DIGEST_B, GEN, chain, deploy_vars, fixture, needs_cli,
-                                               publish_vars, versions)
+from tests.test_nfsroot_versions import REPO, failed, legacy, ok, play
+from tests.test_nfsroot_versions_deploy import (DIGEST_A, DIGEST_B, GEN, chain, deploy_vars, fixture,
+                                               legacy_host_keys, needs_cli, publish_vars, versions)
 
 DIGEST_C = "sha256:" + "c" * 64
 
@@ -45,6 +45,23 @@ def two_published(tmp_path: Path, b: Path) -> tuple[Path, Path]:
 
 def test_a_site_after_two_published_deploys_passes(tmp_path, base):
     a, b = two_published(tmp_path, base)
+    out = ok(verify(tmp_path, base))
+    assert "Never published" not in out
+
+
+def test_a_site_moved_from_the_in_place_tree_passes(tmp_path, base):
+    """versions/legacy-bookworm -> ../bookworm: publish writes its marker and version file
+    through the link, and its boot files name bookworm/root, which is right for it, so the
+    boot-file check must leave the symlinked entry out."""
+    tree = legacy(base)
+    legacy_host_keys(tree)
+    for name in ("cmdline.txt", "cmdline-pi5.txt"):
+        (tree / "boot" / name).write_text(f"nfsroot=10.21.0.1:{tree}/root,nfsvers=3\n")
+    ok(play(tmp_path, "layout.yml", publish_vars(base)))
+    ok(chain(tmp_path, publish_vars(base), DIGEST_A, fixture(tmp_path / "image-a")))
+    [a] = versions(base)
+    assert (tree / "root/etc/nfsroot-watchdog/version").read_text() == "legacy-bookworm\n"
+    assert (tree / GEN).read_text().split()[2] == a.name
     out = ok(verify(tmp_path, base))
     assert "Never published" not in out
 
