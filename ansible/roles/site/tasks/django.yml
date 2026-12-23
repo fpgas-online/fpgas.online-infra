@@ -212,8 +212,19 @@
     - Restart switch-poller
     - Restart fleet-consumer
 
-# The switch poller's topic site name, and the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
-# rule exist on per-port hosts only: roles/pxe, lease_events.yml).
+# A Reset may leave its on to the switch poller only where the poller runs (roles/site/defaults/main.yml).
+- name: Assert site_snmp_switch_owed_on_finisher is true or false, and true only where the switch poller runs
+  ansible.builtin.assert:
+    that:
+      - site_snmp_switch_owed_on_finisher is boolean
+      - not site_snmp_switch_owed_on_finisher or (switches is defined and (fleet_broker | default(false)))
+    fail_msg: >-
+      site_snmp_switch_owed_on_finisher must be true or false, and may be true only on a host that runs the switch
+      poller (switches defined and fleet_broker true): roles/site/defaults/main.yml; got
+      {{ site_snmp_switch_owed_on_finisher | default('nothing') }}.
+
+# The switch poller's topic site name, the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
+# rule exist on per-port hosts only: roles/pxe, lease_events.yml), and whether a Reset leaves its on to the poller (the assert above).
 - name: Switch poller and lease release settings (per-port hosts)
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
@@ -223,6 +234,7 @@
   loop:
     - {key: SWITCH_POLLER_SITE, value: "'{{ fleet_site }}'"}
     - {key: SNMP_SWITCH_LEASE_RELEASE, value: "True"}
+    - {key: SNMP_SWITCH_OWED_ON_FINISHER, value: "{{ site_snmp_switch_owed_on_finisher | ternary('True', 'False') }}"}
   loop_control:
     label: "{{ item.key }}"
   when: switches is defined and (fleet_broker | default(false))
