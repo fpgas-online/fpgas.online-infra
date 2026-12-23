@@ -43,14 +43,15 @@
     - nfsroot_versioned | bool
     - switches is not defined
 
-# The exports, TFTP, publish and verify steps of the spec's "Implementation
-# order" (4 to 8) are not merged yet, and nothing runs the deploy (3). The PR that turns the
+# site.yml builds, stores and publishes a version (steps 3 to 6 of the spec's
+# "Implementation order"), but verify-server.yml does not check the layout yet
+# (step 7) and the VM has never booted from it (step 8). The PR that turns the
 # layout on for the CI VM (step 8) removes this task.
-- name: Refuse the versioned layout until its deploy is implemented
+- name: Refuse the versioned layout until the VM test boots from it
   ansible.builtin.fail:
     msg: >-
-      nfsroot_versioned is true, but only the variables, this guard, the layout
-      step and the deploy's task files of the versioned NFS root are implemented
-      (steps 2 and 3 of the spec's "Implementation order"), and nothing runs the
-      deploy yet. A run would leave the boards with no root to boot.
+      nfsroot_versioned is true, but the versioned NFS root is not checked by
+      verify-server.yml yet and the VM test has never booted from it (steps 7
+      and 8 of the spec's "Implementation order"): site.yml would publish a
+      version that no test has booted.
   when: nfsroot_versioned | bool

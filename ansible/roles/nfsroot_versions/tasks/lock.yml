@@ -4,19 +4,49 @@
 # it before the block whose always: removes it, so only the run that made it
 # removes it. A run that was killed, or whose host went unreachable (Ansible
 # then runs no always:), leaves it, and the next run stops here.
+#
+# "Held" is decided from the facts, never from mkdir's message (Ansible keeps
+# the session's locale, so "File exists" may be in another language): mkdir
+# failed AND work.lock is a directory. Any other failure is reported as itself,
+# with mkdir's own message.
+#
+# Not safe in --check: a command does not run there, so there is no rc to
+# read (the deploy is not check-mode safe; the guard refuses it anyway).
 
 - name: Take the build lock
   ansible.builtin.command: mkdir {{ nfsroot_base_dir }}/work.lock
   register: __nfsroot_versions_lock
-  # Only "it exists" is the lock being held; any other failure is itself.
-  failed_when: __nfsroot_versions_lock.rc != 0 and 'File exists' not in __nfsroot_versions_lock.stderr
+  failed_when: false
   changed_when: __nfsroot_versions_lock.rc == 0
+
+- name: Look at work.lock after a failed mkdir
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/work.lock"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_lock_stat
+  when: __nfsroot_versions_lock.rc != 0
 
 - name: Stop at a build lock that another run holds or left
   ansible.builtin.fail:
     msg: >-
-      {{ nfsroot_base_dir }}/work.lock exists ({{ __nfsroot_versions_lock.stderr }}):
-      another site.yml is building a version, or one died and left it. Once no
-      other site.yml is running on this gateway, remove it with
-      `rmdir {{ nfsroot_base_dir }}/work.lock` and run again.
-  when: __nfsroot_versions_lock.rc != 0
+      {{ nfsroot_base_dir }}/work.lock exists: another site.yml is building a
+      version, or one died and left it. Once no other site.yml is running on
+      this gateway, remove it with `rmdir {{ nfsroot_base_dir }}/work.lock` and
+      run again.
+  when:
+    - __nfsroot_versions_lock.rc != 0
+    - __nfsroot_versions_lock_stat.stat.isdir | default(false)
+    - not __nfsroot_versions_lock_stat.stat.islnk | default(false)
+
+- name: Stop at a build lock that cannot be made
+  ansible.builtin.fail:
+    msg: >-
+      could not make the build lock {{ nfsroot_base_dir }}/work.lock (mkdir exit
+      {{ __nfsroot_versions_lock.rc }}: {{ __nfsroot_versions_lock.stderr }}){{
+      ', and something that is not a directory is there: move it away by hand'
+      if __nfsroot_versions_lock_stat.stat.exists | default(false) else '' }}.
+  when:
+    - __nfsroot_versions_lock.rc != 0
+    - not (__nfsroot_versions_lock_stat.stat.isdir | default(false))
+      or __nfsroot_versions_lock_stat.stat.islnk | default(false)

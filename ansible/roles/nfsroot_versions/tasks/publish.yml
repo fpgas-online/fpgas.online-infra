@@ -1,0 +1,55 @@
+---
+# Step 9 of the deploy: make the stored version current.
+#
+# `nfsroot-generation publish <base> <id>` (fpgas-online/nfsroot-watchdog)
+# writes the new version's marker and version file, swaps `current` to it,
+# then writes the same marker into every other published version, so the
+# boards booted from those see it and restart themselves, each in its own
+# slot. It writes nothing else: no file a booted board reads apart from its
+# etc/nfsroot-watchdog/ (the spec's "The two exceptions"), and never an
+# orphan. A publish that died part-way is repaired by running it again
+# (the spec's C7), which is what the retries are for; a refusal (a begin/end
+# lock in a published version, a name that is not a version) fails the same
+# way each time and stops the run with nfsroot-generation's own words.
+#
+# Skipped when nfsroot_versions_publish is false: the version is then an
+# orphan on purpose (the VM test's second version), which no board can boot
+# and nothing deletes by itself.
+#
+# Not safe in --check: the command does not run there, so there is no output
+# to read (the deploy is not check-mode safe; the guard refuses it anyway).
+
+- name: Publish the new version
+  ansible.builtin.command:
+    argv:
+      - "{{ nfsroot_versions_generation_cmd }}"
+      - publish
+      - "{{ nfsroot_base_dir }}"
+      - "{{ __nfsroot_versions_id }}"
+  register: __nfsroot_versions_published
+  retries: "{{ nfsroot_versions_publish_retries }}"
+  delay: "{{ nfsroot_versions_publish_delay }}"
+  until: __nfsroot_versions_published.rc == 0
+  changed_when: >-
+    (__nfsroot_versions_published.stdout | from_json).changed | length > 0
+    or (__nfsroot_versions_published.stdout | from_json).previous != __nfsroot_versions_id
+  when: nfsroot_versions_publish | bool
+
+- name: Report what the publish did
+  ansible.builtin.debug:
+    msg: >-
+      {{ __nfsroot_versions_id }} is current (it was
+      {{ (__nfsroot_versions_published.stdout | from_json).previous | default('nothing', true) }});
+      marker {{ (__nfsroot_versions_published.stdout | from_json).marker }};
+      wrote {{ (__nfsroot_versions_published.stdout | from_json).changed
+               | map(attribute='name') | join(', ') or 'nothing' }}.
+  when: nfsroot_versions_publish | bool
+
+- name: Report the version that was left unpublished
+  ansible.builtin.debug:
+    msg: >-
+      {{ __nfsroot_versions_id }} is stored in versions/ and NOT published
+      (nfsroot_versions_publish is false): no board boots it. Publish it with
+      `nfsroot-generation publish {{ nfsroot_base_dir }} {{ __nfsroot_versions_id }}`,
+      or delete it by hand.
+  when: not nfsroot_versions_publish | bool
