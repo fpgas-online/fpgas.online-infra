@@ -208,6 +208,7 @@ def test_a_published_deploy_becomes_current_and_every_published_version_names_it
     assert marker_names(old) == a.name
     assert f"{a.name} is current (it was legacy-bookworm)" in out
     a_files = {k: v for k, v in snapshot(a).items() if not k.startswith("root/etc/nfsroot-watchdog/")}
+    a_marker_ino = (a / GEN).lstat().st_ino
 
     out = ok(chain(tmp_path, publish_vars(base), DIGEST_B, fixture(tmp_path / "image-b", {
         "root/usr/lib/libchanged.so": "version B\n"})))
@@ -216,11 +217,13 @@ def test_a_published_deploy_becomes_current_and_every_published_version_names_it
     assert os.readlink(base / "current") == f"versions/{b.name}"
     assert (b / VERSION).read_text() == b.name + "\n"
     assert {marker_names(v) for v in (a, b, old)} == {b.name}
-    # A keeps its own name; nothing of A but its marker was written, and the
-    # marker was replaced, not written through a link B shares
+    # A keeps its own name, and nothing of A but its marker was written. The
+    # marker is a new file (written beside it and renamed over it), never
+    # written in place: an inode A shares with another tree would otherwise
+    # change there too.
     assert (a / VERSION).read_text() == a.name + "\n"
     assert {k: v for k, v in snapshot(a).items() if not k.startswith("root/etc/nfsroot-watchdog/")} == a_files
-    assert (a / GEN).lstat().st_ino != (b / GEN).lstat().st_ino
+    assert (a / GEN).lstat().st_ino != a_marker_ino
     assert (a / "root/usr/lib/libsame.so").lstat().st_ino == (b / "root/usr/lib/libsame.so").lstat().st_ino
     assert f"{b.name} is current (it was {a.name})" in out
     assert not (base / "work.lock").exists()

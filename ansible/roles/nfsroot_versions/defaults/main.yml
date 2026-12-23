@@ -29,9 +29,11 @@ nfsroot_versions_pi_gid: 1000
 # leaving an orphan on purpose (the VM test's second version).
 nfsroot_versions_publish: true
 
-# The command that publishes (fpgas-online/nfsroot-watchdog's
-# nfsroot-generation, installed on the gateway by roles/nfsroot_generation,
-# whose own variable it follows; the tests point that at a checkout).
+# The command that publishes: fpgas-online/nfsroot-watchdog's
+# nfsroot-generation, which roles/nfsroot_generation installs on the
+# gateway's PATH. nfsroot_generation_cmd, when the inventory or -e sets it
+# (the tests point it at a checkout), is used here too; that role's own
+# default is not visible from this role, hence the same default here.
 nfsroot_versions_generation_cmd: "{{ nfsroot_generation_cmd | default('nfsroot-generation') }}"
 
 # A publish that died part-way is repaired by running it again (the spec's
