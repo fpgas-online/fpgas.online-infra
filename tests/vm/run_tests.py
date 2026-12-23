@@ -773,11 +773,10 @@ def versioned_boots(pi: VMManager, boot: str, host: str, key_path: Path, proxy: 
         return 1
     if not nfsroot_versions_vm.pi_after_publish(pi_shell(pi, host, key_path, proxy), a, b):
         return 1
-    reset_at = pi.serial_log.stat().st_size if pi.serial_log.exists() else 0
     if second_boot(pi, boot, host, key_path, proxy, label=f"boot of version {b}") is None:
         return 1
-    log = pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else ""
-    if not (nfsroot_versions_vm.booted_version(log, reset_at, b) and nfsroot_versions_vm.server_names(on_server, b, VLAN)):
+    if not (nfsroot_versions_vm.booted_version(pi_shell(pi, host, key_path, proxy), b)
+            and nfsroot_versions_vm.server_names(on_server, b, VLAN)):
         return 1
     rc = run_ansible("verify-pi.yml", inventory, "test-pi")
     if rc != 0:

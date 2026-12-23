@@ -72,25 +72,25 @@ def test_the_pi_after_publish_fails_on_each_fault(out):
     assert not v.pi_after_publish(lambda cmd: out, A, B)
 
 
-LOG_A = f"[    0.000000] Kernel command line: console=ttyAMA0 nfsroot=10.21.0.1:/srv/nfs/rpi/versions/{A}/root,vers=3 ro\n"
-LOG_B = f"[    0.000000] Kernel command line: console=ttyAMA0 nfsroot=10.21.0.1:/srv/nfs/rpi/versions/{B}/root,vers=3 ro\n"
+def booted(version, mounted=None):
+    """PI_BOOTED's output on a Pi booted with `version` and its lower layer mounted from `mounted`."""
+    return (f"rc=0\nconsole=ttyAMA0 root=/dev/nfs nfsroot=10.21.0.1:/srv/nfs/rpi/versions/{version}/root,nfsvers=3,tcp ro\n"
+            f"10.21.0.1:/srv/nfs/rpi/versions/{mounted or version}/root\n")
 
 
-def test_the_kernel_line_is_read_only_after_the_offset():
-    log = "Booting Linux\n" + LOG_A + "reset\nBooting Linux\n" + LOG_B
-    offset = log.index("reset")
-    assert v.booted_version(log, offset, B)
-    assert not v.booted_version(log, 0, B)  # the first boot's line comes first
-    assert v.kernel_nfsroot(log, 0) == f"10.21.0.1:/srv/nfs/rpi/versions/{A}/root,vers=3"
+def test_the_pi_booted_b():
+    assert v.booted_version(lambda cmd: booted(B), B)
+    assert v.kernel_nfsroot(booted(B)) == f"/srv/nfs/rpi/versions/{B}/root"
 
 
-def test_a_shorter_file_is_read_from_its_start():
-    assert v.booted_version(LOG_B, 10_000, B)
-
-
-def test_no_kernel_line_yet_is_not_a_boot_of_b():
-    assert v.kernel_nfsroot("Booting Linux\n", 0) is None
-    assert not v.booted_version("Booting Linux\n", 0, B)
+@pytest.mark.parametrize("out", [
+    booted(A),
+    booted(B, mounted=A),
+    booted(B).replace("rc=0", "rc=1"),
+    "rc=0\nconsole=ttyAMA0 ro\n",
+])
+def test_the_boot_of_b_fails_on_each_fault(out):
+    assert not v.booted_version(lambda cmd: out, B)
 
 
 def server_runner(current, versions, tftp_out):

@@ -97,26 +97,35 @@ def pi_after_publish(pi: Run, a: str, b: str) -> bool:
     return not problems
 
 
-def kernel_nfsroot(log: str, offset: int) -> str | None:
-    """The nfsroot= of the first "Kernel command line:" in `log` after `offset` (from the start if the file got
-    shorter than offset: QEMU reopened it). None when there is none yet."""
-    start = offset if len(log) >= offset else 0
-    for line in log[start:].splitlines():
-        if "Kernel command line:" in line:
-            m = re.search(r"(?:^|\s)nfsroot=(\S+)", line.split("Kernel command line:", 1)[1])
-            return m.group(1) if m else ""
-    return None
+# What the Pi's kernel was booted with, and where its root came from: the kernel's own record, read after the
+# reset (the serial console does not carry the command line; U-Boot's log does, but that is what was handed over,
+# not what booted).
+PI_BOOTED = "cat /proc/cmdline; findmnt -n -o SOURCE /media/root-ro"
 
 
-def booted_version(log: str, offset: int, name: str) -> bool:
-    """The kernel after the reset mounted `name`'s root (nfsroot=<server>:<BASE>/versions/<name>/root[,opts])."""
-    found = kernel_nfsroot(log, offset)
-    path = (found or "").split(",", 1)[0].split(":", 1)[-1]
-    ok = path == f"{BASE}/versions/{name}/root"
-    print(f"[pi] kernel command line after the reset: nfsroot={found}")
-    if not ok:
-        print(f"ERROR: the Pi did not boot version {name}'s root after the reset (nfsroot={found})")
-    return ok
+def kernel_nfsroot(out: str) -> str | None:
+    """The path of nfsroot= in `out` (PI_BOOTED's output: /proc/cmdline first), without server and options. None
+    when there is no nfsroot=."""
+    m = re.search(r"(?:^|\s)nfsroot=(\S+)", out)
+    return m.group(1).split(",", 1)[0].split(":", 1)[-1] if m else None
+
+
+def booted_version(pi: Run, name: str) -> bool:
+    """The Pi, after the reset, was booted with `name`'s root (nfsroot=<server>:<BASE>/versions/<name>/root) and has
+    it mounted as the overlay's lower layer."""
+    out = pi(PI_BOOTED)
+    print(f"[pi] after the reset:\n{out}")
+    want = f"{BASE}/versions/{name}/root"
+    problems = []
+    if rc_of(out) != 0:
+        problems.append("the command failed")
+    if kernel_nfsroot(out) != want:
+        problems.append(f"/proc/cmdline's nfsroot= is {kernel_nfsroot(out)}, not {want}")
+    if not re.search(rf"^\S+:{re.escape(want)}$", out, re.M):
+        problems.append(f"the overlay's lower layer (/media/root-ro) is not mounted from {want}")
+    for problem in problems:
+        print(f"ERROR: the Pi did not boot version {name}: {problem}")
+    return not problems
 
 
 def tftp_cmdline_command(vlan: int) -> str:
