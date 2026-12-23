@@ -84,49 +84,65 @@
   hosts: nbp
   gather_facts: false
   tasks:
-    # The one step of the root update that depends on another site: the
-    # operators' GitHub keys for the root's authorized_keys (fixpi). Done
-    # first, so a GitHub outage fails the run here, before the lock is
-    # taken and the image extracted into the live root, rather than
-    # half-way through the update with the lock held.
-    - name: Download the NFS root's GitHub keys before the root update
+    # A versioned site (nfsroot_versioned true) builds a new version beside
+    # the others, stores it and publishes it with nfsroot-generation
+    # (roles/nfsroot_versions/tasks/deploy.yml); it never writes a tree a
+    # board is running from, so it takes no update lock and needs no
+    # generation bump. The guard in the first play refuses
+    # nfsroot_versioned true until the VM test runs this (the spec's step 8).
+    - name: Build, store and publish a version of the Pi NFS root
       ansible.builtin.include_role:
-        name: fixpi
-        tasks_from: github_keys.yml
+        name: nfsroot_versions
+        tasks_from: deploy.yml
+      when: nfsroot_versioned | bool
 
-    # Hold the netbooted boards' self-reboot (nfsroot-watchdog, installed in
-    # the root by roles/onpi) from here until nfsroot_generation below:
-    # img, apt_cache and fixpi all change the root, and a board must never
-    # reboot into it half-built.
-    # (The background pull started after netif only fills podman's store.)
-    - name: Take the Pi NFS root update lock
-      ansible.builtin.include_role:
-        name: nfsroot_generation
-        tasks_from: begin.yml
+    # A single-root site updates its one tree in place, under the update lock.
+    - name: Update the single Pi NFS root in place
+      when: not nfsroot_versioned | bool
+      block:
+        # The one step of the root update that depends on another site: the
+        # operators' GitHub keys for the root's authorized_keys (fixpi). Done
+        # first, so a GitHub outage fails the run here, before the lock is
+        # taken and the image extracted into the live root, rather than
+        # half-way through the update with the lock held.
+        - name: Download the NFS root's GitHub keys before the root update
+          ansible.builtin.include_role:
+            name: fixpi
+            tasks_from: github_keys.yml
 
-    - name: Extract the pulled Pi NFS root
-      ansible.builtin.import_role:
-        name: img
+        # Hold the netbooted boards' self-reboot (nfsroot-watchdog, installed in
+        # the root by roles/onpi) from here until nfsroot_generation below:
+        # img, apt_cache and fixpi all change the root, and a board must never
+        # reboot into it half-built.
+        # (The background pull started after netif only fills podman's store.)
+        - name: Take the Pi NFS root update lock
+          ansible.builtin.include_role:
+            name: nfsroot_generation
+            tasks_from: begin.yml
 
-    # A fresh extract restores the image's upstream apt sources; point
-    # them back at this site's cache.
-    - name: Point the NFS root's apt sources at the site cache
-      ansible.builtin.import_role:
-        name: apt_cache
-        tasks_from: nfsroot.yml
+        - name: Extract the pulled Pi NFS root
+          ansible.builtin.import_role:
+            name: img
 
-    - name: Apply the site layer to the NFS root
-      ansible.builtin.import_role:
-        name: fixpi
+        # A fresh extract restores the image's upstream apt sources; point
+        # them back at this site's cache.
+        - name: Point the NFS root's apt sources at the site cache
+          ansible.builtin.import_role:
+            name: apt_cache
+            tasks_from: nfsroot.yml
 
-    # fixpi is the last task that writes into the root: bump the generation
-    # if the root changed, then release the lock. The boards then reboot
-    # themselves, one stagger slot apart. If anything above failed, the play
-    # has stopped for this host and the lock stays: the boards keep running
-    # on the old root instead of rebooting into a half-built one.
-    - name: Publish the new NFS root generation and release the lock
-      ansible.builtin.include_role:
-        name: nfsroot_generation
+        - name: Apply the site layer to the NFS root
+          ansible.builtin.import_role:
+            name: fixpi
+
+        # fixpi is the last task that writes into the root: bump the generation
+        # if the root changed, then release the lock. The boards then reboot
+        # themselves, one stagger slot apart. If anything above failed, the play
+        # has stopped for this host and the lock stays: the boards keep running
+        # on the old root instead of rebooting into a half-built one.
+        - name: Publish the new NFS root generation and release the lock
+          ansible.builtin.include_role:
+            name: nfsroot_generation
 
 # After the root: it pins the ssh host key the root's Pis have.
 - name: Configure the restart of boards that do not work

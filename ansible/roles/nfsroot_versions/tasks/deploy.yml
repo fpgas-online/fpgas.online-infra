@@ -4,11 +4,13 @@
 # never from a copy of another version, then stored as versions/<id>. No
 # existing version and nothing a booted board mounts is written.
 #
-# Not included anywhere yet: the PR that wires publishing (the spec's
-# "Implementation order" step 6) makes it the "Update the Pi NFS root" play
-# of a versioned site and adds `nfsroot-generation publish` after store.yml;
-# the VM test includes it from step 8. The guard refuses nfsroot_versioned
-# true until then.
+# site.yml's "Update the Pi NFS root" play runs this file on a versioned site
+# (nfsroot_versioned true) in place of the single-root chain; the VM test
+# includes it from step 8. The guard refuses nfsroot_versioned true until
+# step 8 removes that refusal.
+#
+# Not safe in --check: the build lock's mkdir and the publish are commands
+# whose results are read, and a command does not run in check mode.
 
 # First, as on a single-root site: a GitHub outage fails the run here, before
 # the lock is taken.
@@ -70,6 +72,10 @@
 
     - name: Store the build tree as a version
       ansible.builtin.include_tasks: store.yml
+
+    # Still under the lock: no other run may build or publish meanwhile.
+    - name: Publish the new version
+      ansible.builtin.include_tasks: publish.yml
   always:
     - name: Release the build lock
       ansible.builtin.include_tasks: unlock.yml

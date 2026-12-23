@@ -28,3 +28,14 @@ nfsroot_versions_pi_gid: 1000
 # false: deploy.yml builds the version and stops before publishing it,
 # leaving an orphan on purpose (the VM test's second version).
 nfsroot_versions_publish: true
+
+# The command that publishes (fpgas-online/nfsroot-watchdog's
+# nfsroot-generation, installed on the gateway by roles/nfsroot_generation,
+# whose own variable it follows; the tests point that at a checkout).
+nfsroot_versions_generation_cmd: "{{ nfsroot_generation_cmd | default('nfsroot-generation') }}"
+
+# A publish that died part-way is repaired by running it again (the spec's
+# C7): this many more tries, this many seconds apart. The tests set the delay
+# to 0.
+nfsroot_versions_publish_retries: 2
+nfsroot_versions_publish_delay: 5

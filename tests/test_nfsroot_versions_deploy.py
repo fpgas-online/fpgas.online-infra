@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.test_nfsroot_generation import CLI
 from tests.test_nfsroot_versions import REPO, failed, legacy, ok, play, site_vars, tree
 
 ROLE = REPO / "ansible/roles/nfsroot_versions"
@@ -43,7 +44,10 @@ def legacy_host_keys(old: Path, **override: str) -> None:
 
 
 def deploy_vars(base: Path, **more) -> dict:
+    """Publishing is off unless a test turns it on (publish_vars): most tests
+    look at the stored version, which publishing writes into."""
     return site_vars(base, **{**keys(),
+                              "nfsroot_versions_publish": False,
                               "nfsroot_versions_pi_uid": os.getuid(),
                               "nfsroot_versions_root_gid": os.getgid(),
                               "nfsroot_versions_pi_gid": os.getgid(),
@@ -97,6 +101,7 @@ def chain(tmp_path: Path, variables: dict, digest: str, tree_from: Path, boot_na
         *(before_store or []),
         role("check.yml"),
         role("store.yml"),
+        role("publish.yml"),
     ]
     pb = tmp_path / "chain.yml"
     pb.write_text(yaml.safe_dump([{
@@ -111,6 +116,15 @@ def chain(tmp_path: Path, variables: dict, digest: str, tree_from: Path, boot_na
            "ANSIBLE_STDOUT_CALLBACK": "ansible.builtin.default"}
     return subprocess.run(["ansible-playbook", "-i", str(inv), str(pb)], capture_output=True, text=True,
                           env=env, cwd=tmp_path, stdin=subprocess.DEVNULL)
+
+
+needs_cli = pytest.mark.skipif(
+    CLI is None, reason="set NFSROOT_GENERATION to fpgas-online/nfsroot-watchdog's src/nfsroot-generation")
+
+
+def publish_vars(base: Path, **more) -> dict:
+    return deploy_vars(base, **{"nfsroot_versions_publish": True, "nfsroot_generation_cmd": str(CLI),
+                                "nfsroot_versions_publish_delay": 0, **more})
 
 
 def versions(base: Path) -> list[Path]:
@@ -165,9 +179,89 @@ def test_two_deploys_make_two_versions_that_share_what_is_the_same(tmp_path, bas
     assert not (b / "root/etc/nfsroot-watchdog").exists()
     assert list((base / "work").iterdir()) == []
     assert not (base / "work.lock").exists()
-    # current was not touched: publishing is not part of this step.
+    # current was not touched: publishing is off here (publish_vars turns it on).
     assert os.readlink(base / "current") == f"versions/{a.name}"
     assert f"{b.name}: " in out and "files have more than one link" in out
+
+
+GEN = "root/etc/nfsroot-watchdog/generation"
+VERSION = "root/etc/nfsroot-watchdog/version"
+
+
+def marker_names(v: Path) -> str:
+    """The version a marker names: its third field."""
+    return (v / GEN).read_text().split()[2]
+
+
+@needs_cli
+def test_a_published_deploy_becomes_current_and_every_published_version_names_it(tmp_path, base):
+    old = legacy(base)
+    fixture(old)
+    legacy_host_keys(old)
+    (old / "root/etc/nfsroot-watchdog").chmod(0o755)
+    out = ok(chain(tmp_path, publish_vars(base), DIGEST_A, fixture(tmp_path / "image-a")))
+    [a] = versions(base)
+    assert os.readlink(base / "current") == f"versions/{a.name}"
+    assert (a / VERSION).read_text() == a.name + "\n"
+    assert marker_names(a) == a.name
+    # the in-place tree's boards see the new marker and restart into A
+    assert marker_names(old) == a.name
+    assert f"{a.name} is current (it was legacy-bookworm)" in out
+    a_files = {k: v for k, v in snapshot(a).items() if not k.startswith("root/etc/nfsroot-watchdog/")}
+
+    out = ok(chain(tmp_path, publish_vars(base), DIGEST_B, fixture(tmp_path / "image-b", {
+        "root/usr/lib/libchanged.so": "version B\n"})))
+    a2, b = versions(base)
+    assert a2 == a
+    assert os.readlink(base / "current") == f"versions/{b.name}"
+    assert (b / VERSION).read_text() == b.name + "\n"
+    assert {marker_names(v) for v in (a, b, old)} == {b.name}
+    # A keeps its own name; nothing of A but its marker was written, and the
+    # marker was replaced, not written through a link B shares
+    assert (a / VERSION).read_text() == a.name + "\n"
+    assert {k: v for k, v in snapshot(a).items() if not k.startswith("root/etc/nfsroot-watchdog/")} == a_files
+    assert (a / GEN).lstat().st_ino != (b / GEN).lstat().st_ino
+    assert (a / "root/usr/lib/libsame.so").lstat().st_ino == (b / "root/usr/lib/libsame.so").lstat().st_ino
+    assert f"{b.name} is current (it was {a.name})" in out
+    assert not (base / "work.lock").exists()
+
+
+@needs_cli
+def test_the_first_publish_on_a_fresh_site_moves_current_off_the_empty_tree(tmp_path, base):
+    out = ok(chain(tmp_path, publish_vars(base), DIGEST_A, fixture(tmp_path / "image")))
+    [a] = versions(base)
+    assert os.readlink(base / "current") == f"versions/{a.name}"
+    assert marker_names(a) == a.name
+    # `empty` is not an entry of versions/: nfsroot-generation saw no current version
+    assert f"{a.name} is current (it was nothing)" in out
+
+
+def test_with_publishing_off_the_version_is_stored_and_left_unpublished(tmp_path, base):
+    out = ok(chain(tmp_path, deploy_vars(base), DIGEST_A, fixture(tmp_path / "image")))
+    [a] = versions(base)
+    assert not (a / "root/etc/nfsroot-watchdog").exists()
+    assert os.readlink(base / "current") == "empty"
+    assert f"{a.name} is stored in versions/ and NOT published" in out
+    assert "is current (it was" not in out
+
+
+@needs_cli
+def test_a_refused_publish_is_retried_then_stops_the_run_and_releases_the_lock(tmp_path, base):
+    old = legacy(base)
+    fixture(old)
+    legacy_host_keys(old)
+    (old / "root/etc/nfsroot-watchdog").chmod(0o755)
+    # a begin/end update running in (or died in) the in-place tree
+    (old / "root/etc/nfsroot-watchdog/update.lock").write_text("1797549883 2026-12-17T23:24:43Z x\n")
+    out = failed(chain(tmp_path, publish_vars(base), DIGEST_A, fixture(tmp_path / "image")),
+                 "update.lock exists in legacy-bookworm", "(2 retries left)", "(1 retries left)")
+    [a] = versions(base)
+    assert not (a / GEN).exists()
+    # current still names the in-place tree, whose marker is unchanged
+    assert os.readlink(base / "current") == "versions/legacy-bookworm"
+    assert marker_names(old) == "x"
+    assert not (base / "work.lock").exists()
+    assert "is current" not in out
 
 
 def test_the_keys_are_the_inventory_s_with_their_modes(tmp_path, base):
@@ -386,7 +480,7 @@ def test_deploy_yml_runs_the_steps_in_order_under_the_lock():
     steps = [t.get("ansible.builtin.include_role", t.get("ansible.builtin.include_tasks")) for t in block["block"]]
     assert steps == ["prepare.yml", {"name": "img", "tasks_from": "extract.yml"}, "keys.yml",
                      {"name": "apt_cache", "tasks_from": "nfsroot.yml"}, {"name": "fixpi"},
-                     "check.yml", "store.yml"]
+                     "check.yml", "store.yml", "publish.yml"]
     assert [t["ansible.builtin.include_tasks"] for t in block["always"]] == ["unlock.yml"]
     for t in block["block"]:
         if "ansible.builtin.include_role" in t:
@@ -395,12 +489,23 @@ def test_deploy_yml_runs_the_steps_in_order_under_the_lock():
     assert fixpi["vars"]["nfsroot_mount_dir"] == "{{ __nfsroot_versions_dest }}"
 
 
-def test_nothing_includes_deploy_yml_yet():
-    """Step 6 wires it into site.yml with publish, step 8 into the VM test."""
+def test_site_yml_runs_deploy_yml_on_a_versioned_site_and_the_single_root_chain_otherwise():
+    plays = yaml.safe_load((REPO / "ansible/site.yml").read_text())
+    [play] = [p for p in plays if p.get("name") == "Update the Pi NFS root"]
+    deploy, single = play["tasks"]
+    assert deploy["ansible.builtin.include_role"] == {"name": "nfsroot_versions", "tasks_from": "deploy.yml"}
+    assert deploy["when"] == "nfsroot_versioned | bool"
+    assert single["when"] == "not nfsroot_versioned | bool"
+    steps = [t.get("ansible.builtin.include_role", t.get("ansible.builtin.import_role")) for t in single["block"]]
+    assert steps == [{"name": "fixpi", "tasks_from": "github_keys.yml"},
+                     {"name": "nfsroot_generation", "tasks_from": "begin.yml"},
+                     {"name": "img"}, {"name": "apt_cache", "tasks_from": "nfsroot.yml"}, {"name": "fixpi"},
+                     {"name": "nfsroot_generation"}]
+    # Nothing else runs the deploy but site.yml and (from step 8) the VM test.
     users = [f for f in [*REPO.glob("ansible/**/*.yml"), *REPO.glob("tests/vm/**/*")]
              if f.is_file() and ROLE not in f.parents
              and re.search(r"tasks_from:\s*deploy\.yml", f.read_text(errors="replace"))]
-    assert users == []
+    assert users == [REPO / "ansible/site.yml"]
 
 
 def included_task_files() -> dict[str, str]:
