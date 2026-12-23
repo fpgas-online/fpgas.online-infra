@@ -61,6 +61,29 @@
     fail_msg: "/etc/exports names {{ nfsroot_base_dir }}/current"
   when: nfsroot_versioned | bool
 
+# What the kernel exports now, not only what the file says: a versions line
+# written but never applied (no `exportfs -r`) serves no version.
+- name: Read what the NFS server exports
+  ansible.builtin.command: exportfs -v
+  changed_when: false
+  check_mode: false
+  register: nfs_exportfs
+  when: nfsroot_versioned | bool
+
+- name: Assert the NFS server exports the versions
+  ansible.builtin.assert:
+    # exportfs -v puts the path first on its line, with the clients after it
+    # or on the next line when the path is long.
+    that: >-
+      nfs_exportfs.stdout_lines
+      | select('match', ((nfsroot_base_dir ~ '/versions') | regex_escape) ~ '(\s|$)')
+      | list | length > 0
+    fail_msg: >-
+      exportfs -v has no line for {{ nfsroot_base_dir }}/versions (got:
+      {{ nfs_exportfs.stdout_lines | join(' | ') }}): /etc/exports names it, but the
+      NFS server does not serve it.
+  when: nfsroot_versioned | bool
+
 - name: Check NFS root directory exists
   ansible.builtin.stat:
     path: "{{ nfs_root }}"
