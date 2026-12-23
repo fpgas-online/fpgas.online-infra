@@ -168,4 +168,5 @@ def test_the_second_boot_tries_again_when_the_pi_goes_silent(connect, tmp_path, 
     monkeypatch.setattr(run_tests, "run_command", lambda ssh, cmd, _: run_command(ssh, cmd, 0.5))
     monkeypatch.setattr(run_tests.time, "sleep", lambda _: None)
     pi = Pi(connect(STEPS[0]), connect())
-    assert ended(lambda: run_tests.second_boot(pi, "first", "10.21.1.1", tmp_path / "key", "proxy")) is True
+    # The new boot id is what the Pi answered: the fake answers every command with "some output".
+    assert ended(lambda: run_tests.second_boot(pi, "first", "10.21.1.1", tmp_path / "key", "proxy")) == "some output"

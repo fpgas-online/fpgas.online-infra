@@ -42,15 +42,3 @@
   when:
     - nfsroot_versioned | bool
     - switches is not defined
-
-# site.yml builds, stores and publishes a version, and verify-server.yml and
-# verify-pi.yml check the layout (steps 3 to 7 of the spec's "Implementation
-# order"), but the VM has never booted from it (step 8). The PR that turns the
-# layout on for the CI VM (step 8) removes this task.
-- name: Refuse the versioned layout until the VM test boots from it
-  ansible.builtin.fail:
-    msg: >-
-      nfsroot_versioned is true, but the VM test has never booted from the
-      versioned NFS root (step 8 of the spec's "Implementation order"):
-      site.yml would publish a version that no test has booted.
-  when: nfsroot_versioned | bool

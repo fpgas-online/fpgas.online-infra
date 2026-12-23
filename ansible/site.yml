@@ -88,8 +88,7 @@
     # the others, stores it and publishes it with nfsroot-generation
     # (roles/nfsroot_versions/tasks/deploy.yml); it never writes a tree a
     # board is running from, so it takes no update lock and needs no
-    # generation bump. The guard in the first play refuses
-    # nfsroot_versioned true until the VM test runs this (the spec's step 8).
+    # generation bump. The VM test turns it on and boots from it.
     - name: Build, store and publish a version of the Pi NFS root
       ansible.builtin.include_role:
         name: nfsroot_versions

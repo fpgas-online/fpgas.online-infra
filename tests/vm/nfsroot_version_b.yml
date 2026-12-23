@@ -1,0 +1,29 @@
+---
+# The VM harness's second version of the Pi NFS root (tests/vm/run_tests.py; the
+# spec's "In the VM CI", step 1). site.yml's converge has deployed and published
+# version A, the root the Pi boots first. This builds version B from the deploy
+# path itself -- the same roles/nfsroot_versions/tasks/deploy.yml site.yml runs,
+# from a fresh extraction of the same image, never a copy of A -- and stops
+# before publishing it, so B is an orphan the harness then publishes, boots and
+# rolls back from. It runs after verify-server.yml, which therefore never sees
+# work/ or work.lock.
+#
+# roles/ is not beside this file: the harness runs it with ANSIBLE_ROLES_PATH
+# pointing at ansible/roles. No tags (issue #157).
+- name: Build version B of the Pi NFS root, not published
+  hosts: nbp
+  gather_facts: false
+  tasks:
+    # The deploy's site layer reads apt_cache_url (apt_cache/tasks/nfsroot.yml, fixpi), which site.yml's earlier
+    # plays set; this run is its own, so it reads the same facts (a stat and a set_fact, nothing written).
+    - name: Read the apt cache's URL, as site.yml's apt_cache role does
+      ansible.builtin.include_role:
+        name: apt_cache
+        tasks_from: facts.yml
+
+    - name: Build and store a version of the Pi NFS root
+      ansible.builtin.include_role:
+        name: nfsroot_versions
+        tasks_from: deploy.yml
+      vars:
+        nfsroot_versions_publish: false

@@ -239,9 +239,9 @@ def test_the_guard_refuses_the_layout_on_a_mac_table_site(tmp_path, base):
     failed(play(tmp_path, "guard.yml", v), "defines no switches")
 
 
-def test_the_guard_refuses_the_layout_until_the_deploy_exists(tmp_path, base):
-    """Step 8's PR removes this refusal; until then no site can turn the flag on."""
-    failed(play(tmp_path, "guard.yml", site_vars(base)), "step 8 of the spec", "no test has booted")
+def test_the_guard_lets_a_per_port_site_turn_the_layout_on(tmp_path, base):
+    """The VM test boots from the versioned layout (step 8), so the guard no longer refuses it."""
+    ok(play(tmp_path, "guard.yml", site_vars(base)))
     assert tree(base) == {}
 
 
@@ -429,11 +429,12 @@ def test_site_yml_runs_the_guard_first_and_the_layout_after_the_install():
     assert second["name"] == "Start pulling the Pi NFS root image"
 
 
-def test_no_inventory_turns_the_flag_on_yet():
-    """Until step 8, srv.yml sets it false and nothing else under ansible/ or the
-    test inventory sets it at all."""
+def test_only_the_ci_vm_turns_the_flag_on():
+    """srv.yml sets it false for every site; the CI VM (test-vm.yml) turns it on, so the VM test boots from the
+    versioned layout (step 8). No production inventory sets it until its cut-over (step 10)."""
     assert re.search(r"^nfsroot_versioned: false$", SRV.read_text(), re.M)
     files = [*REPO.glob("ansible/**/*"), *REPO.glob("tests/inventory/**/*")]
-    setters = [f for f in files if f.is_file() and f.resolve() != SRV
-               and re.search(r"nfsroot_versioned\s*[:=]", f.read_text(errors="replace"))]
-    assert setters == []
+    setters = {f.relative_to(REPO): re.findall(r"^nfsroot_versioned\s*:.*$", f.read_text(errors="replace"), re.M)
+               for f in files if f.is_file() and f.resolve() != SRV
+               and re.search(r"nfsroot_versioned\s*[:=]", f.read_text(errors="replace"))}
+    assert setters == {Path("tests/inventory/host_vars/test-vm.yml"): ["nfsroot_versioned: true"]}
