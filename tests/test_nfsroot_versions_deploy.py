@@ -315,8 +315,41 @@ def test_an_empty_key_is_refused(tmp_path, base):
 
 def test_a_lock_that_cannot_be_made_says_why(tmp_path):
     """Only an existing work.lock is "another run": any other mkdir failure is itself."""
-    out = failed(play(tmp_path, "lock.yml", site_vars(tmp_path / "no-such-base")), "No such file or directory")
+    out = failed(play(tmp_path, "lock.yml", site_vars(tmp_path / "no-such-base")), "No such file or directory",
+                 "could not make the build lock")
     assert "another site.yml" not in out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a mode 0555 directory")
+def test_a_lock_in_a_base_that_cannot_be_written_says_why(tmp_path, base):
+    base.chmod(0o555)
+    try:
+        out = failed(play(tmp_path, "lock.yml", site_vars(base)), "could not make the build lock",
+                     "Permission denied")
+    finally:
+        base.chmod(0o755)
+    assert "another site.yml" not in out
+    assert not (base / "work.lock").exists()
+
+
+def test_a_file_in_the_lock_s_place_is_not_a_held_lock(tmp_path, base):
+    (base / "work.lock").write_text("not a lock\n")
+    out = failed(play(tmp_path, "lock.yml", site_vars(base)), "could not make the build lock",
+                 "something that is not a directory is there")
+    assert "another site.yml" not in out
+    assert (base / "work.lock").read_text() == "not a lock\n"
+
+
+def test_a_held_lock_is_decided_from_the_directory_not_from_mkdir_s_words(tmp_path, base):
+    """Ansible keeps the session's locale, so mkdir's "File exists" may be in another language."""
+    text = (ROLE / "tasks/lock.yml").read_text()
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert "File exists" not in code and "stderr" not in code.split("Stop at a build lock that cannot be made")[0]
+    (base / "work.lock").mkdir()
+    out = failed(play(tmp_path, "lock.yml", site_vars(base)), "another site.yml is building a version",
+                 f"rmdir {base}/work.lock")
+    assert "could not make" not in out
+    assert (base / "work.lock").is_dir()
 
 
 def test_a_name_taken_during_the_build_is_refused(tmp_path, base):
