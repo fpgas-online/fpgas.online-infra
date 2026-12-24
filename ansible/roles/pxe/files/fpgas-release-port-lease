@@ -10,7 +10,15 @@ The interface is the only input that names anything, and it is checked before an
 dhcp-range lines for the interface, and the leases from dnsmasq's lease file; nothing from the caller reaches a
 command line. Each lease is released with dnsmasq's own tools (dnsmasq-utils: dhcp_release for IPv4, dhcp_release6
 for IPv6), then the lease file is read until the port's leases are gone. dhcp_release hears no answer (it exits 0
-once the packet is sent), so the lease file is the proof. Every release is logged (syslog, tag
+once the packet is sent), so the lease file is the proof.
+
+Only a lease granted before the script started is released (fpgas.online-infra issue 453). The script may wait on
+its lock while another release runs; by then the port can be on again and its board can have a fresh lease, which
+is not the one the caller meant. A lease's grant (or last renewal) is its expiry less the port's lease time, which
+is read from the port's dhcp-range line: dnsmasq sets the expiry to the time of each grant or renewal plus that
+lease time (dnsmasq 2.91 lease.c lease_set_expires). A lease that cannot be dated that way (an expiry of 0, an
+infinite lease time, an expiry further off than a lease granted now could have) is released: nothing proves it
+fresh. A lease granted after the start is left alone, with a notice naming the port. Every release is logged (syslog, tag
 fpgas-lease-release) and published as a lease record on the site's MQTT broker (topic fpgas/<site>/gw/lease; site
 and broker address from /etc/fpgas/lease-events.conf).
 
@@ -59,6 +67,12 @@ _HEX = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2})*")
 _MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 _NAME = re.compile(r"\*|[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 _DIGITS = re.compile(r"[0-9]+")
+# a dhcp-range's lease time, as dnsmasq 2.91 option.c reads it, with its unit: a bare number is not taken, as it
+# cannot be told from the field before it (an IPv6 range's prefix length) when the lease time is missing
+_LEASE_TIME = re.compile(r"([0-9]+)([smhdw])", re.IGNORECASE)
+_LEASE_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+# dnsmasq raises a lease time under two minutes to this (option.c, dhcp-range)
+MIN_LEASE_SECONDS = 120
 
 
 class Refused(Exception):
@@ -99,6 +113,36 @@ def port_addresses(text, iface):
     if not addresses:
         raise Failed(f"{iface} has no dhcp-range")
     return addresses
+
+
+def port_lease_times(text, iface):
+    """{address: lease seconds, or None for an infinite lease time} for the interface's ranges in ports.conf, the
+    lease time read from the last field of each dhcp-range line; Failed for a line whose lease time cannot be read
+    (it is never assumed)."""
+    times = {}
+    for line in text.splitlines():
+        m = _RANGE.fullmatch(line.strip())
+        if not m or m[1] != iface:
+            continue
+        field = line.strip().rsplit(",", 1)[1]
+        if field == "infinite":
+            times[ipaddress.ip_address(m[2])] = None
+            continue
+        t = _LEASE_TIME.fullmatch(field)
+        if not t:
+            raise Failed(f"{iface}: the lease time of {m[2]} cannot be read from {PORTS_CONF} ({field!r})")
+        times[ipaddress.ip_address(m[2])] = max(int(t[1]) * _LEASE_UNITS[t[2].lower()], MIN_LEASE_SECONDS)
+    return times
+
+
+def granted_after(lease, lease_times, started, now):
+    """True when the lease was granted (or last renewed) after `started`, both wall-clock seconds; False when it was
+    granted before, or cannot be dated (an expiry of 0, an infinite lease time, or an expiry further off than a
+    lease granted by `now` could have: a lease from an earlier, longer lease time)."""
+    seconds = lease_times.get(lease["address"])
+    if not lease["expires"] or seconds is None or lease["expires"] > now + seconds:
+        return False
+    return lease["expires"] - seconds > started
 
 
 def parse_leases(text, addresses):
@@ -178,15 +222,25 @@ def lease_record(iface, lease, cause, at):
             "expires": lease["expires"], "interface": iface, "cause": cause}
 
 
-def release_port(iface, cause, *, ports_conf, lease_file, run, publish, log, sleep=time.sleep,
-                 clock=time.monotonic):
-    """Release every lease of the port `iface`. Returns the number released; Refused or Failed otherwise, and
-    Unpublished when the release happened but `publish` returned false for a record."""
+def release_port(iface, cause, *, ports_conf, lease_file, run, publish, log, started, sleep=time.sleep,
+                 clock=time.monotonic, wall=time.time):
+    """Release every lease of the port `iface` granted before `started` (wall-clock seconds: when the release was
+    asked). Returns the number released; Refused or Failed otherwise, and Unpublished when the release happened but
+    `publish` returned false for a record."""
     with open(ports_conf, encoding="utf-8") as f:
-        addresses = set(port_addresses(f.read(), iface))
-    server_duid, held = read_leases(lease_file, addresses, sleep)
+        text = f.read()
+    addresses = set(port_addresses(text, iface))
+    lease_times = port_lease_times(text, iface)
+    server_duid, leases = read_leases(lease_file, addresses, sleep)
+    now = wall()
+    held = [lease for lease in leases if not granted_after(lease, lease_times, started, now)]
+    if len(held) < len(leases):
+        fresh = len(leases) - len(held)
+        log(syslog.LOG_NOTICE, f"{iface}: left {fresh} lease{'s' if fresh > 1 else ''} granted after the release "
+                               f"was asked (cause: {cause})")
     if not held:
-        log(syslog.LOG_DEBUG, f"no lease on {iface} (cause: {cause})")
+        if not leases:
+            log(syslog.LOG_DEBUG, f"no lease on {iface} (cause: {cause})")
         return 0
     for lease in held:
         argv = release_argv(iface, lease, server_duid)
@@ -199,6 +253,8 @@ def release_port(iface, cause, *, ports_conf, lease_file, run, publish, log, sle
     deadline = clock() + CONFIRM_SECONDS
     while True:
         _, left = read_leases(lease_file, addresses, sleep)
+        now = wall()
+        left = [lease for lease in left if not granted_after(lease, lease_times, started, now)]
         if not left:
             break
         if clock() >= deadline:
@@ -260,7 +316,7 @@ def log(priority, message):
 
 def take_lock(lock, sleep=time.sleep):
     """The release lock, waiting at most LOCK_SECONDS for another release to finish (a caller's own timeout,
-    fpgas.online-poe's 60 s, counts on that bound); Failed after that."""
+    fpgas.online-poe's 75 s, counts on that bound); Failed after that."""
     for _ in range(LOCK_SECONDS * 2):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -272,12 +328,13 @@ def take_lock(lock, sleep=time.sleep):
 
 def main(argv):
     syslog.openlog("fpgas-lease-release", 0, syslog.LOG_DAEMON)
+    started = time.time()  # when the release was asked: before any wait on the lock
     try:
         iface, cause = parse_args(argv)
         with open(LOCK_FILE, "w") as lock:
             take_lock(lock)  # two dhcp_release6 runs would fight over UDP port 546
             release_port(iface, cause, ports_conf=PORTS_CONF, lease_file=LEASE_FILE,
-                         run=subprocess.run, publish=publish_record, log=log)
+                         run=subprocess.run, publish=publish_record, log=log, started=started)
     except Refused as exc:
         log(syslog.LOG_WARNING, f"refused: {exc}")
         return 2
