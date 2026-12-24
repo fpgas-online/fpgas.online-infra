@@ -25,7 +25,10 @@ the provisioned root as a public OCI image at `ghcr.io/fpgas-online/nfsroot`
 pulls is moved only by `vm-test.yml`'s promote job, on main, after the
 virtual Pi has netbooted that image and registered). The server
 runs dnsmasq (DHCP/TFTP), NFS, and a Django web app; its `img` role pulls the
-image (podman, digest-stamped) and extracts it to `/srv/nfs/rpi/<dist>`, and
+image (podman, digest-stamped) and extracts it to `/srv/nfs/rpi/<dist>` (the
+single root, at every site today; the versioned layout,
+`/srv/nfs/rpi/versions/<id>` with `current` naming the one the Pis boot, is on
+only in the CI VM: `ansible/roles/nfsroot_versions/README.md`), and
 `fixpi` applies the site layer (pi password, ssh host keys, controller
 authorized_keys, the Tiny Tapeout bridge's enablement, per-site config) on top. The image build
 keeps the site layer out with `fixpi_image_build` (true only in

@@ -41,7 +41,11 @@ journal and the kernel log.
 - **See what a board plans**: `nfsroot-watchdog status`.
 - **Pin the whole fleet**: on the gateway,
   `touch {{ nfs_root }}/root/etc/nfsroot-watchdog/inhibit`. Remove it to
-  release the fleet.
+  release the fleet. This is the command at every site today. On a site with
+  the versioned NFS root (not switched on anywhere yet;
+  [roles/nfsroot_versions](../nfsroot_versions/README.md)), a touch reaches
+  only the boards on that one version: there it is
+  `nfsroot-generation inhibit /srv/nfs/rpi` instead.
 - **Converge without rebooting anyone**: `-e nfsroot_generation_bump=never`.
   Boards keep their stale handles until they next reboot for another reason. The [board restart
   service](../fleet_watchdog/README.md) is not told about such an update. It only reports a board that then refuses
