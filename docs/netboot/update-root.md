@@ -104,7 +104,9 @@ ping, its port draws about 1.9 W and its link is down. The gateway's watchdog cy
 the hour after the new generation ([Power-cycling a board](../network/power-cycle.md), "By the gateway's watchdog").
 
 What two updates at welland showed. The releases were at 00:17 on 23 December 2026 and at 00:13 on 24 December
-(ACDT):
+(ACDT). The per-board times are in
+[fpgas.online-infra PR 447](https://github.com/fpgas-online/fpgas.online-infra/pull/447), and the counts in
+[the revision 1.4 plan](../superpowers/plans/2026-12-20-pi3bplus-rev14-firmware-hang.md) ("How often"):
 
 - Every board that hung at its restart was a Pi 3B+ of revision 1.4. Welland has six of them, and two of the six hung
   each time: `Pi 3 Model B+ 1 GB 00000000c7fd25ca` both times, `Pi 3 Model B+ 1 GB 00000000c7af9bdc` the first time
@@ -131,12 +133,12 @@ next reboots or `nfsroot-watchdog release`. `nfsroot-watchdog status` on a board
 $ uv run ansible-playbook ansible/verify-server.yml --limit fpgas.online
 ```
 
-For `verify-pi.yml`, name the Pis by address, as found in step 1: the inventory lists none, and the trailing
-comma matters. They are reached through their gateway ([Deploying to a gateway](../gateway/deploy.md#4-check)
-says how):
+For `verify-pi.yml`, name the Pis by address, as found in step 1: the inventory lists none. Put the addresses
+you wrote down in place of `<address-1>,<address-2>,`, each followed by a comma; the trailing comma matters. They
+are reached through their gateway ([Deploying to a gateway](../gateway/deploy.md#4-check) says how):
 
 ```console
-$ uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i 10.21.2.33,10.21.2.46, \
+$ uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i <address-1>,<address-2>, \
     -e verify_pi_hosts='10.21.*' -e verify_pi_via=fpgas.online
 ```
 
