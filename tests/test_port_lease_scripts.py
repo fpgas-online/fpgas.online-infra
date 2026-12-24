@@ -257,6 +257,22 @@ def test_a_release_whose_record_is_not_published_still_releases_and_says_so(tmp_
                          "released v6 2404:e80:a137:2102::48 IAID 318764444 on v2248 (cause: link-down)"]
 
 
+def test_one_record_lost_of_two_is_still_unpublished_and_the_other_is_sent(tmp_path):
+    ports_conf, leases = write(tmp_path, LEASES)
+    gw = Gateway(leases)
+    answers = iter([True, False])  # the v4 record reaches the broker, the v6 one does not
+
+    def publish(record):
+        took = next(answers)
+        if took:
+            gw.published.append(record)
+        return took
+    gw.publish = publish
+    with pytest.raises(release.Unpublished, match="released 2, but 1 lease record"):
+        gw.call("v2248", "link-down", ports_conf)
+    assert [r["family"] for r in gw.published] == [4]
+
+
 def test_a_tool_that_fails_is_a_failure(tmp_path):
     ports_conf, leases = write(tmp_path, LEASES)
     gw = Gateway(leases)
