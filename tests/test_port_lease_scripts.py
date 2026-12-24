@@ -170,6 +170,10 @@ def test_a_file_that_never_reads_the_same_twice_is_a_failure(tmp_path):
 # --- the release ----------------------------------------------------------------------------------------------
 
 
+# when the release was asked (the script's start): after every lease of LEASES was granted (expiry less 5 min)
+STARTED = 1_791_965_000.0
+
+
 def write(tmp_path, leases):
     (tmp_path / "ports.conf").write_text(PORTS_CONF)
     (tmp_path / "leases").write_text(leases)
@@ -198,11 +202,12 @@ class Gateway:
             self.path.write_text("\n".join(lines) + "\n")
         return types.SimpleNamespace(returncode=0, stderr="")
 
-    def call(self, iface, cause, ports_conf):
+    def call(self, iface, cause, ports_conf, started=STARTED, wall=None):
         clock = iter(range(0, 100))
         return release.release_port(iface, cause, ports_conf=ports_conf, lease_file=self.path, run=self.run,
                                     publish=self.publish, log=lambda p, m: self.logged.append(m),
-                                    sleep=lambda s: None, clock=lambda: next(clock))
+                                    sleep=lambda s: None, clock=lambda: next(clock), started=started,
+                                    wall=lambda: started + 60 if wall is None else wall)
 
 
 def test_both_leases_of_the_port_are_released_with_dnsmasqs_tools_and_logged(tmp_path):
@@ -279,6 +284,147 @@ def test_a_tool_that_fails_is_a_failure(tmp_path):
     gw.run = lambda argv, **k: types.SimpleNamespace(returncode=255, stderr="bind failed")
     with pytest.raises(release.Failed, match="exited 255"):
         gw.call("v2248", "link-down", ports_conf)
+
+
+# --- a lease granted after the release was asked (#453) --------------------------------------------------------
+
+
+V4_48 = ipaddress.ip_address("10.21.2.48")
+V6_48 = ipaddress.ip_address("2404:e80:a137:2102::48")
+
+
+def test_the_ports_lease_time_is_read_for_each_of_its_addresses():
+    assert release.port_lease_times(PORTS_CONF, "v2248") == {V4_48: 300, V6_48: 300}
+
+
+@pytest.mark.parametrize("field, seconds", [
+    ("45s", 120),  # dnsmasq raises a lease time under two minutes to 120 s (option.c, dhcp-range)
+    ("120s", 120), ("5m", 300), ("12h", 43200), ("2d", 172800), ("1w", 604800), ("5M", 300), ("infinite", None),
+])
+def test_dnsmasqs_lease_time_forms_are_read_as_it_reads_them(field, seconds):
+    text = f"interface=v2248\ndhcp-range=tag:v2248,10.21.2.48,10.21.2.48,255.255.0.0,{field}\n"
+    assert release.port_lease_times(text, "v2248") == {V4_48: seconds}
+
+
+@pytest.mark.parametrize("line", [
+    "dhcp-range=tag:v2248,10.21.2.48,10.21.2.48,255.255.0.0",  # no lease time: dnsmasq would take its default
+    "dhcp-range=tag:v2248,2404:e80:a137:2102::48,2404:e80:a137:2102::48,off-link,64",  # "64" is the prefix length
+    "dhcp-range=tag:v2248,10.21.2.48,10.21.2.48,255.255.0.0,300",  # a bare number cannot be told from a field
+    "dhcp-range=tag:v2248,10.21.2.48,10.21.2.48,255.255.0.0,5x",
+    "dhcp-range=tag:v2248,10.21.2.48,10.21.2.48,255.255.0.0,deprecated",
+])
+def test_a_lease_time_that_cannot_be_read_is_a_failure_and_nothing_is_released(tmp_path, line):
+    with pytest.raises(release.Failed, match="lease time"):
+        release.port_lease_times(f"interface=v2248\n{line}\n", "v2248")
+    ports_conf, leases = write(tmp_path, LEASES)
+    ports_conf.write_text(f"interface=v2248\n{line}\n")
+    gw = Gateway(leases)
+    with pytest.raises(release.Failed, match="lease time"):
+        gw.call("v2248", "power-cycle", ports_conf)
+    assert gw.ran == [] and gw.published == []
+
+
+def test_at_a_link_down_the_boards_lease_was_granted_before_and_is_released(tmp_path):
+    """The switch poller's own case: the link goes down, then the script starts, so the board's lease is older."""
+    granted = STARTED - 100
+    ports_conf, leases = write(tmp_path, f"{int(granted) + 300} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "link-down", ports_conf) == 1
+    assert gw.ran == [["/usr/bin/dhcp_release", "v2248", "10.21.2.48", "b8:27:eb:e3:e7:e4"]]
+    assert gw.logged == ["released v4 10.21.2.48 b8:27:eb:e3:e7:e4 on v2248 (cause: link-down)"]
+
+
+def test_a_lease_renewed_late_in_its_life_but_before_the_cut_is_released(tmp_path):
+    """dnsmasq sets the expiry to now + the lease time at every renewal (lease.c lease_set_expires): a lease first
+    granted long ago and renewed 20 s before the release was asked is dated by that renewal, still before."""
+    renewed = STARTED - 20
+    ports_conf, leases = write(tmp_path, f"{int(renewed) + 300} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf) == 1
+
+
+def test_a_lease_granted_after_the_release_was_asked_is_left_and_the_port_named(tmp_path):
+    """The race of #453: the release waited on its lock past the port's power-on, and the board booted again."""
+    granted = STARTED + 30
+    ports_conf, leases = write(tmp_path, f"{int(granted) + 300} 98:fe:54:13:f5:4e 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 35) == 0
+    assert gw.ran == [] and gw.published == []
+    assert gw.logged == ["v2248: left 1 lease granted after the release was asked (cause: power-cycle)"]
+    assert "10.21.2.48" not in gw.logged[0] and "98:fe" not in gw.logged[0]
+
+
+def test_a_lease_dated_in_the_second_the_release_was_asked_is_released_and_one_a_second_later_is_left(tmp_path):
+    """dnsmasq's expiry is whole seconds from a "now" taken no later than the grant: a lease dated exactly at the
+    start may have been granted before it, so only a grant dated after the start is fresh."""
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) + 300} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 5) == 1
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) + 1 + 300} 98:fe:54:13:f5:4e 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 5) == 0
+    assert gw.ran == []
+
+
+def test_two_boards_on_one_port_the_old_lease_is_released_and_the_fresh_one_left(tmp_path):
+    """The old board's IPv6 lease from before the cut, and the new board's IPv4 lease from after it."""
+    text = (f"{int(STARTED) + 30 + 300} 98:fe:54:13:f5:4e 10.21.2.48 pi-sw2-p48 *\n"
+            f"duid {SERVER_DUID}\n"
+            f"{int(STARTED) - 200 + 300} 318764444 2404:e80:a137:2102::48 pi-sw2-p48 {CLIENT_DUID}\n")
+    ports_conf, leases = write(tmp_path, text)
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 40) == 1
+    assert [argv[0] for argv in gw.ran] == ["/usr/bin/dhcp_release6"]
+    assert [r["family"] for r in gw.published] == [6]
+    assert gw.logged == ["v2248: left 1 lease granted after the release was asked (cause: power-cycle)",
+                         "released v6 2404:e80:a137:2102::48 IAID 318764444 on v2248 (cause: power-cycle)"]
+    assert " 10.21.2.48 " in leases.read_text()
+
+
+def test_a_lease_with_no_expiry_cannot_be_dated_and_is_released(tmp_path):
+    """An expiry of 0 is dnsmasq's infinite lease (lease.c lease_set_expires): nothing proves it fresh."""
+    ports_conf, leases = write(tmp_path, "0 b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf) == 1
+
+
+def test_a_port_whose_lease_time_is_infinite_has_its_leases_released(tmp_path):
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) + 400} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    ports_conf.write_text("interface=v2248\ndhcp-range=tag:v2248,10.21.2.48,10.21.2.48,255.255.0.0,infinite\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf) == 1
+
+
+def test_a_lease_granted_under_an_earlier_longer_lease_time_is_released(tmp_path):
+    """Its expiry is further off than a lease granted now could have: it is not dated by today's lease time."""
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) + 36000} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf) == 1
+
+
+def test_a_lease_granted_after_the_release_does_not_count_as_the_old_one_still_there(tmp_path):
+    """The new board leases the address the moment the old lease is gone: the release still confirms."""
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) - 100 + 300} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    run = gw.run
+
+    def released_then_leased_again(argv, **kwargs):
+        done = run(argv, **kwargs)
+        leases.write_text(f"{int(STARTED) + 50 + 300} 98:fe:54:13:f5:4e 10.21.2.48 pi-sw2-p48 *\n")
+        return done
+    gw.run = released_then_leased_again
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 55) == 1
+    assert [r["mac"] for r in gw.published] == ["b8:27:eb:e3:e7:e4"]
+
+
+def test_main_dates_the_leases_by_its_start_before_the_lock(installed, monkeypatch):
+    times = iter([1000.0, 2000.0])
+    monkeypatch.setattr(release.time, "time", lambda: next(times))
+    order = []
+    monkeypatch.setattr(release, "take_lock", lambda lock: order.append(("lock", release.time.time())))
+    monkeypatch.setattr(release, "release_port", lambda *a, **k: order.append(("release", k["started"])))
+    assert release.main(["v2248", "--cause", "power-cycle"]) == 0
+    assert order == [("lock", 2000.0), ("release", 1000.0)]
 
 
 # --- the lease event script -----------------------------------------------------------------------------------
@@ -811,3 +957,6 @@ def test_the_port_table_reads_the_rendered_template_and_maps_v6_by_address_not_b
     assert table[ipaddress.ip_address("2404:e80:a137:2102::2")] == ("v2202", 300)
     assert table[ipaddress.ip_address("10.21.2.30")] == ("v2230", 300)
     assert ipaddress.ip_address("10.21.0.130") not in table
+    # the release script reads the same lease time, for each port's two addresses
+    assert release.port_lease_times(text, "v2230") == {ipaddress.ip_address("10.21.2.30"): 300,
+                                                       ipaddress.ip_address("2404:e80:a137:2102::30"): 300}
