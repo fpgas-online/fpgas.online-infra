@@ -15,15 +15,19 @@ its comments of 17 and 18 December 2026. Times below are Adelaide (ACDT).
   On 17 December 2026 the gateway saw six of them, by MAC (and, as an observation of that day, on switch 2 ports
   2, 9, 10, 11, 12 and 13): `b8:27:eb:6d:05:b3`, `b8:27:eb:8a:47:4c`, `b8:27:eb:af:9b:dc`, `b8:27:eb:5f:ad:00`,
   `b8:27:eb:27:18:60`, `b8:27:eb:fd:25:ca`. No revision 1.3 board, Pi 4 or Pi 5 has hung this way.
-- **How often.** Counted in the issue:
+- **How often.** Counted in the issue, and since:
 
   | | Hung |
   |---|---|
   | Revision 1.4, restarting itself after a root deploy (16, 17 and 18 Dec) | 8 of 18 |
   | Revision 1.4, warm restart in the trial of 17 Dec (`systemctl reboot` or `reboot -f`) | 3 of 6 |
   | Revision 1.4, cold boot after a PoE cycle (deploys and trial) | 7 of 20 |
+  | Revision 1.4, restarting itself after the root updates of 23 and 24 Dec (added 24 Dec) | 4 of 12 |
+  | Revision 1.4, cold boot after the fleet watchdog's PoE cycle, the same two nights (added 24 Dec) | 3 of 7 |
 
-  Together, 18 of 44 boots: about 0.4 a boot. sysrq `b` came back 3 of 3, which at that rate is chance one time in
+  The first three rows together are 18 of 44 boots: about 0.4 a boot. The two nights of 23 and 24 December alone
+  give 7 of 19 (0.37), so "about one boot in three" holds. All five rows together are 25 of 63 (0.40). sysrq `b`
+  came back 3 of 3, which at 0.4 a boot is chance one time in
   five, so it proves nothing.
 - **Where it stops.** On every hang that was traced (the 5 of the trial), the gateway's TFTP log is the same as a
   good boot's up to `sent .../boot/config.txt`, and then the board asks for nothing more. A good boot asks, in the
