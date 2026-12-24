@@ -49,7 +49,12 @@ keys and host key.
 - **Host key.** Every board presents the same ED25519 host key,
   `SHA256:tL3Mm5hn0pSKtUhZxl9CuJTMh5fFpAYxPdFq5tGlRhI` (public key ending
   `…hN/k2`). It is the site's, not the image's. The img pull's rsync
-  excludes `/etc/ssh/ssh_host_*`, so a new image keeps it.
+  excludes `/etc/ssh/ssh_host_*`, so a new image keeps it. That is how it
+  works at every site today. The versioned NFS root, not switched on
+  anywhere yet ([roles/nfsroot_versions](../../ansible/roles/nfsroot_versions/README.md)),
+  writes the host keys into each version from the vault instead, and refuses
+  a host key that differs from this one while the old root exists, so the
+  fingerprint stays the same.
 
 ## Who owns `authorized_keys`, and why a key change reboots the fleet
 
