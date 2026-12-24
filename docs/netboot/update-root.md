@@ -133,9 +133,11 @@ next reboots or `nfsroot-watchdog release`. `nfsroot-watchdog status` on a board
 $ uv run ansible-playbook ansible/verify-server.yml --limit fpgas.online
 ```
 
-For `verify-pi.yml`, name the Pis by address, as found in step 1: the inventory lists none. Put the addresses
-you wrote down in place of `<address-1>,<address-2>,`, each followed by a comma; the trailing comma matters. They
-are reached through their gateway ([Deploying to a gateway](../gateway/deploy.md#4-check) says how):
+For `verify-pi.yml`, name the Pis by address, as found in step 1: the inventory lists none. Put one address for
+each Pi you wrote down in place of `<address-1>,<address-2>,`, each followed by a comma, even a single one; the
+trailing comma matters. `10.21.*` is not a placeholder: it is the pattern of the site's Pi network, which selects
+those addresses. They are reached through their gateway ([Deploying to a gateway](../gateway/deploy.md#4-check)
+says how):
 
 ```console
 $ uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i <address-1>,<address-2>, \
