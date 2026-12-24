@@ -354,6 +354,18 @@ def test_a_lease_granted_after_the_release_was_asked_is_left_and_the_port_named(
     assert "10.21.2.48" not in gw.logged[0] and "98:fe" not in gw.logged[0]
 
 
+def test_a_lease_dated_in_the_second_the_release_was_asked_is_released_and_one_a_second_later_is_left(tmp_path):
+    """dnsmasq's expiry is whole seconds from a "now" taken no later than the grant: a lease dated exactly at the
+    start may have been granted before it, so only a grant dated after the start is fresh."""
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) + 300} b8:27:eb:e3:e7:e4 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 5) == 1
+    ports_conf, leases = write(tmp_path, f"{int(STARTED) + 1 + 300} 98:fe:54:13:f5:4e 10.21.2.48 pi-sw2-p48 *\n")
+    gw = Gateway(leases)
+    assert gw.call("v2248", "power-cycle", ports_conf, wall=STARTED + 5) == 0
+    assert gw.ran == []
+
+
 def test_two_boards_on_one_port_the_old_lease_is_released_and_the_fresh_one_left(tmp_path):
     """The old board's IPv6 lease from before the cut, and the new board's IPv4 lease from after it."""
     text = (f"{int(STARTED) + 30 + 300} 98:fe:54:13:f5:4e 10.21.2.48 pi-sw2-p48 *\n"
