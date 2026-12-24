@@ -109,7 +109,7 @@ What two updates at welland showed. The releases were at 00:17 on 23 December 20
 - Every board that hung at its restart was a Pi 3B+ of revision 1.4. Welland has six of them, and two of the six hung
   each time: `Pi 3 Model B+ 1 GB 00000000c7fd25ca` both times, `Pi 3 Model B+ 1 GB 00000000c7af9bdc` the first time
   and `Pi 3 Model B+ 1 GB 0000000097271860` the second. No revision 1.3 board, Pi 4 or Pi 5 hung.
-- The watchdog brought each hung board back by itself once its hold had ended. Its first cycles came 66 and 68 minutes
+- The watchdog brought each hung board back by itself once its hold had ended. Its first cycles came 66 and 69 minutes
   after the release. Each cycle holds the power off for 30 s. A hung board needed one, two or three cycles, about
   15 minutes apart; the watchdog's limit at welland was five cycles then. No hung board was cycled by hand.
 - The other boards were back between about 10 and 41 minutes after the release. The hung boards were back between
