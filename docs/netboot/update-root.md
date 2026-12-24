@@ -102,6 +102,19 @@ A Pi 3B+ of revision 1.4 hangs in its boot firmware on about one boot in three, 
 cycle alike ([nfsroot-watchdog issue 15](https://github.com/fpgas-online/nfsroot-watchdog/issues/15)): it answers no
 ping, its port draws about 1.9 W and its link is down. The gateway's watchdog cycles such a board by itself, but not in
 the hour after the new generation ([Power-cycling a board](../network/power-cycle.md), "By the gateway's watchdog").
+
+What two updates at welland showed. The releases were at 00:17 on 23 December 2026 and at 00:13 on 24 December
+(ACDT):
+
+- Every board that hung at its restart was a Pi 3B+ of revision 1.4. Welland has six of them, and two of the six hung
+  each time: `Pi 3 Model B+ 1 GB 00000000c7fd25ca` both times, `Pi 3 Model B+ 1 GB 00000000c7af9bdc` the first time
+  and `Pi 3 Model B+ 1 GB 0000000097271860` the second. No revision 1.3 board hung.
+- The watchdog brought each one back by itself once the hour was over. Each of its cycles holds the power off for
+  30 s. Each hung board needed one, two or three cycles; the watchdog's limit at welland was five cycles then. Nobody
+  cycled a board by hand.
+- The other boards were back between about 10 and 41 minutes after the release. A board that hung was back between
+  1 h 8 min and 1 h 38 min after it, so allow up to about 1 h 40 min before the fleet is whole again.
+
 Cycle it by hand only while the watchdog is off ([the role's README](../../ansible/roles/fleet_watchdog/README.md)),
 or after it has given that port up: `journalctl -u fleet-watchdog` on the gateway then names the port, with "Needs
 on-site attention". Cycle the port, and cycle it again each time the board still shows 1.9 W with no link 3 minutes
