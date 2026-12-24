@@ -25,8 +25,14 @@ versions/                  the one NFS export versioned boards use
   legacy-bookworm -> ../bookworm   only on a site that had the single root before
 current -> versions/<id>   written only by nfsroot-generation
 work/                      a deploy's temporary trees, outside the export
+work.lock                  the build lock, held while a deploy builds
+nfsroot-generation.lock    nfsroot-generation's flock file
 empty/{boot,root}          what current names on a fresh gateway, before the first publish
 ```
+
+`site.yml`'s first play lays this out (`tasks/layout.yml`). It never re-points an existing `current`, and it refuses a
+name that is already something else. It also refuses a legacy root without a generation marker
+(`root/etc/nfsroot-watchdog/generation`): without one, the first publish could not reach the boards booted from it.
 
 A version's `<id>` is its build time and the image's digest, for example `20261223T231904Z-85e4d2235387`. The boards
 boot through `current`: dnsmasq's TFTP root is `current/boot`, and the cmdline each version carries names its own
@@ -78,7 +84,7 @@ These are for after the layout is on. **Today, at every site, use roles/nfsroot_
   - A `touch .../root/etc/nfsroot-watchdog/inhibit`, today's single-root command, would reach only the boards booted
     from that one version.
   - `uninhibit` restarts the stagger, so a long hold does not end with every board rebooting at once.
-- **Hold one board:** `sudo nfsroot-watchdog inhibit` on the board, as today.
+- **Hold one board:** `sudo nfsroot-watchdog inhibit` on the board, as today. It holds until that board's next boot.
 - **Old versions:** they are kept until someone deletes them. Never delete one a board still runs.
 
 ## Checks
