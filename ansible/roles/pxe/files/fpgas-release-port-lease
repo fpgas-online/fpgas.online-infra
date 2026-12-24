@@ -15,7 +15,8 @@ fpgas-lease-release) and published as a lease record on the site's MQTT broker (
 and broker address from /etc/fpgas/lease-events.conf).
 
 Exit: 0 released or nothing to release; 1 a lease is still there, or a tool or file failed; 2 the arguments were
-refused (nothing was read or released).
+refused (nothing was read or released); 3 released, but a lease record was not published (the lease file and the
+syslog line say the release happened; the broker does not know).
 
 All paths are constants: the functions below take them as parameters only so the tests can import this file and
 point them at test files; the command line has no way to change them.
@@ -66,6 +67,10 @@ class Refused(Exception):
 
 class Failed(Exception):
     """A file or a tool did not do what it must."""
+
+
+class Unpublished(Exception):
+    """Every lease was released, but at least one record of it did not reach the broker."""
 
 
 def parse_args(argv):
@@ -175,7 +180,8 @@ def lease_record(iface, lease, cause, at):
 
 def release_port(iface, cause, *, ports_conf, lease_file, run, publish, log, sleep=time.sleep,
                  clock=time.monotonic):
-    """Release every lease of the port `iface`. Returns the number released; Refused or Failed otherwise."""
+    """Release every lease of the port `iface`. Returns the number released; Refused or Failed otherwise, and
+    Unpublished when the release happened but `publish` returned false for a record."""
     with open(ports_conf, encoding="utf-8") as f:
         addresses = set(port_addresses(f.read(), iface))
     server_duid, held = read_leases(lease_file, addresses, sleep)
@@ -199,11 +205,15 @@ def release_port(iface, cause, *, ports_conf, lease_file, run, publish, log, sle
             raise Failed(f"{iface}: still leased after release: " + ", ".join(str(x["address"]) for x in left))
         sleep(0.5)
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    unpublished = 0
     for lease in held:
         who = lease.get("mac") or f"IAID {lease['iaid']}"
         log(syslog.LOG_NOTICE, f"released v{lease['address'].version} {lease['address']} {who} on {iface} "
                                f"(cause: {cause})")
-        publish(lease_record(iface, lease, cause, at))
+        if not publish(lease_record(iface, lease, cause, at)):
+            unpublished += 1
+    if unpublished:
+        raise Unpublished(f"{iface}: released {len(held)}, but {unpublished} lease record(s) not published")
     return len(held)
 
 
@@ -223,8 +233,8 @@ def read_config(path):
 
 
 def publish_record(record):
-    """One record on the broker. Anything that stops it (the config, the broker) is logged, not fatal: the release
-    has happened, and the lease file and the syslog line say so."""
+    """One record on the broker: True when mosquitto_pub took it. Anything that stops it (the config, the broker) is
+    logged and returns False; the release has happened, and the lease file and the syslog line say so."""
     try:
         site, broker = read_config(EVENTS_CONF)
         if not os.path.isfile(os.path.join(BROKER_LOGIN, "mosquitto_pub")):
@@ -235,9 +245,11 @@ def publish_record(record):
                               timeout=TOOL_TIMEOUT, check=False)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         log(syslog.LOG_WARNING, f"lease record not published: {exc}")
-        return
+        return False
     if done.returncode != 0:
         log(syslog.LOG_WARNING, f"lease record not published: mosquitto_pub exited {done.returncode}")
+        return False
+    return True
 
 
 def log(priority, message):
@@ -269,6 +281,9 @@ def main(argv):
     except Refused as exc:
         log(syslog.LOG_WARNING, f"refused: {exc}")
         return 2
+    except Unpublished as exc:
+        log(syslog.LOG_ERR, f"released, but not published: {exc}")
+        return 3
     except (Failed, OSError, ValueError) as exc:
         log(syslog.LOG_ERR, f"failed: {exc}")
         return 1

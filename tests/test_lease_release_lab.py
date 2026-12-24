@@ -172,7 +172,8 @@ def test_one_ports_v4_and_v6_leases_are_released_and_the_other_ports_kept(lab):
         return subprocess.run(["sudo", "ip", "netns", "exec", "gw", *argv], **kwargs)
 
     released = release.release_port("v2101", "link-down", ports_conf=work / "ports.conf", lease_file=work / "leases",
-                                    run=run, publish=published.append, log=lambda p, m: logged.append(m))
+                                    run=run, publish=lambda r: published.append(r) or True,
+                                    log=lambda p, m: logged.append(m))
     assert released == 2
     after = leased(work)
     assert not ({"10.21.1.1", "2001:db8:a137:2101::1"} & after), after

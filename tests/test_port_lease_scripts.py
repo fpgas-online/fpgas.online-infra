@@ -179,8 +179,15 @@ def write(tmp_path, leases):
 class Gateway:
     """dnsmasq answering the tools: each release removes that lease from the file (or does not, if told)."""
 
-    def __init__(self, leases_path, honour=True):
+    def __init__(self, leases_path, honour=True, broker_up=True):
         self.path, self.honour, self.ran, self.published, self.logged = leases_path, honour, [], [], []
+        self.broker_up = broker_up
+
+    def publish(self, record):
+        """publish_record's answer: True when the broker took the record."""
+        if self.broker_up:
+            self.published.append(record)
+        return self.broker_up
 
     def run(self, argv, **kwargs):
         assert kwargs["env"] == release.CHILD_ENV and kwargs["timeout"] == release.TOOL_TIMEOUT
@@ -194,7 +201,7 @@ class Gateway:
     def call(self, iface, cause, ports_conf):
         clock = iter(range(0, 100))
         return release.release_port(iface, cause, ports_conf=ports_conf, lease_file=self.path, run=self.run,
-                                    publish=self.published.append, log=lambda p, m: self.logged.append(m),
+                                    publish=self.publish, log=lambda p, m: self.logged.append(m),
                                     sleep=lambda s: None, clock=lambda: next(clock))
 
 
@@ -237,6 +244,33 @@ def test_a_lease_still_there_after_the_release_is_a_failure(tmp_path):
     with pytest.raises(release.Failed, match="still leased"):
         gw.call("v2248", "link-down", ports_conf)
     assert gw.published == []
+
+
+def test_a_release_whose_record_is_not_published_still_releases_and_says_so(tmp_path):
+    ports_conf, leases = write(tmp_path, LEASES)
+    gw = Gateway(leases, broker_up=False)
+    with pytest.raises(release.Unpublished, match="released 2, but 2 lease record"):
+        gw.call("v2248", "link-down", ports_conf)
+    # both leases were released and logged before the records were lost
+    assert len(gw.ran) == 2 and " 10.21.2.48 " not in leases.read_text()
+    assert gw.logged == ["released v4 10.21.2.48 b8:27:eb:e3:e7:e4 on v2248 (cause: link-down)",
+                         "released v6 2404:e80:a137:2102::48 IAID 318764444 on v2248 (cause: link-down)"]
+
+
+def test_one_record_lost_of_two_is_still_unpublished_and_the_other_is_sent(tmp_path):
+    ports_conf, leases = write(tmp_path, LEASES)
+    gw = Gateway(leases)
+    answers = iter([True, False])  # the v4 record reaches the broker, the v6 one does not
+
+    def publish(record):
+        took = next(answers)
+        if took:
+            gw.published.append(record)
+        return took
+    gw.publish = publish
+    with pytest.raises(release.Unpublished, match="released 2, but 1 lease record"):
+        gw.call("v2248", "link-down", ports_conf)
+    assert [r["family"] for r in gw.published] == [4]
 
 
 def test_a_tool_that_fails_is_a_failure(tmp_path):
@@ -630,7 +664,7 @@ def installed(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "LOCK_FILE", str(tmp_path / "lock"))
     monkeypatch.setattr(release.syslog, "syslog", lambda *a: None)
     published = []
-    monkeypatch.setattr(release, "publish_record", published.append)
+    monkeypatch.setattr(release, "publish_record", lambda record: published.append(record) or True)
     return leases, published
 
 
@@ -651,6 +685,15 @@ def test_main_exits_1_when_the_lease_is_still_there(installed, monkeypatch):
     assert published == []
 
 
+def test_main_exits_3_when_released_but_a_record_was_not_published(installed, monkeypatch):
+    leases, _ = installed
+    gw = Gateway(leases)
+    monkeypatch.setattr(release.subprocess, "run", gw.run)
+    monkeypatch.setattr(release, "publish_record", lambda record: False)
+    assert release.main(["v2248", "--cause", "power-off"]) == 3
+    assert len(gw.ran) == 2 and " 10.21.2.48 " not in leases.read_text()
+
+
 def test_main_refuses_an_interface_its_ports_conf_does_not_have(installed, monkeypatch):
     def refuse(*a, **k):
         raise AssertionError("ran a tool")
@@ -662,7 +705,7 @@ def test_a_broken_lease_events_config_does_not_stop_the_release(tmp_path, monkey
     monkeypatch.setattr(release, "EVENTS_CONF", str(tmp_path / "missing.conf"))
     logged = []
     monkeypatch.setattr(release, "log", lambda priority, message: logged.append(message))
-    release.publish_record({"event": "released"})
+    assert release.publish_record({"event": "released"}) is False
     assert any("not published" in m for m in logged)
 
 
@@ -675,7 +718,7 @@ def test_a_release_record_is_not_published_without_the_broker_login(tmp_path, mo
     monkeypatch.setattr(release.subprocess, "run", lambda *a, **k: pytest.fail("ran mosquitto_pub"))
     logged = []
     monkeypatch.setattr(release, "log", lambda priority, message: logged.append(message))
-    release.publish_record({"event": "released"})
+    assert release.publish_record({"event": "released"}) is False
     assert logged == [f"lease record not published: no broker login ({tmp_path / 'absent'}/mosquitto_pub, "
                       "roles/mqtt_credentials)"]
 
@@ -690,10 +733,24 @@ def test_a_release_record_is_published_with_the_broker_login(tmp_path, monkeypat
     calls = []
     monkeypatch.setattr(release.subprocess, "run",
                         lambda argv, **k: calls.append((argv, k)) or subprocess.CompletedProcess(argv, 0))
-    release.publish_record({"event": "released"})
+    assert release.publish_record({"event": "released"}) is True
     (argv, kwargs), = calls
     assert "-P" not in argv and "-u" not in argv  # the password is not on a command line
     assert kwargs["env"] == {**release.CHILD_ENV, "XDG_CONFIG_HOME": str(tmp_path / "login")}
+
+
+def test_a_release_record_the_broker_refuses_is_not_published(tmp_path, monkeypatch):
+    conf = tmp_path / "lease-events.conf"
+    conf.write_text("site=welland\nbroker=10.21.0.1\n")
+    (tmp_path / "login").mkdir()
+    (tmp_path / "login" / "mosquitto_pub").write_text("-u fpgas-gateway\n-P x\n")
+    monkeypatch.setattr(release, "EVENTS_CONF", str(conf))
+    monkeypatch.setattr(release, "BROKER_LOGIN", str(tmp_path / "login"))
+    monkeypatch.setattr(release.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 5))
+    logged = []
+    monkeypatch.setattr(release, "log", lambda priority, message: logged.append(message))
+    assert release.publish_record({"event": "released"}) is False
+    assert logged == ["lease record not published: mosquitto_pub exited 5"]
 
 
 def test_the_publisher_needs_the_login_systemd_hands_over(tmp_path):
