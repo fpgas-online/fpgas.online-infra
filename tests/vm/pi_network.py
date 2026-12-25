@@ -64,8 +64,8 @@ CABLE_OUT_S = 20
 CONTROL_WINDOW_S = 120  # how long the Pi's address is read after the swap
 LOST_S = 60  # silence at the end of the gateway's ping that counts as lost for good
 # The gateway pings for LOST_S longer than the address is read, so a Pi lost at any time in the reads' window still
-# shows LOST_S of silence at the end (#451): when the swap takes the Pi off varies, and in 45 runs of 22-24 Dec it
-# went quiet between 5 s and 64 s after the ping began; the two at 61 s and 64 s failed with 120 s of ping.
+# shows LOST_S of silence at the end (#451): how soon after the swap the Pi goes quiet varies from run to run, and a
+# Pi that went quiet more than CONTROL_WINDOW_S - LOST_S into a ping as long as the reads failed as "proved nothing".
 PING_WINDOW_S = CONTROL_WINDOW_S + LOST_S
 DJANGO_DIR = "/srv/www/pib"
 SITE_USER = "admin"

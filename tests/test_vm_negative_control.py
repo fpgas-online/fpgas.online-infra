@@ -23,7 +23,7 @@ def test_the_ping_runs_lost_s_past_the_address_reads():
 
 
 def test_a_pi_lost_64_s_in_shows_lost_s_of_silence():
-    """The worst of 22-24 Dec: quiet 64 s after the ping began (run 51464039102), which 120 s of ping gave 56 s."""
+    """Quiet 64 s after the ping began, as in run 51464039102, where a ping as long as the reads saw 56 s."""
     started = 1_800_000_000.0
     gap, answers = pi_network._ping_gap(gateway(started, 64), started, pi_network.PING_WINDOW_S)
     assert gap >= pi_network.LOST_S and answers == 320
