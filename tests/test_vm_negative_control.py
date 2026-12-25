@@ -168,3 +168,9 @@ def test_a_pi_lost_only_briefly_still_fails_the_control(clock):
 def test_an_address_back_from_plain_dhcp_is_the_proof(clock, capsys):
     Lab(clock, quiet_at=10, back_at=40).control()
     assert "its address is now held by plain DHCP, with a finite lifetime" in capsys.readouterr().out
+
+
+def test_a_pi_lost_only_after_the_reads_fails_the_control(clock):
+    """Its neighbour entry has failed by the end, but its silence is shorter than LOST_S: not proved lost."""
+    with pytest.raises(pi_network.Step, match="the negative control proved nothing"):
+        Lab(clock, quiet_at=pi_network.PING_WINDOW_S - pi_network.LOST_S / 2).control()
