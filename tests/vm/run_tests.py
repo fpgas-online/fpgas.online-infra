@@ -731,14 +731,14 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
     One ssh connection, kept: each handshake with the emulated Pi takes tens of
     seconds. A command whose connection broke (the cable was out), or that has
     not ended within its timeout, reconnects and runs once more, unless
-    `again` is False: for one that must not run twice."""
+    `again` is False: for one that must not run twice. A connection is waited for up to `ssh_wait` seconds."""
     held = {}
 
-    def run(cmd: str, timeout: int = 180, again: bool = True) -> str:
+    def run(cmd: str, timeout: int = 180, again: bool = True, ssh_wait: int = 300) -> str:
         for attempt in (1, 2):
             if "ssh" not in held:
                 held["ssh"] = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path,
-                                              proxy_jump=proxy, timeout=300)
+                                              proxy_jump=proxy, timeout=ssh_wait)
             try:
                 rc, out, err = run_command(held["ssh"], cmd, timeout)
                 return f"rc={rc}\n{out}{err}"
