@@ -41,7 +41,8 @@ IgnoreCarrierLoss=yes in the .network that fpgas-uplink-network writes.
    the address: it comes
    back from plain DHCP with a finite lifetime, which every check above
    (_forever_v4) rejects, or the Pi stays lost: the gateway's ping gets no
-   answer for at least LOST_S and nothing answers ARP for the address. How long the gateway loses the Pi depends on
+   answer for at least LOST_S at the end of its ping, which runs LOST_S past
+   the address reads, and nothing answers ARP for the address. How long the gateway loses the Pi depends on
    how fast DHCP answers (here at once: no-ping), so the gap is reported,
    not judged. The second boot
    (run_tests.second_boot) resets the Pi afterwards.
@@ -60,8 +61,12 @@ RENEW_WAIT_S = 200      # T1 is 150 s on the 5 min lease; margin for the TCG Pi
 OUTAGE_S = 360          # past the 300 s lease (and T2, 262 s)
 POLL_S = 30
 CABLE_OUT_S = 20
-CONTROL_WINDOW_S = 120
-LOST_S = 60  # silence at the end of the control's window that counts as lost for good
+CONTROL_WINDOW_S = 120  # how long the Pi's address is read after the swap
+LOST_S = 60  # silence at the end of the gateway's ping that counts as lost for good
+# The gateway pings for LOST_S longer than the address is read, so a Pi lost at any time in the reads' window still
+# shows LOST_S of silence at the end (#451): when the swap takes the Pi off varies, and in 45 runs of 22-24 Dec it
+# went quiet between 5 s and 64 s after the ping began; the two at 61 s and 64 s failed with 120 s of ping.
+PING_WINDOW_S = CONTROL_WINDOW_S + LOST_S
 DJANGO_DIR = "/srv/www/pib"
 SITE_USER = "admin"
 # Read from the NFS root (not the tmpfs overlay), with the page cache dropped first so the bytes come from the
@@ -278,7 +283,7 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
         # nothing answers ARP for the address. A Pi whose address came back is judged by its lifetime alone; the
         # gap is reported, not judged. The Pi is reset afterwards (the second boot).
         serial_from = len(read_serial())
-        started = _ping_start(srv, address, CONTROL_WINDOW_S)
+        started = _ping_start(srv, address, PING_WINDOW_S)
         swap = ("sudo systemd-run --unit=fpgas-negative-control --on-active=2 /bin/sh -c "
            + shlex.quote("rm -f /run/systemd/network/10-fpgas-uplink.network && printf '[Match]\\nName="
                          + uplink + "\\n\\n[Network]\\nDHCP=ipv4\\n' > /run/systemd/network/91-default.network"
@@ -303,10 +308,10 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
             lifetimes.append(held.strip() or "(no such address)")
             if held and "valid_lft forever" not in held:
                 proof = f"its address is now held by plain DHCP, with a finite lifetime: {held.strip()}"
-        gap, answers = _ping_gap(srv, started, CONTROL_WINDOW_S)
+        gap, answers = _ping_gap(srv, started, PING_WINDOW_S)
         if not proof:
             # The Pi stayed lost, the ps1 outcome. The gateway sees it: nothing has answered its ping for at least
-            # LOST_S at the end of the window, and nothing answers ARP for the address (neighbour FAILED or
+            # LOST_S at the end of its ping, and nothing answers ARP for the address (neighbour FAILED or
             # INCOMPLETE). The console's NFS complaint, when the capture shows it, is quoted too.
             neigh = srv(f"ip neigh show {address}").strip()
             complaint = [l for l in read_serial()[serial_from:].splitlines() if "not responding" in l]
@@ -323,7 +328,7 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
                 raise Step(f"the negative control proved nothing. Address reads after the swap: {lifetimes or 'none'}; "
                            f"longest silence {gap:.1f} s; the gateway's neighbour entry: '{neigh}'. The Pi's state:\n{state}")
         print(f"[net] negative control (the generator's DHCP-only .network, as at ps1): {proof}. The gateway's "
-              f"longest wait for an answer: {gap:.2f} s ({answers} answers in {CONTROL_WINDOW_S} s)")
+              f"longest wait for an answer: {gap:.2f} s ({answers} answers in {PING_WINDOW_S} s)")
     except (Step, OSError, EOFError, paramiko.SSHException) as e:  # a machine that stopped answering is a failure too
         print(f"ERROR: {type(e).__name__}: {e}")
         return None
