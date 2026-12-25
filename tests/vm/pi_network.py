@@ -142,12 +142,81 @@ def _wait_for_ack(server_sh, address: str, mac: str, since_epoch: str, what: str
         time.sleep(10)
 
 
+def _negative_control(pi, pi_sh, srv, uplink: str, address: str, read_serial) -> None:
+    """Step 6 of run(): prints the control's proof, or raises Step when it proved nothing. Ends when the
+    gateway's ping ends: PING_WINDOW_S after it began."""
+    # The negative control (lab only): what killed the NFS root at ps1. That was always networkd's first
+    # start on a link it had never managed (systemd/systemd #44156; the reboot loop of the blades at ps1). So: put what
+    # systemd-network-generator would write from ip=dhcp (DHCP only, no KeepConfiguration) in place of our
+    # .network, stop networkd, remove the state it keeps for the link under /run/systemd/netif (links and
+    # leases), and start it. A plain restart is not that: networkd then carries its own state for the link
+    # it configured.
+    # On this overlay root networkd's own network-root default does not apply (systemd 252 checks / with
+    # statfs: the tmpfs overlay, not NFS), so it drops the kernel's address. The proof is the address
+    # itself: plain DHCP puts it back with a finite lifetime, which _forever_v4, the check every step above
+    # makes, rejects; or the Pi stays lost, as at ps1: the gateway's ping gets no answer for LOST_S and
+    # nothing answers ARP for the address. A Pi whose address came back is judged by its lifetime alone; the
+    # gap is reported, not judged. The Pi is reset afterwards (the second boot).
+    serial_from = len(read_serial())
+    started = _ping_start(srv, address, PING_WINDOW_S)
+    swap = ("sudo systemd-run --unit=fpgas-negative-control --on-active=2 /bin/sh -c "
+       + shlex.quote("rm -f /run/systemd/network/10-fpgas-uplink.network && printf '[Match]\\nName="
+                     + uplink + "\\n\\n[Network]\\nDHCP=ipv4\\n' > /run/systemd/network/91-default.network"
+                     " && systemctl stop systemd-networkd.socket systemd-networkd"
+                     " && rm -f /run/systemd/netif/links/* /run/systemd/netif/leases/*"
+                     " && systemctl start systemd-networkd"))
+    # The network this is answered over goes away 2 s later: the answer may be lost with it (#355). Asked once
+    # only, as the unit cannot be made twice; whether the swap happened is read from the address below.
+    try:
+        pi(swap, timeout=60, again=False)
+    except (OSError, EOFError, paramiko.SSHException) as e:
+        print(f"[net] negative control: the Pi's answer to the swap was lost: {type(e).__name__}: {e}")
+    proof, lifetimes = "", []
+    reads_end = time.monotonic() + CONTROL_WINDOW_S
+    while not proof:
+        time.sleep(5)
+        # Each read is bounded by the time left: a Pi that is lost (the outcome sought) would otherwise hold one read in
+        # the shell's 300 s wait for ssh, long after the window and the gateway's ping have ended (#446).
+        left = int(reads_end - time.monotonic())
+        if left < 1:
+            break
+        try:
+            line = pi(f"ip -o -4 addr show dev {uplink}", timeout=min(20, left), ssh_wait=left)
+        except (Step, OSError, EOFError, paramiko.SSHException):  # the Pi may be lost: decided below
+            continue
+        held = next((l for l in line.splitlines() if f" {address}/" in l), "")
+        lifetimes.append(held.strip() or "(no such address)")
+        if held and "valid_lft forever" not in held:
+            proof = f"its address is now held by plain DHCP, with a finite lifetime: {held.strip()}"
+    gap, answers = _ping_gap(srv, started, PING_WINDOW_S)
+    if not proof:
+        # The Pi stayed lost, the ps1 outcome. The gateway sees it: nothing has answered its ping for at least
+        # LOST_S at the end of its ping, and nothing answers ARP for the address (neighbour FAILED or
+        # INCOMPLETE). The console's NFS complaint, when the capture shows it, is quoted too.
+        neigh = srv(f"ip neigh show {address}").strip()
+        complaint = [l for l in read_serial()[serial_from:].splitlines() if "not responding" in l]
+        if gap >= LOST_S and any(s in neigh for s in ("FAILED", "INCOMPLETE")):
+            proof = (f"it stayed lost: no answer to the gateway's ping for {gap:.0f} s, and the gateway's "
+                     f"neighbour entry is '{neigh}'" + (f"; its console: {complaint[0].strip()}" if complaint else ""))
+        else:
+            try:
+                state = pi_sh("sudo systemctl status --no-pager 'fpgas-negative-control*'; ls -l /run/systemd/network; "
+                              f"networkctl status --no-pager {uplink}; ip -o -4 addr show dev {uplink}; "
+                              "sudo journalctl -b -u systemd-networkd --no-pager -n 80", 60)
+            except (OSError, EOFError, paramiko.SSHException) as e:
+                state = f"(the Pi could not be read: {type(e).__name__}: {e})"
+            raise Step(f"the negative control proved nothing. Address reads after the swap: {lifetimes or 'none'}; "
+                       f"longest silence {gap:.1f} s; the gateway's neighbour entry: '{neigh}'. The Pi's state:\n{state}")
+    print(f"[net] negative control (the generator's DHCP-only .network, as at ps1): {proof}. The gateway's "
+          f"longest wait for an answer: {gap:.2f} s ({answers} answers in {PING_WINDOW_S} s)")
+
+
 def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
     """pi_sh/server_sh run a shell command and return "rc=N\\n<output>"; set_link(up) pulls the cable. Returns the
     boot id the steps ran in (the Pi is unreachable after the negative control), or None on a failure. read_serial()
     returns the Pi's console log so far."""
-    def pi(cmd: str, timeout: int = 180, again: bool = True) -> str:
-        out = pi_sh(cmd, timeout, again)
+    def pi(cmd: str, timeout: int = 180, again: bool = True, ssh_wait: int = 300) -> str:
+        out = pi_sh(cmd, timeout, again, ssh_wait)
         if not out.startswith("rc=0\n"):
             raise Step(f"on the Pi, `{cmd}`: {out}")
         return out.split("\n", 1)[1]
@@ -270,65 +339,8 @@ def run(pi_sh, server_sh, set_link, address: str, read_serial) -> str | None:
                 raise Step(f"after the cable was out, the site's records after id {before} are {states}; "
                            "want no-carrier then routable")
             time.sleep(10)
-        # 6. The negative control (lab only): what killed the NFS root at ps1. That was always networkd's first
-        # start on a link it had never managed (systemd/systemd #44156; the reboot loop of the blades at ps1). So: put what
-        # systemd-network-generator would write from ip=dhcp (DHCP only, no KeepConfiguration) in place of our
-        # .network, stop networkd, remove the state it keeps for the link under /run/systemd/netif (links and
-        # leases), and start it. A plain restart is not that: networkd then carries its own state for the link
-        # it configured.
-        # On this overlay root networkd's own network-root default does not apply (systemd 252 checks / with
-        # statfs: the tmpfs overlay, not NFS), so it drops the kernel's address. The proof is the address
-        # itself: plain DHCP puts it back with a finite lifetime, which _forever_v4, the check every step above
-        # makes, rejects; or the Pi stays lost, as at ps1: the gateway's ping gets no answer for LOST_S and
-        # nothing answers ARP for the address. A Pi whose address came back is judged by its lifetime alone; the
-        # gap is reported, not judged. The Pi is reset afterwards (the second boot).
-        serial_from = len(read_serial())
-        started = _ping_start(srv, address, PING_WINDOW_S)
-        swap = ("sudo systemd-run --unit=fpgas-negative-control --on-active=2 /bin/sh -c "
-           + shlex.quote("rm -f /run/systemd/network/10-fpgas-uplink.network && printf '[Match]\\nName="
-                         + uplink + "\\n\\n[Network]\\nDHCP=ipv4\\n' > /run/systemd/network/91-default.network"
-                         " && systemctl stop systemd-networkd.socket systemd-networkd"
-                         " && rm -f /run/systemd/netif/links/* /run/systemd/netif/leases/*"
-                         " && systemctl start systemd-networkd"))
-        # The network this is answered over goes away 2 s later: the answer may be lost with it (#355). Asked once
-        # only, as the unit cannot be made twice; whether the swap happened is read from the address below.
-        try:
-            pi(swap, timeout=60, again=False)
-        except (OSError, EOFError, paramiko.SSHException) as e:
-            print(f"[net] negative control: the Pi's answer to the swap was lost: {type(e).__name__}: {e}")
-        proof, lifetimes = "", []
-        swapped = time.monotonic()
-        while not proof and time.monotonic() < swapped + CONTROL_WINDOW_S:
-            time.sleep(5)
-            try:
-                line = pi(f"ip -o -4 addr show dev {uplink}", timeout=20)
-            except (Step, OSError, EOFError, paramiko.SSHException):  # the Pi may be lost: decided below
-                continue
-            held = next((l for l in line.splitlines() if f" {address}/" in l), "")
-            lifetimes.append(held.strip() or "(no such address)")
-            if held and "valid_lft forever" not in held:
-                proof = f"its address is now held by plain DHCP, with a finite lifetime: {held.strip()}"
-        gap, answers = _ping_gap(srv, started, PING_WINDOW_S)
-        if not proof:
-            # The Pi stayed lost, the ps1 outcome. The gateway sees it: nothing has answered its ping for at least
-            # LOST_S at the end of its ping, and nothing answers ARP for the address (neighbour FAILED or
-            # INCOMPLETE). The console's NFS complaint, when the capture shows it, is quoted too.
-            neigh = srv(f"ip neigh show {address}").strip()
-            complaint = [l for l in read_serial()[serial_from:].splitlines() if "not responding" in l]
-            if gap >= LOST_S and any(s in neigh for s in ("FAILED", "INCOMPLETE")):
-                proof = (f"it stayed lost: no answer to the gateway's ping for {gap:.0f} s, and the gateway's "
-                         f"neighbour entry is '{neigh}'" + (f"; its console: {complaint[0].strip()}" if complaint else ""))
-            else:
-                try:
-                    state = pi_sh("sudo systemctl status --no-pager 'fpgas-negative-control*'; ls -l /run/systemd/network; "
-                                  f"networkctl status --no-pager {uplink}; ip -o -4 addr show dev {uplink}; "
-                                  "sudo journalctl -b -u systemd-networkd --no-pager -n 80", 60)
-                except (OSError, EOFError, paramiko.SSHException) as e:
-                    state = f"(the Pi could not be read: {type(e).__name__}: {e})"
-                raise Step(f"the negative control proved nothing. Address reads after the swap: {lifetimes or 'none'}; "
-                           f"longest silence {gap:.1f} s; the gateway's neighbour entry: '{neigh}'. The Pi's state:\n{state}")
-        print(f"[net] negative control (the generator's DHCP-only .network, as at ps1): {proof}. The gateway's "
-              f"longest wait for an answer: {gap:.2f} s ({answers} answers in {PING_WINDOW_S} s)")
+        # 6. The negative control (lab only): what killed the NFS root at ps1. _negative_control says how.
+        _negative_control(pi, pi_sh, srv, uplink, address, read_serial)
     except (Step, OSError, EOFError, paramiko.SSHException) as e:  # a machine that stopped answering is a failure too
         print(f"ERROR: {type(e).__name__}: {e}")
         return None

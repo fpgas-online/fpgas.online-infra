@@ -148,7 +148,7 @@ def test_a_command_that_must_not_run_twice_does_not(connect, tmp_path):
 
 def test_a_pi_that_stops_answering_is_a_failure_of_the_network_test_not_a_traceback(capsys):
     """phase_pi prints the server's view of the Pi and the Pi's console only when run() returns."""
-    def lost(cmd, timeout, again):
+    def lost(cmd, timeout, again, ssh_wait=300):
         raise TimeoutError("no answer")
 
     assert pi_network.run(lost, lost, lambda up: None, "10.21.1.1", lambda: "") is None
