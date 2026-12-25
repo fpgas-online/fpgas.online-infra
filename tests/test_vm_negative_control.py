@@ -54,13 +54,18 @@ RECORDED_FAILED_QUIET_AT = [60.6, 63.7, 64.6]
 
 
 class Clock:
-    """time.sleep and time.monotonic for pi_network, without waiting."""
+    """time.sleep and time.monotonic for pi_network, without waiting. A control that has run for LIMIT_S of fake time
+    will never end (its loop has lost its exit): it fails at once instead of hanging the test run."""
+
+    LIMIT_S = 3600  # far past any control: the shell's whole 300 s ssh wait and the ping fit many times over
 
     def __init__(self):
-        self.now = 1_800_000_000.0
+        self.now = self.begun = 1_800_000_000.0
 
     def sleep(self, seconds):
         self.now += max(0.0, seconds)
+        if self.now - self.begun > self.LIMIT_S:
+            raise AssertionError(f"the control was still running after {self.LIMIT_S} s of fake time")
 
     def monotonic(self):
         return self.now
@@ -174,3 +179,10 @@ def test_a_pi_lost_only_after_the_reads_fails_the_control(clock):
     """Its neighbour entry has failed by the end, but its silence is shorter than LOST_S: not proved lost."""
     with pytest.raises(pi_network.Step, match="the negative control proved nothing"):
         Lab(clock, quiet_at=pi_network.PING_WINDOW_S - pi_network.LOST_S / 2).control()
+
+
+def test_a_control_that_never_ends_fails_instead_of_hanging(clock):
+    """The fake clock's limit, checked on its own: a loop that only sleeps ends in an AssertionError."""
+    with pytest.raises(AssertionError, match="still running"):
+        while True:
+            pi_network.time.sleep(5)
