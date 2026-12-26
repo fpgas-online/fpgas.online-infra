@@ -71,7 +71,7 @@ $ sudo certbot certonly --webroot -w /var/www/html -d welland.fpgas.online \
 ```
 
 The `ttsite` role does the same for `tinytapeout.fpgas.online` (`roles/ttsite/tasks/nginx.yml`). The `apt_cache` role does it
-for `apt_cache_host` (`roles/apt_cache/tasks/tls.yml`), and is on by default, so `certbot certificates` lists that name too.
+for `apt_cache_host` (`roles/apt_cache/tasks/tls.yml`), and is on by default. Where it runs, `certbot certificates` lists that name too.
 To renew one now: `sudo certbot renew --cert-name <name> --force-renewal`. Without `--force-renewal`, certbot renews
 only a certificate near expiry. A new name is more than a certificate: each name has a role that requests it and
 serves it. A new name needs a change to `site` or `ttsite`, or a role on the `apt_cache` pattern. It goes in a pull request

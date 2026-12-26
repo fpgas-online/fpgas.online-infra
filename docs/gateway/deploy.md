@@ -97,8 +97,8 @@ new code is served; a run of unchanged code restarts nothing, unless the run bef
 them all. The host's `local_settings.py`, which holds the
 production settings, is created once and never overwritten.
 
-A new wheel means new code and templates that the running `gunicorn`, `daphne` and `uvicorn` keep serving the old
-versions of until they are restarted, so the task after the install notifies the "Restart django services" handler,
+A new wheel means new code and templates. The running `gunicorn`, `daphne` and `uvicorn` keep serving the old
+versions until they are restarted. So the task after the install notifies the "Restart django services" handler,
 which restarts all three. It also notifies "Restart fleet-consumer" and "Restart switch-poller".
 The way back is a run with `-e site_version=<commit>`, the whole hash of an older commit that has a
 `gateway-requirements.txt`; it brings back that commit's package versions too. The database is not taken back. The next

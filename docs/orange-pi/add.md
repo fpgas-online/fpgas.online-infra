@@ -17,8 +17,8 @@ the row is changed.
    sure which marker is the new one, power-cycle the board's port and see which marker is rewritten.
 3. Read its identity once it is up. Its MAC is in the gateway's neighbour table for `10.21.2.<port>`. Its HAT UUID
    is in the HAT's ID EEPROM, at address 0x50 on the header's I²C bus (TWI1). `verify-pi.yml` reads it only on a port
-   that already has a row, so for a new board it prints nothing. Read it by hand on the board instead: run the
-   commands of `verify-pi.yml`'s task "Read the Pmod HAT product uuid from the ID EEPROM", as root.
+   that already has a row, so for a new board it prints nothing. Read it by hand on the board instead. As root,
+   run the commands of the task "Read the Pmod HAT product uuid from the ID EEPROM" in `verify-pi.yml`.
 4. Add or change its row in `sunxi_boards` with a pull request to fpgas.online-infra, then deploy. A row looks
    like this (port 21's):
 

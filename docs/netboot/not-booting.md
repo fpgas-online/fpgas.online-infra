@@ -21,8 +21,8 @@ $ # or every DHCP line on the port's own interface (switch 2, port 46 is VLAN 22
 $ sudo journalctl -u dnsmasq --since -15min | grep -i dhcp | grep v2246
 ```
 
-A per-port lease lasts 5 minutes. A Pi that hangs stops renewing it, and the lease simply expires, with no journal
-line. A lease that the site or the switch poller released has one, which says why: `sudo journalctl -t fpgas-lease-release`
+A per-port lease lasts 5 minutes. A Pi that hangs stops renewing it, and the lease simply expires, with no
+`fpgas-lease-release` line. A lease that the site or the switch poller released has one, which says why: `sudo journalctl -t fpgas-lease-release`
 (`released v4 10.21.2.46 88:a2:9e:45:85:77 on v2246 (cause: link-down)`; the causes are `link-down`,
 `power-cycle`, `power-off` and `down-port`).
 
