@@ -87,6 +87,14 @@ jobs:
           fi
       # The collections the roles use: tests/test_jump_authorized_keys.py runs
       # roles/jump's real tasks, which call ansible.posix.authorized_key.
+      # Same cache as ansible-lint and the VM test (tests/test_ci_collections_cache.py): with the pinned versions
+      # already restored, the install is a local no-op and needs no galaxy.ansible.com (issue 462).
+      - name: Cache Ansible collections
+        uses: actions/cache@v5
+        with:
+          path: ~/.ansible/collections
+          key: ansible-collections-${{ hashFiles('requirements.yml') }}
+
       - name: Install Ansible collections
         run: uv run ansible-galaxy collection install -r requirements.yml
       # tests/test_nfsroot_generation.py runs this repository's nfsroot-generation command. From its default branch:
