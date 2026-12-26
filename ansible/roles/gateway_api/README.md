@@ -37,16 +37,16 @@ gateway_api_tokens:
   - {name: web, token: "{{ vault_gateway_api_token_web }}", rights: [read]}
 ```
 
-Look at what a converge would do, then do it. `<digest>` is the image that the Pis run now. Without it the converge takes
+Look at what a converge would do, then do it. `<digest>` is the image that the Pis run now: the file's whole content, `sha256:` included. Without it the converge takes
 the newest one, and every board restarts. With it they restart only if the site's own part of their root has changed on `main`
 ([Deploying to a gateway](../../../docs/gateway/deploy.md)). The first command shows the digest:
 
 ```bash
 ssh <you>@<the gateway> cat /srv/nfs/rpi/bookworm/.image-digest
 uv run ansible-playbook ansible/site.yml --limit fpgas.online --check --diff \
-  -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
+  -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@<digest>
 uv run ansible-playbook ansible/site.yml --limit fpgas.online \
-  -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
+  -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@<digest>
 ```
 
 Each "converge" below is the last of these commands.

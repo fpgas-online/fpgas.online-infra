@@ -35,7 +35,8 @@ deploys, or run `pgrep -a rsync` on the gateway. If a copy is running, wait for 
 second one. If none is, stop here and follow
 ["If the run fails part-way"](../netboot/update-root.md#if-the-run-fails-part-way).
 
-If the file is there, pin that same digest in step 3 below to keep the image the Pis run. The Pis still reboot if any file
+If the file is there, pin that same digest in step 3 below to keep the image the Pis run. The file holds
+`sha256:` and 64 hex digits, and that whole text is `<digest>` in the commands below. The Pis still reboot if any file
 in the root changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`),
 and the `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
 every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, its last
@@ -63,7 +64,7 @@ A file that parses can still be wrong. Preview the run and read the rendered fir
 
 ```console
 $ uv run ansible-playbook ansible/site.yml --limit fpgas.online --check --diff \
-    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
+    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@<digest>
 ```
 
 SSH surviving tells you nothing: both templates accept it unconditionally on the input chain.
@@ -75,7 +76,7 @@ A deploy runs the whole playbook, scoped only with `--limit` (which host) and `-
 
 ```console
 $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
-    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
+    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@<digest>
 ```
 
 `ansible.cfg` supplies the inventory (`ansible/inventory`) and `become`. Without `-e img_nfsroot_image=…`

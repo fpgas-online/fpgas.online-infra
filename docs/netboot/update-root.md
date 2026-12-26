@@ -45,8 +45,10 @@ the one tagged `bookworm-armhf`:
 
 ```console
 $ gh api "orgs/fpgas-online/packages/container/nfsroot/versions?per_page=40" \
-    --jq '.[] | "\(.name) \(.metadata.container.tags | join(","))"' | grep bookworm-armhf
+    --jq '.[] | "\(.name) \(.metadata.container.tags | join(","))"' | grep -E '[ ,]bookworm-armhf(,|$)'
 ```
+
+The line starts with the digest, `sha256:` and 64 hex digits. That whole text is `<digest>` in step 3.
 
 ## 3. Run the whole playbook
 
@@ -58,7 +60,7 @@ inventory (`ansible/inventory`), which names the welland gateway `fpgas.online` 
 ```console
 $ export ANSIBLE_VAULT_PASSWORD_FILE=<your copy of the vault password>
 $ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
-    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@sha256:<digest>
+    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@<digest>
 ```
 
 Write down the commit you run this from: the checks before the next update, and after going back, are run from it.
@@ -81,7 +83,7 @@ Fix the cause, then run the whole playbook again (the command above):
   `.image-digest` is missing, take the image from step 2: any image is then copied whole.
 - **To go back,** pin the old digest, the one you wrote down in step 1. But first be sure that every run that
   failed since the last good one came from a checkout with the task "Forget the extraction stamp until the copy is
-  complete" in `roles/img/tasks/pull.yml`. If one did not, or you do not know, go on first, until a run ends without
+  complete" in `roles/img/tasks/extract.yml`. If one did not, or you do not know, go on first, until a run ends without
   an error, and go back after that. Otherwise the run may copy nothing and release the half-made root to the Pis
   (#370).
 
