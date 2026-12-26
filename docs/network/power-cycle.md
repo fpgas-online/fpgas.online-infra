@@ -30,7 +30,9 @@ boot](../netboot.md#the-network-after-boot)). The gateway releases a port's leas
 
 Each release is a `fpgas-lease-release` line in the gateway's journal.
 
-**From the site.** The Reset button on a board's page power-cycles its port: off, half a second, on. The [switch
+**From the site.** The Reset button on a board's page power-cycles its port: off, a pause, on. At welland the off
+lasts 10 s, and the site answers once the off is confirmed (`site_snmp_switch_owed_on_finisher: true` in
+`ansible/inventory/host_vars/fpgas.online.yml`). Where that setting is off, its default, the off lasts half a second. The [switch
 ports page](https://welland.fpgas.online/management/switches/) switches any access port on or off, whether a
 board is registered on it or not. Neither needs a login. The site refuses trunks, uplinks and ports outside a
 switch's access range.
