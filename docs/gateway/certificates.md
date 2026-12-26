@@ -74,7 +74,7 @@ The `ttsite` role does the same for `tinytapeout.fpgas.online` (`roles/ttsite/ta
 for `apt_cache_host` (`roles/apt_cache/tasks/tls.yml`), and is on by default, so `certbot certificates` lists that name too.
 To renew one now: `sudo certbot renew --cert-name <name> --force-renewal`. Without `--force-renewal`, certbot renews
 only a certificate near expiry. A new name is more than a certificate: each name has a role that requests it and
-serves it. A new name needs a change to `site` or `ttsite`, or a role on the `apt_cache` pattern (a pull request to
-fpgas.online-infra), after the upstream gateway routes the name (above). Deploying that change
+serves it. A new name needs a change to `site` or `ttsite`, or a role on the `apt_cache` pattern. It goes in a pull request
+to fpgas.online-infra, after the upstream gateway routes the name (above). Deploying that change
 ([Deploying to a gateway](deploy.md)) then gets its certificate the same way. Check from outside over both IPv4 and IPv6 that each name
 is served with its own certificate.
