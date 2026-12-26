@@ -26,8 +26,8 @@ The three scripts do not share a mechanism, and the differences matter:
   reads `SNMP_SWITCH_*` from the environment. Everything below the script's `exit` is dead code.
 - **`allpoe.sh <1|2> [sleep]`** sources the same file for `pi_ports`, then runs `poe.sh` for each port, with a sleep
   between calls that defaults to one second.
-- **`allpoeoff.sh [sleep]`** sources nothing. It hardcodes ports 1 to 48 and switches every one of them off. Its
-  single argument is a sleep time that the running loop never uses, not an on/off value.
+- **`allpoeoff.sh`** sources nothing. It hardcodes ports 1 to 48 and switches every one of them off. It reads no
+  argument: fpgas.online-poe 85ddf29 removed the sleep, and an argument given is ignored.
 
 ## Why they do not run at welland
 
