@@ -7,16 +7,18 @@ boot.** You need the fpgas.online-infra checkout and a login on the hub host.
 
 A board is a row in `sunxi_boards` (`ansible/inventory/host_vars/fpgas.online.yml`): its identity (`hat_uuid`,
 `mac`) and where it is plugged in (`switch`, `port`, `usb`, `host`). `verify-pi.yml` checks that the board answering
-on each port carries its row's HAT
-UUID, so a board moved without its row being changed fails the check until the row is.
+on a port with a row carries that row's HAT UUID. It skips a port with no row. A board moved to a free port
+passes the check, and its old row goes stale unnoticed. A board moved onto another board's port fails until
+the row is changed.
 
 1. Fit its Digilent Pmod HAT, cable its Ethernet to a free access port on switch 2 and its OTG cable to the
    hub host, `pi-sw2-p30`, and power it.
 2. Read where it landed: on the hub host, the new marker in `/run/fpgas-felboot/` is its USB path. If you are not
    sure which marker is the new one, power-cycle the board's port and see which marker is rewritten.
 3. Read its identity once it is up. Its MAC is in the gateway's neighbour table for `10.21.2.<port>`. Its HAT UUID
-   is in the HAT's ID EEPROM, at address 0x50 on the header's I²C bus (TWI1). `verify-pi.yml` reads the EEPROM and
-   compares the UUID with the board's row. If the two differ, it fails and prints the UUID that it read.
+   is in the HAT's ID EEPROM, at address 0x50 on the header's I²C bus (TWI1). `verify-pi.yml` reads it only on a port
+   that already has a row, so for a new board it prints nothing. Read it by hand on the board instead: run the
+   commands of `verify-pi.yml`'s task "Read the Pmod HAT product uuid from the ID EEPROM", as root.
 4. Add or change its row in `sunxi_boards` with a pull request to fpgas.online-infra, then deploy. A row looks
    like this (port 21's):
 
@@ -47,10 +49,11 @@ Check afterwards, on the gateway:
 $ # the boot payload and the PXE file
 $ ls /srv/nfs/rpi/bookworm/boot/sunxi /srv/nfs/rpi/bookworm/boot/pxelinux.cfg
 $ # the packages in the root the boards use -- not the hub host
-$ chroot /srv/nfs/rpi/bookworm/root dpkg -l fpgas-online-setup-pi sunxi-tools
+$ dpkg-query --admindir=/srv/nfs/rpi/bookworm/root/var/lib/dpkg -l fpgas-online-setup-pi sunxi-tools
 ```
 
-That `chroot` checks the shared NFS root, which is what the boards run. It says nothing about the hub host,
+That reads the package database of the shared NFS root, which is what the boards run. A `chroot` into the root
+cannot run there: the root is armhf and the gateway is x86. It says nothing about the hub host,
 which has its own SD image: check `fpgas-online-setup-pi` and `sunxi-tools` there with a plain `dpkg -l` over
 ssh ([The hub host](hub-host.md)).
 
