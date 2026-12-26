@@ -70,9 +70,11 @@ $ sudo certbot certonly --webroot -w /var/www/html -d welland.fpgas.online \
     --email <letsencrypt_account_email, group_vars/all/site.yml> --agree-tos --non-interactive
 ```
 
-and the `ttsite` role does the same for `tinytapeout.fpgas.online`. To renew one now:
-`sudo certbot renew --cert-name <name>`. A new name is more than a certificate: the vhosts serve only the gateway's `domain_name` and the Tiny Tapeout
-site's `ttsite_domain`, so a third name needs a change to the `site` or `ttsite` role (a pull request to
-fpgas.online-infra), after the upstream gateway routes the name (above). Deploying that change
+The `ttsite` role does the same for `tinytapeout.fpgas.online` (`roles/ttsite/tasks/nginx.yml`). The `apt_cache` role does it
+for `apt_cache_host` (`roles/apt_cache/tasks/tls.yml`), and is on by default. Where it runs, `certbot certificates` lists that name too.
+To renew one now: `sudo certbot renew --cert-name <name> --force-renewal`. Without `--force-renewal`, certbot renews
+only a certificate near expiry. A new name is more than a certificate: each name has a role that requests it and
+serves it. A new name needs a change to `site` or `ttsite`, or a role on the `apt_cache` pattern. It goes in a pull request
+to fpgas.online-infra, after the upstream gateway routes the name (above). Deploying that change
 ([Deploying to a gateway](deploy.md)) then gets its certificate the same way. Check from outside over both IPv4 and IPv6 that each name
 is served with its own certificate.

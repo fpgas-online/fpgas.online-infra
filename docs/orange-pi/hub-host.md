@@ -31,7 +31,7 @@ Three things were configured on that OS by hand, outside this repository:
 board](recover.md#check-a-board)).
 
 Check the host's packages with a plain `dpkg -l fpgas-online-setup-pi sunxi-tools` over ssh on the host itself:
-the `chroot` check in [Deploying](add.md#deploying) looks at the shared NFS root, which the boards run, not at
+the package check in [Deploying](add.md#deploying) looks at the shared NFS root, which the boards run, not at
 this host.
 
 ## udev symlinks on the hub host

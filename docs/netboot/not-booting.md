@@ -21,7 +21,8 @@ $ # or every DHCP line on the port's own interface (switch 2, port 46 is VLAN 22
 $ sudo journalctl -u dnsmasq --since -15min | grep -i dhcp | grep v2246
 ```
 
-A lease that disappears was released, and the journal says why: `sudo journalctl -t fpgas-lease-release`
+A per-port lease lasts 5 minutes. A Pi that hangs stops renewing it, and the lease simply expires, with no
+`fpgas-lease-release` line. A lease that the site or the switch poller released has one, which says why: `sudo journalctl -t fpgas-lease-release`
 (`released v4 10.21.2.46 88:a2:9e:45:85:77 on v2246 (cause: link-down)`; the causes are `link-down`,
 `power-cycle`, `power-off` and `down-port`).
 
@@ -98,9 +99,10 @@ needs the site owner's word; report it with what the journal shows.
 
 ## 7. Serial from the gateway
 
-`roles/fixpi/tasks/tweeks.yml` sets the gateway up as the watching station: it installs `tio`, adds the operator
-account to the `dialout` group so `tio` can open the tty, masks `serial-getty@ttyAMA0` so a getty does not eat the
+`roles/fixpi/tasks/tweeks.yml` sets the gateway up as the watching station: it installs `tio`, adds the server's own
+account (`user_name`, `roles/server_user`) to the `dialout` group so `tio` can open the tty, masks `serial-getty@ttyAMA0` so a getty does not eat the
 boot messages, and removes `brltty`, which grabs serial ports greedily and makes `ftdi_sio` lose the connection
 ([Debian #667616](https://bugs.debian.org/667616)). When the gateway is itself a Pi, it also adds
-`dtoverlay=disable-bt` to the gateway's own `/boot/firmware/config.txt` to free `/dev/serial0`. This needs a UART
-of the Pi wired to the gateway; the Orange Pis have none.
+`dtoverlay=disable-bt` to the gateway's own `/boot/firmware/config.txt` to free `/dev/serial0`. An operator logged in with their own account is not in `dialout` and runs `sudo tio`.
+The header UART of a Pi carries no console and no boot messages (`tweeks.yml`, infra PR 261). Boot output
+comes over a UART only from a Pi 5's debug connector, `ttyAMA10` (`cmdline-pi5.txt.j2`). The Orange Pis have none.

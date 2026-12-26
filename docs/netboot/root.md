@@ -37,4 +37,4 @@ CI builds the root on an arm64 runner (`ansible/ci-nfsroot.yml`, with `ci-nfsroo
 (`ansible/ci-nfsroot-base.yml`) runs the `img` role's `tasks/build.yml`: it installs `xz-utils` (a minimal
 Debian install has none: rebuild record B1-5), downloads the pinned Raspberry Pi OS image, and extracts it
 with `files/img2files.sh` (`xz -dk`, `losetup --partscan`, mount both partitions, rsync them into the root).
-Then it runs `fixpi` on the build host, then `fpgas_apt`, `cam_pi` and `onpi` inside the root (`ansible/ci-nfsroot.yml`). The gateway no longer runs those roles: it pulls the image, and the pull leaves the site's `authorized_keys` files and SSH host keys alone (the rsync excludes in `roles/img/tasks/pull.yml`). `fixpi` then applies the per-site layer.
+Then it runs `fixpi` on the build host, then `fpgas_apt`, `cam_pi` and `onpi` inside the root (`ansible/ci-nfsroot.yml`). The gateway no longer runs those roles: it pulls the image, and the pull leaves the site's `authorized_keys` files and SSH host keys alone (the rsync excludes in `roles/img/tasks/extract.yml`). `fixpi` then applies the per-site layer.

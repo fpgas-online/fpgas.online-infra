@@ -4,7 +4,7 @@
 port range, or replacing a switch), and to know the converge did what it should.** ps1 has no per-port
 VLANs and nothing on this page applies to it: its switch, a Netgear FS728TPv2, is a Plus-series unit
 that the per-port design put out of scope ([`docs/superpowers/specs/2026-08-14-vlan-per-port-network-design.md`](../superpowers/specs/2026-08-14-vlan-per-port-network-design.md),
-lines 6 and 25).
+lines 8-9 and 27).
 
 ## What the converge does
 
@@ -43,11 +43,15 @@ table above.
 The `switch_vlans` role of fpgas.online-infra installs the tool into `/opt/fpgas-switch/venv`, renders
 `/etc/fpgas/switches.yml` and runs the converge once per switch, with each switch's write community from the
 vault. It runs as part of a deploy of the welland gateway, which is always the whole playbook, scoped only
-with `--limit`:
+with `--limit` and `-e`:
 
 ```console
-$ uv run ansible-playbook ansible/site.yml --limit fpgas.online
+$ uv run ansible-playbook ansible/site.yml --limit fpgas.online \
+    -e img_nfsroot_image=ghcr.io/fpgas-online/nfsroot@<digest>
 ```
+
+`<digest>` is the image the Pis run now, as the deploy page's step 1 reads it. Without the pin, the run pulls
+the rolling tag and may update the Pis' NFS root.
 
 [Deploying to a gateway](../gateway/deploy.md) has the whole procedure (vault password, pinned root, what
 to check after).
@@ -81,7 +85,7 @@ back without it ([fpgas.online-poe issue 27](https://github.com/fpgas-online/fpg
 | `1` | An error; the actions printed before it are done | Fix what it names, run again. If it says the config has no `management_vlan`, nothing was written: `/etc/fpgas/switches.yml` comes from a fpgas.online-infra checkout older than that key, so deploy from a current one |
 | `3` | The switch is not as planned | Read the message before running again, see below |
 
-The message of exit code 3 is on stderr; in a deploy it is in the output of the failed task "Converge switch VLAN config".
+The message of exit code 3 is on stderr; in a deploy it is in the failure of the task "Assert every switch was converged".
 Its first line says which of four things happened:
 
 | The message starts with | It also lists | What to do |
