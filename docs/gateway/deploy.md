@@ -39,8 +39,9 @@ If the file is there, pin that same digest in step 3 below to keep the image the
 `sha256:` and 64 hex digits, and that whole text is `<digest>` in the commands below. The Pis still reboot if any file
 in the root changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`),
 and the `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
-every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, its last
-task, "Show what changed in the Pi NFS root", says whether the generation was bumped and why. If the Pis must
+every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, the
+task "Show what changed in the Pi NFS root" says whether the generation was bumped and why. It ends the play
+"Update the Pi NFS root"; two more plays follow it, so look for it above the end of the output. If the Pis must
 not reboot (someone is using a board), set `-e nfsroot_generation_bump=never` and power-cycle later
 (`roles/nfsroot_generation/README.md`): until then the running boards keep stale file handles on the changed
 files, so they may fail on them until they are power-cycled. Any other
@@ -97,8 +98,9 @@ them all. The host's `local_settings.py`, which holds the
 production settings, is created once and never overwritten.
 
 A new wheel means new code and templates that the running `gunicorn`, `daphne` and `uvicorn` keep serving the old
-versions of until they are restarted, so the install task notifies a `restart django services` handler that
-restarts all three. The way back is a run with `-e site_version=<commit>`, the whole hash of an older commit that has a
+versions of until they are restarted, so the task after the install notifies the "Restart django services" handler,
+which restarts all three. It also notifies "Restart fleet-consumer" and "Restart switch-poller".
+The way back is a run with `-e site_version=<commit>`, the whole hash of an older commit that has a
 `gateway-requirements.txt`; it brings back that commit's package versions too. The database is not taken back. The next
 run without it installs `main` again.
 
@@ -139,7 +141,7 @@ The VM test runs `verify-pi.yml` this way as well, through its virtual gateway (
 
 `verify-server.yml` has three plays, one per group. The `nbp` play runs each server role's own `verify/` tasks
 (`apt_client`, `automation_user`, `operators`, `jump`, `sshd`, `lldp`, `firewall`, `nfs`, `img`, `fixpi`, `nspawn_pi`,
-`pxe`, `netconsole`, `apt_cache`), then asserts the
+`pxe`, `netconsole`, `apt_cache`, then `fleet_watchdog` where `switches` is defined, and `gateway_api`), then asserts the
 per-port state on hosts with `switches:` (a `v*` interface in `networkctl list`, `dnsmasq --test` clean, the
 `forward` chain at `policy drop`, `ports.conf` present) and finally that the NFS root really contains what the Pis
 need. The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `server_user`, `site`, then `ttsite`
