@@ -2,7 +2,7 @@
 
 **You operate the fleet and want to deploy fpgas.online-infra's `main` to welland's gateway, tweed, and check
 that it worked.** A deploy that changes the NFS root reboots every Pi ([Updating the NFS
-root](../netboot/update-root.md)). Visitors use the boards at any time, so say beforehand when you deploy.
+root](../netboot/update-root.md)); visitors use the boards at any time, so say beforehand when you deploy.
 
 ## What you need
 
