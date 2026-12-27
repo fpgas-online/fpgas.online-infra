@@ -13,7 +13,7 @@ The package is built from [fpgas.online-setup-pi](https://github.com/fpgas-onlin
 | `fpgas-felboot@.service` | Host side only: `sunxi-fel uboot` into an Allwinner board that enumerated in BROM FEL mode (`1f3a:efe8`) on this Pi's USB, so a PoE-cycled Orange Pi netboots without an operator. `StopWhenUnneeded=yes`; the instance name uses `%i`, not `%I`. | `60-fpgas-felboot.rules` |
 | `fpgas-pistat-ssh.service` | One-shot `curl` to `https://${pistat_host}/pistat/stat/%l/ssh/`, bound to `ssh.service`. | nothing |
 | `fpgas-pistat-cam.service` | The same for `/cam/`, but ordered after `cam.target` and bound to `cam.service`, which does not exist (the unit is `fpgas-cam.service`), so it would stay inert. | nothing |
-| `fpgas-pistat-info.service` | Reports the device-tree model string (`/sys/firmware/devicetree/base/model`), so the server knows which Pi model answered on that port. | nothing |
+| `fpgas-pistat-info.service` | Reports the device-tree model string (`/sys/firmware/devicetree/base/model`), as `/pistat/stat/%l/<model>/` with its spaces made `_`. | nothing |
 | `fpgas-pistat-shutdown.service` | `RemainAfterExit` unit whose `ExecStop` reports `/shutdown/` on the way down. | nothing |
 | `fpgas-arty-here.service` | Meant to report whether an Arty is attached. `ExecStart` is `/usr/local/bin/arty_here.sh`, but the deb installs `fpgas-arty-here.sh`, which in turn calls `/usr/local/bin/arty_here.exp`, installed as `fpgas-arty-here.exp`. | nothing; would not run if it were |
 | `fpgas-arty-wire.service` | Meant to check the Pi-to-Arty wiring. `ExecStart` is `/usr/local/bin/arty_wire.sh` (installed as `fpgas-arty-wire.sh`) and it is ordered `After=arty_here.target`, which does not exist. | nothing; would not run if it were |
@@ -21,7 +21,8 @@ The package is built from [fpgas.online-setup-pi](https://github.com/fpgas-onlin
 
 ## The pistat and Arty units
 
-Nothing enables these seven units.
+Nothing enables these seven units. If they ran, nothing would take their reports: the site no longer serves
+`/pistat/stat/` (fpgas.online-site f5cd66c, 12 Dec 2026; `pistat/urls.py` has only `ping/`).
 The fleet agent (`fpgas-fleet-agent`, `fpgas-fleet-event@…`) reports the Pi and its boot stages instead: see the table
 on [Services on a Pi host](services.md#the-units-the-root-enables).
 

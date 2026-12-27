@@ -40,24 +40,35 @@ Acorn](https://docs.fpgas.online/en/latest/boards/acorn/setup/rpi-5/pi-settings.
 
 ## Freeing the header UART for a board
 
-When an FPGA board will drive the header UART, nothing else may hold it. In welland's root no console or
-login is on it, so check that the Pi has the port and that nothing has it open. `fuser` is in the `psmisc`
-package; if the root lacks it, `sudo apt install psmisc` puts it in this boot's tmpfs.
+When an FPGA board will drive the header UART, nothing else may hold it. In welland's root the kernel console is
+not on it, and `verify-pi.yml` checks that (lines 1589-1601). Nor is a login: systemd starts its serial login on
+the console's port (the comment at lines 1574-1577). So check that the Pi has the port and that nothing has it
+open. `fuser` is in the `psmisc` package; if the root lacks it, `sudo apt install psmisc` puts it in this boot's
+tmpfs.
+
+The header UART is the tty whose device-tree node is the one the `serial0` alias names, which is how
+`verify-pi.yml` finds it (lines 292-309). It is not always `/dev/serial0`. Where the device tree has a `console`
+alias, udev points that link there. On a Pi 5 that is `ttyAMA10`, the debug UART (`verify-pi.yml:292-295`).
 
 ```console
-$ if [ -e /dev/serial0 ]; then sudo fuser -v "$(readlink -f /dev/serial0)"; else echo "no header UART on this Pi"; fi
+$ NODE=$(tr -d '\0' < /proc/device-tree/aliases/serial0); UART=
+$ for t in /sys/class/tty/*; do [ "$(readlink -f "$t/device/of_node")" = "/sys/firmware/devicetree/base$NODE" ] && UART=/dev/${t##*/}; done
+$ if [ -n "$NODE" ] && [ -n "$UART" ]; then echo "$UART"; sudo fuser -v "$UART"; else echo "no header UART on this Pi"; fi
 ```
 
-If it printed "no header UART on this Pi", stop here: there is nothing to free.
+It prints the header UART's device (`/dev/ttyAMA0` on a welland Pi 5 and a Pi 3B+, read on 28 Dec 2026). If
+nothing follows the device, nothing has the port open and it is free. The snippet then exits with status 1,
+because `fuser` found nothing. If it printed "no header UART on this Pi", stop here: there is nothing to free.
 
-If a login is on it (a Pi booted from another root, such as a ps1 blade), stop it for this boot. `stop` alone
-is not enough, because systemd starts it again; mask it, then stop it:
+If a login is on it (a Pi booted from another root, such as a ps1 blade), stop it for this boot. No root of ours
+puts one there, and nothing of ours runs these steps: they are systemd's usual way. `stop` alone is not enough,
+because systemd starts it again; mask it, then stop it:
 
 ```console
-$ GETTY="serial-getty@$(basename "$(readlink -f /dev/serial0)").service"
+$ GETTY="serial-getty@${UART#/dev/}.service"
 $ sudo systemctl mask "$GETTY"
 $ sudo systemctl stop "$GETTY"
-$ sudo fuser -v "$(readlink -f /dev/serial0)"   # expect nothing
+$ sudo fuser -v "$UART"   # expect nothing
 ```
 
 The mask lives in the tmpfs layer, so it is gone at the next reboot. A kernel console on that UART cannot be

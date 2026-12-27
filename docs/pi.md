@@ -67,8 +67,8 @@ archive and the nfsroot-watchdog archive. Each has its own key in `/etc/apt/keyr
 
 `fpgas-online-setup-pi` also pulls in, through `depends:` in its `nfpm.yaml`, packages that no `onpi` task
 names: `sunxi-tools` (for `sunxi-fel`), `expect` (for the Arty detection script), `zsh` (it starts the shared tmux
-session, below), `python3` and `python3-paho-mqtt` (for the fleet agent). Its other two `depends:` entries, `tmux` and
-`vim`, are also installed by `apt.yml`.
+session, below), `python3` and `python3-paho-mqtt` (for the fleet agent), and `procps` (its `ps` finds whether a
+login's window is idle). Its other two `depends:` entries, `tmux` and `vim`, are also installed by `apt.yml`.
 
 All of these are rolling releases, and a root build takes the newest of each. Most are installed `state: latest`.
 `fpgas-online-setup-pi` and `fpgas-online-cam` are `state: present`, and the roles' `apt` upgrade brings them up to
@@ -76,8 +76,9 @@ date.
 
 The Tiny Tapeout packages are in every root: the CI build sets `tt_install: true`. `fpgas-tt.service` is enabled
 only where the site defines `tt_boards`. The daemon reads no site catalogue, so the root carries no
-`/etc/fpgas-online/tt-boards.yaml` (`roles/onpi/tasks/tt.yml`). Where the site defines `tt_boards`, `tt.yml` removes
-that file, and stops the run if the root's `fpgas-online-tt` is older than 0.0.post64, which still reads it.
+`/etc/fpgas-online/tt-boards.yaml`. Where the site defines `tt_boards`, the gateway removes that file from the served
+root (`roles/fixpi/tasks/tt-site.yml`). It first stops the run if the root's `fpgas-online-tt` is older than
+0.0.post64, which still reads it.
 
 To see what the served root holds, run these on the gateway:
 
@@ -107,7 +108,7 @@ before the file was added has none. Every Pi sends it with its registration.
 | `networkd-dispatcher` | Runs the fleet's script at each change of the network's state (`onpi`, `networkd.yml`). |
 | `ssh-import-id` | Nothing on the Pi uses it. The gateway writes the Pis' keys instead ([Accounts and logins](access.md)). |
 | `python3-full`, `python3-venv`, `python3-pip`, `python3-dev`, `pipx`, `python3-serial`, `python3-rpi.gpio`, `python3-numpy`, `python3-tqdm` | Python and the libraries the test scripts use. |
-| `build-essential`, `dkms`, `libfreetype6-dev`, `libjpeg-dev` | So a `pip install` with a C extension builds on the Pi. |
+| `build-essential`, `dkms`, `libfreetype6-dev`, `libjpeg-dev` | Probably so a `pip install` with a C extension builds on the Pi: no record of ours says why they were added (a5eef7b, "apt install more things on the pi"). |
 | `jq`, `lm-sensors`, `gstreamer1.0-tools`, the GStreamer plugin sets `base`, `good`, `bad`, `ugly` and `base-apps`, `gstreamer1.0-libcamera`, `rpicam-apps-lite` | The camera pipeline (`cam_pi`). `jq` is there because the publisher script, [`gst-libcam.sh`](https://github.com/fpgas-online/fpgas.online-cam/blob/main/gst-libcam.sh), reads the Pi's default route with `ip -json route`. |
 
 `vim-tiny` is removed first: `dpkg-divert` refuses to rename its help file over the full `vim`'s.
@@ -129,8 +130,8 @@ session, `default`. Each login opens a window of its own.
 - To leave, press Ctrl-b, then d, or close the terminal. If nothing runs in your window, it closes. A program you
   leave running keeps its window, for everybody. Once it has ended, the window closes the next time somebody leaves
   or logs in.
-- `exit` closes your window only. You then see another window, which can be somebody else's. If it says
-  `Pane is dead`, press Ctrl-b, then c, for a new one.
+- `exit` closes your window only. You then see another window, which can be somebody else's. Ctrl-b, then c,
+  opens a new one.
 
 | How | What you get |
 | --- | --- |
