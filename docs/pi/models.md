@@ -55,7 +55,7 @@ $ for t in /sys/class/tty/*; do [ "$(readlink -f "$t/device/of_node")" = "/sys/f
 $ if [ -n "$NODE" ] && [ -n "$UART" ]; then echo "$UART"; sudo fuser -v "$UART"; else echo "no header UART on this Pi"; fi
 ```
 
-It prints the header UART's device (`/dev/ttyAMA0` on welland's Pi 5 and older Pis, read on 28 Dec 2026). If
+It prints the header UART's device (`/dev/ttyAMA0` on a welland Pi 5 and a Pi 3B+, read on 28 Dec 2026). If
 nothing follows the device, nothing has the port open and it is free. The last line then exits with status 1,
 because `fuser` found nothing. If it printed "no header UART on this Pi",
 stop here: there is nothing to free.
