@@ -3,7 +3,7 @@
 **You operate the fleet and want to know what is installed on every welland Pi, and which page has its
 services, its model differences and its camera.** Every welland Pi boots the same read-only NFS root, the one
 fpgas.online-infra builds ([Netboot and the NFS root](netboot.md)); nothing is installed at boot. CI builds that
-root, the gateway pulls it, and the gateway's `fixpi` role adds the site layer: the `pi` password, the
+root and the gateway pulls it. The gateway's `fixpi` role adds the site layer: the `pi` password, the
 `authorized_keys` files, the SSH host keys and the rest of the site's settings ([What is in the NFS
 root](netboot/root.md), [Accounts and logins](access.md)). ps1's Pis boot another root, which this repository does
 not build ([The ps1 gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)).
@@ -89,7 +89,7 @@ $ dpkg-query --admindir=/srv/nfs/rpi/bookworm/root/var/lib/dpkg -W fpgas-online-
 ```
 
 `/etc/fpgas-online/nfsroot-build.json` in the root names the build it came from: when that build packed the root,
-the commit it ran on and the dated tag it pushed. A build whose inputs did not change pushes no new root, only new
+the commit it ran on and the dated tag it pushed. A build whose inputs did not change pushes no new root. It pushes only new
 tags on the last one, so the file can name an older tag than the one that was pulled. A root from an image built
 before the file was added has none. Every Pi sends it with its registration.
 
