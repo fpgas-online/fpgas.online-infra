@@ -10,8 +10,8 @@ gateway does not take its root this way ([The ps1 gateway and switch](https://do
 
 Nothing is built on the gateway. CI builds the root on an arm64 runner (`ansible/ci-nfsroot.yml`), boots a
 virtual Pi from it in the VM test, and publishes it as an image, `ghcr.io/fpgas-online/nfsroot`. The rolling
-tag `bookworm-armhf` moves only after a virtual Pi has netbooted that exact image, and never backwards; a
-scheduled run keeps it within about six hours of the repositories' packages.
+tag `bookworm-armhf` moves only after a virtual Pi has netbooted that exact image, and never backwards. A scheduled run
+keeps the tag within about six hours of the repositories' packages.
 
 On the gateway the playbook's `img` role pulls the image and copies its `boot/` and `root/` into
 `/srv/nfs/rpi/bookworm` with rsync, recording the image's digest in `/srv/nfs/rpi/bookworm/.image-digest`.
@@ -34,7 +34,7 @@ $ ssh <you>@gw.welland.fpgas.online "ip -4 neigh show | grep -E ' dev v2[0-9]+ '
 ```
 
 Then run `verify-pi.yml` on those addresses (step 5) and keep its output. Run it from the commit the served root
-was deployed with, not from today's `main`: a check that the served root does not meet yet stops the run on
+was deployed with, not from today's `main`. A check that the served root does not meet yet stops the run on
 every Pi, and the checks after it are skipped.
 
 ## 2. Choose the image and pin it
@@ -121,7 +121,7 @@ What two updates at welland showed. The releases were at 00:17 on 23 December 20
   1 h 8 min and 1 h 38 min after the release. A board that needs more cycles takes about 15 minutes longer for each.
 
 Cycle a hung board by hand only while the watchdog is off
-([the role's README](../../ansible/roles/fleet_watchdog/README.md)), or after it has given that port up:
+([the role's README](../../ansible/roles/fleet_watchdog/README.md)), or after it has given that port up.
 `journalctl -u fleet-watchdog` on the gateway then names the port, with "Needs on-site attention". Cycle the port, and
 cycle it again each time the board still shows 1.9 W with no link 3 minutes after a cycle. One cycle is often not
 enough.
