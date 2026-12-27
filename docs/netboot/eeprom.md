@@ -19,7 +19,7 @@ From Raspberry Pi's `config.txt` documentation, section [`eeprom_write_protect`]
 
 ## Checking
 
-On a running board, `vcgencmd bootloader_config` and `sudo rpi-eeprom-update` show the protected config and the update state; the read-only steps are on [Raspberry Pi 5: check](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5-check.html).
+On a running board, `vcgencmd bootloader_version` shows the bootloader's date and `vcgencmd bootloader_config` its settings; the read-only steps are on [Raspberry Pi 5: check](https://docs.fpgas.online/en/latest/setup/bootloader-eeprom-pi5-check.html). Do not use `sudo rpi-eeprom-update` for this: that page says it prints "up to date" on Pis that are not on the fleet's bootloader.
 
 A protected Pi 5 that is offered a new bootloader over the network writes nothing and reports nothing, so read the bootloader's date after any update.
 

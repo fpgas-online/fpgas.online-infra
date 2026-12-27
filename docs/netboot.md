@@ -31,7 +31,7 @@ page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 pro
   wording and the checks](netboot/eeprom.md).
 
 <a id="historical-tooling"></a>
-- [Historical tooling](netboot/history.md): the repositories that came before the roles.
+- [Historical tooling](netboot/history.md): the hand-run netboot-pi and tools repositories, which do not describe the running fleet.
 
 <a id="sources"></a>
 
@@ -55,10 +55,12 @@ clocks stay on the `fake-hwclock` date (`roles/pxe`).
 `tftp_root` in `inventory/group_vars/all/srv.yml`:
 
 ```jinja
-tftp_root: "{{ (nfs_root ~ '/boot') if switches is defined else '/srv/tftp' }}"
+tftp_root: >-
+  {{ (nfsroot_served_dir ~ '/boot') if nfsroot_versioned | bool
+  else ((nfs_root ~ '/boot') if switches is defined else '/srv/tftp') }}
 ```
 
-At welland (`switches` defined) dnsmasq serves the root's own `boot/` directly. A Pi 4 or 5 asks for
+At welland (`nfsroot_versioned` off, `switches` defined) dnsmasq serves the root's own `boot/` directly. A Pi 4 or 5 asks for
 `<serial>/<file>` first. When that is not there, the Pi asks again without the prefix (Raspberry Pi's bootloader
 setting `TFTP_PREFIX`), so no Pi is registered by serial number. Plug it into its port and it boots.
 
@@ -90,7 +92,7 @@ systemd.log_level=info systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
 - **`netconsole=@/eth-uplink,@10.21.0.1/`**: the kernel log over UDP to the gateway, where the `netconsole` role's
   receiver stores it per Pi in `/var/log/netconsole/<Pi address>.log`
   ([When a Pi does not boot](netboot/not-booting.md#3-the-kernels-own-log-over-the-network)). It names `eth-uplink`
-  because netconsole is a module (`netconsole.ko` in every Pi kernel of the root), which initramfs-tools loads
+  because netconsole is a module (`netconsole.ko`, as infra #300's VM run showed), which initramfs-tools loads
   from this option *after* udev has renamed the NIC. With no interface named, netconsole takes `eth0`, which
   no longer exists by then, and stops with "eth0 doesn't exist, aborting".
 
