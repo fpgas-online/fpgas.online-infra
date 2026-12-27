@@ -40,25 +40,25 @@ An Orange Pi PC (Allwinner H3) has no SD card or eMMC here, so at power-on its b
 mode. Its OTG cable goes to the hub host, `pi-sw2-p30`, where `fpgas-felboot@.service` (from
 fpgas-online-setup-pi) sees it appear and loads U-Boot into it over USB, leaving a marker in
 `/run/fpgas-felboot/<usb path>`. U-Boot then netboots from the gateway: it fetches `pxelinux.cfg/default-arm-sunxi`
-by TFTP, which loads Debian's armmp kernel, its initrd and the board's device tree from `sunxi/`, and mounts
+by TFTP, which loads Debian's armmp kernel, its initrd and the board's device tree from `sunxi/`. The board mounts
 the same NFS root as the Raspberry Pis, read-only with a tmpfs over it.
 
 - The root side is two files in the `fixpi` role. `tasks/sunxi-image.yml`, run by the CI image build only,
-  adds a Debian bookworm armhf apt source to the root (with Debian's own keyring), pinned so that only
-  `linux-image-*-armmp` and `linux-base` may come from it, installs `linux-image-armmp` into the root, and
-  blacklists the H3's audio codec modules. `tasks/sunxi.yml`, run on the gateway only where `sunxi_boards` is
-  defined, copies `vmlinuz-*-armmp` and `initrd.img-*-armmp` into `<tftp_root>/sunxi/`, the three
-  `sun8i-h3-orangepi-{pc,pc-plus,one}.dtb` files into `<tftp_root>/sunxi/dtbs/` (where the `fdt` line below
-  looks), enables the header's I²C controllers and its serial port (UART3, pins 8 and 10) in those copies, and
-  writes the PXE file. The install is safe for the Pi fleet: Raspbian's `z50-raspi-firmware` kernel hook skips an
+  adds a Debian bookworm armhf apt source to the root (with Debian's own keyring). The source is pinned so that
+  only `linux-image-*-armmp` and `linux-base` may come from it. The task installs `linux-image-armmp` into the
+  root, and blacklists the H3's audio codec modules. `tasks/sunxi.yml`, run on the gateway only where
+  `sunxi_boards` is defined, copies `vmlinuz-*-armmp` and `initrd.img-*-armmp` into `<tftp_root>/sunxi/`. The task
+  copies the three `sun8i-h3-orangepi-{pc,pc-plus,one}.dtb` files into `<tftp_root>/sunxi/dtbs/` (where the `fdt`
+  line below looks). The task enables the header's I²C controllers and its serial port (UART3, pins 8 and 10) in
+  those copies, and writes the PXE file. The install is safe for the Pi fleet: Raspbian's `z50-raspi-firmware` kernel hook skips an
   armmp kernel and leaves `/boot/firmware` untouched.
 - A board's name and address follow its switch port, as for every welland Pi: `pi-sw2-p19` at `10.21.2.19`.
 - After boot, the same OTG cable carries a USB serial console back to the hub host (below).
 
 The ROM waits in FEL mode with the USB id `1f3a:efe8`. The hub host's `fpgas-felboot@<usb-device>.service` loads
 U-Boot (the `orangepi_pc_plus` build, vendored in fpgas-online-setup-pi) with `sunxi-fel`, and U-Boot's
-distro-boot takes over: it asks DHCP, which hands it `pi-sw2-p<port>` and `10.21.2.<port>` by the per-port
-scheme exactly as for a Pi, then fetches the PXE file and `sunxi/{vmlinuz,initrd.img,dtbs/...}` from the
+distro-boot takes over. Distro-boot asks DHCP, which hands it `pi-sw2-p<port>` and `10.21.2.<port>` by the per-port
+scheme exactly as for a Pi. U-Boot then fetches the PXE file and `sunxi/{vmlinuz,initrd.img,dtbs/...}` from the
 gateway's TFTP root. U-Boot looks for `pxelinux.cfg/01-<mac>` first, then the IP-hex names, then
 `default-arm-sunxi`, `default-arm` and `default`, so a different sunxi board model can be given its own file
 without disturbing these boards. The one `fixpi` templates (`templates/boot/default-arm-sunxi.j2`) is short:
