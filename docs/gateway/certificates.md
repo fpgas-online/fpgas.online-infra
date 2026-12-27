@@ -6,11 +6,11 @@ breaking the site for IPv6 visitors.** You need a login with `sudo` on tweed.
 ## How the names reach tweed
 
 tweed has no public IPv4 address. The site's upstream gateway, which is managed separately and is not part of
-fpgas.online, is the public IPv4 edge: it passes port 80 to tweed and port 443 through by name (SNI), so
-**tweed terminates TLS itself**, with Let's Encrypt certificates got by the webroot method; the HTTP-01
+fpgas.online, is the public IPv4 edge. It passes port 80 to tweed and port 443 through by name (SNI), so
+**tweed terminates TLS itself**, with Let's Encrypt certificates got by the webroot method. The HTTP-01
 challenges reach tweed through the upstream gateway's port 80. The names the upstream gateway sends to tweed
 (from the runbook): `welland.fpgas.online`, `*.welland.fpgas.online` and `welland.fpgas.mithis.com`.
-`tinytapeout.fpgas.online` is a CNAME to `welland.fpgas.online`; it had to be added to the upstream gateway's
+`tinytapeout.fpgas.online` is a CNAME to `welland.fpgas.online`. `tinytapeout.fpgas.online` had to be added to the upstream gateway's
 list, and that gateway's proxy redeployed, before its certificate could be issued. A new name needs the same:
 ask the upstream gateway's owner first. tweed also answers on IPv6 directly (its global address
 `2404:e80:a137:2100::1`, `host_vars/fpgas.online.yml`).

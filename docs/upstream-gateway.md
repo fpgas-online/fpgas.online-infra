@@ -123,7 +123,7 @@ The web site and the camera are the gateway's own services and are not affected.
 ## Deploying from outside the site
 
 Ansible must be able to reach the gateway's ssh as the `ansible` account
-from wherever the operator runs it: by the gateway's public name, over IPv6,
+from wherever the operator runs it. Ansible can do so by the gateway's public name, over IPv6,
 or over IPv4 if the upstream forwards tcp 22 to the gateway ([Inbound IPv4](upstream-gateway/ipv4.md#inbound-ipv4)).
 A site must not need an operator to be on the upstream network to deploy.
 
