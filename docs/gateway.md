@@ -73,7 +73,9 @@ In the order `site.yml` applies the roles.
 - `nfs`: `nfs-kernel-server`, exporting the root read-only to the Pi network.
 - `apt_cache`: the site's package cache, where enabled.
 - `pxe`: `dnsmasq` (DHCP, DNS, TFTP, with `bind-dynamic` and the lease file at an absolute path) and `chrony` (its task "Install chrony (LAN NTP server)")
-  (NTP for the Pis, which have no route out) ([Netboot and the NFS root](netboot.md)).
+  (NTP for the Pis: the only time server they are given) ([Netboot and the NFS root](netboot.md)).
+- `netconsole`: the receiver for the Pis' kernel logs, which each Pi sends over UDP while it boots
+  ([When a Pi does not boot](netboot/not-booting.md)).
 
 **Web tier** (`pig`, `web.yml`):
 
@@ -85,9 +87,14 @@ In the order `site.yml` applies the roles.
 - `mqtt` (where `fleet_broker`), `webrtc` (where `webrtc_additional_hosts`), `ttsite` (where `tt_boards`: the
   Tiny Tapeout site, [The Tiny Tapeout stack](https://docs.fpgas.online/en/latest/setup/tinytapeout.html)).
 
-**The NFS root update** (`nbp`, the last play): `ssh_key_fetch` (the operators' GitHub keys for the root),
+**The NFS root update** (`nbp`): `ssh_key_fetch` (the operators' GitHub keys for the root),
 `nfsroot_generation` (the update lock), `img` (the CI-built root image), `apt_cache`, `fixpi` (the site layer),
 then `nfsroot_generation` again (publish the new generation) ([Updating the NFS
 root](netboot/update-root.md)).
+
+**After the root** (`nbp`, the last two plays): `fleet_watchdog`, where `switches:` is defined. It power-cycles a
+port whose board was up and did not come back ([its README](../ansible/roles/fleet_watchdog/README.md)). Then
+`gateway_api` installs the gateway's HTTP service for a web server on another machine, off unless `gateway_api_enabled`
+([its README](../ansible/roles/gateway_api/README.md)).
 
 The Django application is [The web application](https://docs.fpgas.online/en/latest/setup/webapp.html).
