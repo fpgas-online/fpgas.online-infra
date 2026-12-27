@@ -139,12 +139,13 @@ $ uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i 10.21.2.
 
 The VM test runs `verify-pi.yml` this way as well, through its virtual gateway (`tests/vm/run_tests.py`).
 
-`verify-server.yml` has three plays, one per group. The `nbp` play runs each server role's own `verify/` tasks
-(`apt_client`, `automation_user`, `operators`, `jump`, `sshd`, `lldp`, `firewall`, `nfs`, `img`, `fixpi`, `nspawn_pi`,
-`pxe`, `netconsole`, `apt_cache`, then `fleet_watchdog` where `switches` is defined, and `gateway_api`), then asserts the
-per-port state on hosts with `switches:` (a `v*` interface in `networkctl list`, `dnsmasq --test` clean, the
-`forward` chain at `policy drop`, `ports.conf` present) and finally that the NFS root really contains what the Pis
-need. The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `server_user`, `site`, then `ttsite`
+`verify-server.yml` has three plays, one per group. The `nbp` play first runs each server role's own `verify/` tasks.
+The roles are `apt_client`, `automation_user`, `operators`, `jump`, `sshd`, `lldp`, `firewall`, `nfs`, `img`, `fixpi`,
+`nspawn_pi`, `pxe`, `netconsole` and `apt_cache`. After them come `fleet_watchdog`, where `switches` is defined, and
+`gateway_api`. On hosts with `switches:` the play then asserts the per-port state. That is a `v*` interface
+in `networkctl list`, `dnsmasq --test` clean, the `forward` chain at `policy drop` and `ports.conf` present. Finally it
+asserts that the NFS root really contains what the Pis need.
+The `uhubctl` play runs that role's verify tasks. The `pig` play verifies the web tier: `server_user`, `site`, then `ttsite`
 where `tt_boards` is defined, then `wssh`, `stream_server` and, where it is switched on, `webrtc`.
 
 Some of the server's roles have no `tasks/verify/` directory: `netif`, `vlan_ports`, `switch_vlans`, `mqtt`,

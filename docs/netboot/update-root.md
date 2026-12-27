@@ -81,8 +81,8 @@ Fix the cause, then run the whole playbook again (the command above):
 
 - **To go on,** pin the same digest as the failed run; it is in the command of that run. If you do not know it and
   `.image-digest` is missing, take the image from step 2: any image is then copied whole.
-- **To go back,** pin the old digest, the one you wrote down in step 1. But first be sure that every run that
-  failed since the last good one came from a checkout with the task "Forget the extraction stamp until the copy is
+- **To go back,** pin the old digest, the one you wrote down in step 1. But first check every run that
+  failed since the last good one. Each must have come from a checkout with the task "Forget the extraction stamp until the copy is
   complete" in `roles/img/tasks/extract.yml`. If one did not, or you do not know, go on first, until a run ends without
   an error, and go back after that. Otherwise the run may copy nothing and release the half-made root to the Pis
   (#370).

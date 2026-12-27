@@ -99,10 +99,10 @@ needs the site owner's word; report it with what the journal shows.
 
 ## 7. Serial from the gateway
 
-`roles/fixpi/tasks/tweeks.yml` sets the gateway up as the watching station: it installs `tio`, adds the server's own
-account (`user_name`, `roles/server_user`) to the `dialout` group so `tio` can open the tty, masks `serial-getty@ttyAMA0` so a getty does not eat the
-boot messages, and removes `brltty`, which grabs serial ports greedily and makes `ftdi_sio` lose the connection
-([Debian #667616](https://bugs.debian.org/667616)). When the gateway is itself a Pi, it also adds
+`roles/fixpi/tasks/tweeks.yml` sets the gateway up as the watching station. It installs `tio` and adds the server's
+own account (`user_name`, `roles/server_user`) to the `dialout` group, so `tio` can open the tty. It masks
+`serial-getty@ttyAMA0` so a getty does not eat the boot messages. It also removes `brltty`, which grabs serial ports
+greedily and makes `ftdi_sio` lose the connection ([Debian #667616](https://bugs.debian.org/667616)). When the gateway is itself a Pi, it also adds
 `dtoverlay=disable-bt` to the gateway's own `/boot/firmware/config.txt` to free `/dev/serial0`. An operator logged in with their own account is not in `dialout` and runs `sudo tio`.
 The header UART of a Pi carries no console and no boot messages (`tweeks.yml`, infra PR 261). Boot output
 comes over a UART only from a Pi 5's debug connector, `ttyAMA10` (`cmdline-pi5.txt.j2`). The Orange Pis have none.

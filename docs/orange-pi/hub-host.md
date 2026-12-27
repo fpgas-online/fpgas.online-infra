@@ -30,8 +30,8 @@ Three things were configured on that OS by hand, outside this repository:
 `verify-pi.yml` is written for hosts that boot the NFS root and does not apply to this host ([Check a
 board](recover.md#check-a-board)).
 
-Check the host's packages with a plain `dpkg -l fpgas-online-setup-pi sunxi-tools` over ssh on the host itself:
-the package check in [Deploying](add.md#deploying) looks at the shared NFS root, which the boards run, not at
+Check the host's packages with a plain `dpkg -l fpgas-online-setup-pi sunxi-tools`, run over ssh on the host itself.
+The package check in [Deploying](add.md#deploying) looks at the shared NFS root, which the boards run, not at
 this host.
 
 ## udev symlinks on the hub host
