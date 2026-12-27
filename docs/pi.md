@@ -130,8 +130,8 @@ session, `default`. Each login opens a window of its own.
 - To leave, press Ctrl-b, then d, or close the terminal. If nothing runs in your window, it closes. A program you
   leave running keeps its window, for everybody. Once it has ended, the window closes the next time somebody leaves
   or logs in.
-- `exit` closes your window only. You then see another window, which can be somebody else's. If it says
-  `Pane is dead`, press Ctrl-b, then c, for a new one.
+- `exit` closes your window only. You then see another window, which can be somebody else's. Ctrl-b, then c,
+  opens a new one.
 
 | How | What you get |
 | --- | --- |
