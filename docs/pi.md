@@ -127,7 +127,9 @@ session, `default`. Each login opens a window of its own.
 - **Everybody on the board can see and type in every window**, also after you have left. Never type or show a
   password or a token there.
 - To go to the next window, press Ctrl-b, then n. Ctrl-b, then w, lists them all.
-- To leave, press Ctrl-b, then d, or close the terminal. Your window and what runs in it stay, until the Pi restarts.
+- To leave, press Ctrl-b, then d, or close the terminal. If nothing runs in your window, it closes. A program you
+  leave running keeps its window, for everybody. Once it has ended, the window closes the next time somebody leaves
+  or logs in.
 - `exit` closes your window only. You then see another window, which can be somebody else's. If it says
   `Pane is dead`, press Ctrl-b, then c, for a new one.
 
