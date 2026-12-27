@@ -5,7 +5,7 @@ ps1, and why the network is laid out that way.** To power-cycle a board, converg
 isolation, go to the pages listed under [The tasks](#the-tasks).
 
 Every Raspberry Pi in the fleet sits behind its site's gateway on a private `10.21.x.x` network. ps1 is one
-flat `/24` with every Pi on it; welland spreads a `/16` across one VLAN per switch port, so each Pi has a
+flat `/24` with every Pi on it. welland spreads a `/16` across one VLAN per switch port, so each Pi has a
 segment to itself with the gateway as the only thing it can reach. Power is PoE from the same switches, so
 "reboot the board" and "cut its port's power" are the same operation.
 
@@ -37,8 +37,8 @@ One inventory variable decides: a gateway whose `host_vars` define `switches:` g
 that does not gets the MAC table. Only `fpgas.online` (welland's gateway, tweed) defines it, in
 `ansible/inventory/host_vars/fpgas.online.yml`.
 
-That one `is defined` test decides the `tftp_root` expression in `group_vars/all/srv.yml`, picks which half of the
-`firewall` role's nftables template is rendered (per-port isolation and DNAT, or the legacy one), and gates the
+That one `is defined` test decides the `tftp_root` expression in `group_vars/all/srv.yml`. It picks which half of the
+`firewall` role's nftables template is rendered (per-port isolation and DNAT, or the legacy one). The test also gates the
 `vlan_ports` and `switch_vlans` roles in `site.yml`: without it neither runs. The QEMU CI VM defines one switch with
 two access ports: one for the virtual Pi, one as the setup port. It sets `switches_manage: false`
 (`tests/inventory/host_vars/test-vm.yml`), so every role runs and the addresses are derived as at welland. Only the
@@ -68,7 +68,7 @@ At welland the gateway forwards both ports over IPv4. Over IPv6 it forwards them
 address of the site's name, and at no other address (`roles/firewall/templates/nftables.conf.j2`).
 
 Read a welland VLAN ID straight: the hundreds digit is the switch number, which is also the IPv4 third octet
-and the IPv6 subnet digit; the last two digits are the port, which is also the IPv4 last octet and the IPv6
+and the IPv6 subnet digit. The last two digits are the port, which is also the IPv4 last octet and the IPv6
 interface ID. The gateway is `10.21.0.1` under both schemes.
 
 > [!NOTE]
@@ -78,7 +78,7 @@ interface ID. The gateway is `10.21.0.1` under both schemes.
 > nothing collides; it is arithmetic, not a design guarantee, and it stops holding at switch 2.
 
 welland's switch 1 is the Netgear GSM7252PS (management 10.1.5.23, the head switch: tweed's `eth-local` trunks
-into its port 47) and switch 2 is the Netgear S3300-52X-PoE+ (10.1.5.11, behind switch 1's port 50). The design
+into its port 47). Switch 2 is the Netgear S3300-52X-PoE+ (10.1.5.11, behind switch 1's port 50). The design
 spec of 2026-08-14 and its prototype runbook number the two the other way round; the inventory is what runs.
 
 The per-port formulas live in one place, the `port_vlan_map` filter (`ansible/filter_plugins/port_vlans.py`). Every
@@ -98,13 +98,13 @@ between Pis hairpins through the gateway (proxy ARP for the `/16`) and is droppe
 
 The second goal is that identity follows the socket: a Pi moved to another port becomes that port's host, and
 no MAC table is kept. The third is containment: the per-port VLANs exist only on the local switches and on
-tweed's `eth-local`. Switch management stays on the house network's VLAN 5; the converge takes board ports out
+tweed's `eth-local`. Switch management stays on the house network's VLAN 5. The converge takes board ports out
 of it and keeps every other port in it as it was ([Converging the switches](network/switches.md)).
 
 What a fault looks like:
 
-- **Unconfigured port**: the device gets an address from the quarantine pool, 10.21.0.128 to 10.21.0.150, with no host name, and
-  reaches only the gateway.
+- **Unconfigured port**: the device gets an address from the quarantine pool, 10.21.0.128 to 10.21.0.150, with no host name.
+  The device reaches only the gateway.
 
 - **Trunk misconfiguration**: no DHCP at all for that switch.
 
@@ -128,7 +128,7 @@ Combined with the read-only NFS root, the damage a user can do is bounded and re
 
 Every netbooted board's own wired link, the one that carries its NFS root, is called `eth-uplink`, on every model.
 Some Pis also have a USB adapter wired to the FPGA board's Ethernet for testing it (the Arty
-hosts), and the kernel's order between the two is not stable. With kernel names, the adapter can get `eth0` and the
+hosts). The kernel's order between the two is not stable. With kernel names, the adapter can get `eth0` and the
 onboard NIC `eth1`. The onboard NIC then holds both a DHCP lease and the adapter's static address.
 
 Two systemd `.link` files in [fpgas.online-setup-pi](https://github.com/fpgas-online/fpgas.online-setup-pi) name
@@ -161,7 +161,7 @@ carry the root's `.link` files, or if they do not name each model's onboard NIC 
 `roles/nspawn_pi`). `fpgas-uplink-network` fails at boot when the interface that
 routes to the NFS server is not `eth-uplink`, and `verify-pi.yml` checks the name on every board.
 
-The gateway does the same for its own two NICs: the `netif` role in fpgas.online-infra writes MAC-matched
+The gateway does the same for its own two NICs. The `netif` role in fpgas.online-infra writes MAC-matched
 `.link` files that name them `eth-local` and `eth-uplink`, which every downstream template refers to by variable. The
 `.link` match carries `Type=ether` so that the VLAN children, which inherit the parent's MAC, do not match it and get
 renamed too (`roles/netif/templates/link.j2`). Renames apply only when a device is added, so the role reboots once on

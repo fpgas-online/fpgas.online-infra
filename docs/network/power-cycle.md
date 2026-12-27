@@ -55,7 +55,7 @@ $ sudo touch /etc/fpgas/no-site-power-cycle
 ```
 
 It works at once, and a converge leaves the file alone. A port that an unfinished power cycle of the site may have left
-off is still switched on, for one day after that cycle began; after that, switch it on yourself. Remove the file to let
+off is still switched on, for one day after that cycle began. After that, switch it on yourself. Remove the file to let
 the site do it again. It does not go back to a Pi it passed over meanwhile: that Pi waits for its next failed check.
 
 **By the gateway's watchdog.** `fleet-watchdog.service` power-cycles a port (off, 30 s, on) when, at two checks
