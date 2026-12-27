@@ -100,9 +100,9 @@ terminal too) and in the journal. A two-switch site is through in about 40 minut
 
 To have a board back sooner, power-cycle its port ([Power-cycling a board](../network/power-cycle.md)).
 
-A Pi 3B+ of revision 1.4 hangs in its boot firmware on about one boot in three, at its own restart and after a power
-cycle alike ([nfsroot-watchdog issue 15](https://github.com/fpgas-online/nfsroot-watchdog/issues/15)): it answers no
-ping, its port draws about 1.9 W and its link is down. The gateway's watchdog cycles such a board by itself, but not in
+A Pi 3B+ of revision 1.4 hangs in its boot firmware on about one boot in three. It hangs at its own restart and after
+a power cycle alike ([nfsroot-watchdog issue 15](https://github.com/fpgas-online/nfsroot-watchdog/issues/15)). A hung
+board answers no ping, its port draws about 1.9 W and its link is down. The gateway's watchdog cycles such a board by itself, but not in
 the hour after the new generation ([Power-cycling a board](../network/power-cycle.md), "By the gateway's watchdog").
 
 What two updates at welland showed. The releases were at 00:17 on 23 December 2026 and at 00:13 on 24 December

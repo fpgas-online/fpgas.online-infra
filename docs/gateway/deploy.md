@@ -37,13 +37,13 @@ second one. If none is, stop here and follow
 
 If the file is there, pin that same digest in step 3 below to keep the image the Pis run. The file holds
 `sha256:` and 64 hex digits, and that whole text is `<digest>` in the commands below. The Pis still reboot if any file
-in the root changes: the end of the run bumps the generation when a file changed (`roles/nfsroot_generation`),
-and the `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
+in the root changes. The end of the run bumps the generation when a file changed (`roles/nfsroot_generation`).
+The `fixpi` role writes the site layer into the root on every run, so a change on `main` to that layer reboots
 every Pi. You cannot see this beforehand: under `--check` the task that decides it is skipped. After the run, the
 task "Show what changed in the Pi NFS root" says whether the generation was bumped and why. It ends the play
 "Update the Pi NFS root"; two more plays follow it, so look for it above the end of the output. If the Pis must
 not reboot (someone is using a board), set `-e nfsroot_generation_bump=never` and power-cycle later
-(`roles/nfsroot_generation/README.md`): until then the running boards keep stale file handles on the changed
+(`roles/nfsroot_generation/README.md`). Until then the running boards keep stale file handles on the changed
 files, so they may fail on them until they are power-cycled. Any other
 digest is a root update ([Updating the NFS root](../netboot/update-root.md)).
 
