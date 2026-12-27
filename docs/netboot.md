@@ -47,7 +47,7 @@ page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 pro
 4. The kernel mounts the NFS root read-only and puts a tmpfs over it (`overlayroot=tmpfs`).
 5. Everything the Pi runs is already in that root; nothing is installed at boot.
 
-dnsmasq also names the gateway as the NTP server. The Pis can reach the internet, apart from a few refused ports
+dnsmasq also names the gateway as the NTP server. The Pis can reach the internet, apart from a few refused ports and addresses
 ([What a board can reach](https://docs.fpgas.online/en/latest/user/board-network.html)). They are given no time server there, so without the
 gateway their clocks stay on the `fake-hwclock` date (`roles/pxe`).
 
