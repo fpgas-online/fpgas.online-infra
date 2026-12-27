@@ -4,7 +4,7 @@
 
 ## The hand-run tools
 
-These two repositories hold tools that build and switch a netboot root by hand. They share their history with infra's, in which the Ansible roles begin in May 2022 (infra 6e3278e, the `img` role's first tasks).
+These two repositories hold tools that build and switch a netboot root by hand. Most of their history is shared with infra's, in which the Ansible roles begin in May 2022 (infra 6e3278e, the `img` role's first tasks).
 
 - [fpgas.online-netboot-pi](https://github.com/fpgas-online/fpgas.online-netboot-pi): image extraction, NFS root preparation, the QEMU/chroot wrapper, TFTP serial-number symlinks, and maintenance/production mode switching.
 - [fpgas.online-tools](https://github.com/fpgas-online/fpgas.online-tools): DHCP log analysis and a netconsole client for capturing Pi boot spew. The repository also holds `fleet-sheet`, a current tool that compares board records with the FPGA Board Tracking sheet.
