@@ -3,7 +3,7 @@
 **You want to know what a site's gateway runs, which Ansible role puts each part there, and which page to use
 to deploy, rebuild or certify one.**
 
-Each site has one x86 gateway, and it is everything at the site that is not a Pi: it serves the boot chain,
+Each site has one x86 gateway, and it is everything at the site that is not a Pi. The gateway serves the boot chain,
 exports the NFS root, is the firewall for the Pi network, and runs the web tier. fpgas.online-infra deploys
 welland's ([The welland gateway](https://docs.fpgas.online/en/latest/sites/welland-gateway.html)). The ps1 site
 operator runs ps1's own install, which fpgas.online-infra does not deploy as it stands ([The ps1 gateway and

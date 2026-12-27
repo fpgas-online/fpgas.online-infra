@@ -15,7 +15,7 @@
 
 ## Inbound IPv4
 
-"Reaches the gateway" means: on a public address, the port is simply open to the internet; behind a NAT gateway, the
+"Reaches the gateway" means: on a public address, the port is simply open to the internet. Behind a NAT gateway, the
 upstream forwards the port on the public IPv4 address to the same port number on the gateway's uplink address. Forward
 nothing else. The gateway answers DHCP, TFTP, NFS and MQTT on the Pis' side only. Its package cache is served on the
 Pis' side, and by its own name over 80 and 443 ([DNS](ipv6-dns.md#dns)).
@@ -65,7 +65,7 @@ Forward only the ports of Pis that visitors may use, one rule for each. **Never 
 `setup_port` of **every** switch (port 1 at Welland) is a setup port, where a Pi has its restrictions lifted
 ([The setup port](../pi/setup-port.md)). The gateway forwards it like any other port. With `setup_port` 1 these are
 `<s>0122` and `<s>0144` for each switch: 10122 and 10144 on switch 1, 20122 and 20144 on switch 2. If your router takes
-only ranges, use one range for each switch and start it after the setup port: 10222 to 14822 covers ports 2 to 48 of
+only ranges, use one range for each switch and start it after the setup port. The range 10222 to 14822 covers ports 2 to 48 of
 switch 1, and 20222 to 24822 those of switch 2. Such a range also opens the second port (`44`) of those Pis. Over IPv6 the same port numbers apply, at `2001:db8:0:2100::1`
 ([IPv6](ipv6-dns.md#ipv6)).
 
