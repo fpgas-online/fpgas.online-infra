@@ -15,7 +15,7 @@
 
 ## Inbound IPv4
 
-"Reaches the gateway" means: on a public address, the port is simply open to the internet. Behind a NAT gateway, the
+"Reaches the gateway" means: on a public address, the port is simply open to the internet. Behind a NAT gateway, it means the
 upstream forwards the port on the public IPv4 address to the same port number on the gateway's uplink address. Forward
 nothing else. The gateway answers DHCP, TFTP, NFS and MQTT on the Pis' side only. Its package cache is served on the
 Pis' side, and by its own name over 80 and 443 ([DNS](ipv6-dns.md#dns)).
