@@ -3,7 +3,7 @@
 **You have set up the router and want to see that each point works, before the first deploy and after it.** The
 addresses are those of [the example site](../upstream-gateway.md#an-example-site).
 
-You need a login on the gateway, and a computer that is really outside: not on the site's network, not on its VPN, and
+You need a login on the gateway, and a computer that is really outside. Really outside means not on the site's network, not on its VPN, and
 not on a list of addresses that the router always lets in. Such a list makes every check pass. The computer needs IPv6
 for the IPv6 checks.
 
@@ -11,7 +11,7 @@ Keep tcp 22 closed until the first deploy: [why](ipv4.md#keep-ssh-closed-until-t
 
 > [!NOTE]
 > An answer is shown here only once it has been seen through a real router. Rows marked **not seen yet** say in words
-> what a good result looks like, and link the issue that tracks them: [infra issue 396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)
+> what a good result looks like. These rows link the issue that tracks them: [infra issue 396](https://github.com/fpgas-online/fpgas.online-infra/issues/396)
 > for IPv4 and the gateway, [infra issue 387](https://github.com/fpgas-online/fpgas.online-infra/issues/387) for IPv6.
 
 ## Before the first deploy
