@@ -64,18 +64,18 @@ The mask lives in the tmpfs layer, so it is gone at the next reboot. A kernel co
 moved without a reboot.
 
 > [!WARNING]
-> A design that transmits on the UART while the kernel console is on it does more than print noise: the kernel can
-> read its bytes as SysRq commands, and one of them reboots the Pi ([the kernel
+> A design that transmits on the UART while the kernel console is on it does more than print noise. The kernel can
+> read the design's bytes as SysRq commands, and one of them reboots the Pi ([the kernel
 > console](https://docs.fpgas.online/en/latest/boards/acorn/setup/rpi-5/serial-and-console.html#the-kernel-console)).
 > welland's root sets `kernel.sysrq = 0` as well as keeping the console off that UART.
 
 ## Other serial ports on a Pi
 
-- **A Tiny Tapeout board's own USB serial** is `/dev/ttboard`: a udev rule in `fpgas-online-tt`
+- **A Tiny Tapeout board's own USB serial** is `/dev/ttboard`. A udev rule in `fpgas-online-tt`
   (`debian/60-fpgas-tt.rules`) gives the demo board's RP2040/RP2350 CDC port that
   symlink, matching `2e8a:0005` and `2e8a:000f`, `GROUP="dialout"`, mode 0660. The `fpgas-tt` daemon holds the
   port open permanently and fans it out over WebSocket. It opens the port without a lock, so `mpremote` or
-  another script can open it too, and the two then share the bytes; stop the daemon first and start it again
+  another script can open it too, and the two then share the bytes. Stop the daemon first and start it again
   afterwards, or go through the daemon's `/serial` socket ([The Tiny Tapeout stack](https://docs.fpgas.online/en/latest/setup/tinytapeout.html);
   the consequences are under [Serial port
   ownership](https://docs.fpgas.online/en/latest/boards/tt-fpga/overview/serial-port.html)).

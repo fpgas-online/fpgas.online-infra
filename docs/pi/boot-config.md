@@ -32,10 +32,10 @@ What each line does, the two command lines (`console=tty1`; `console=ttyAMA10,11
 EEPROM lock: [Netboot and the NFS root](../netboot.md#the-kernel-command-line).
 
 **Radios.** `dtoverlay=disable-wifi` and `dtoverlay=disable-bt` switch the onboard radios off on both Pi 4 and
-Pi 5: on a Pi 5 the firmware maps `disable-wifi` to `disable-wifi-pi5` and `disable-bt` to `disable-bt-pi5`
-through `overlay_map.dtb`, so the same two lines disable both radios on both models (`disable-wifi`: a Pi 4
-disables `&mmc`/`&mmcnr`, a Pi 5 `&sdio2`; `disable-bt`: a Pi 4 `&bt`, a Pi 5 `&bluetooth`). `config.txt` is
-served from the read-only TFTP root, so the lines are applied at every boot: a user with root can bring a radio
+Pi 5. On a Pi 5 the firmware maps `disable-wifi` to `disable-wifi-pi5` and `disable-bt` to `disable-bt-pi5`
+through `overlay_map.dtb`, so the same two lines disable both radios on both models. (`disable-wifi`: a Pi 4
+disables `&mmc`/`&mmcnr`, a Pi 5 `&sdio2`; `disable-bt`: a Pi 4 `&bt`, a Pi 5 `&bluetooth`.) `config.txt` is
+served from the read-only TFTP root, so the lines are applied at every boot. A user with root can bring a radio
 up for the life of a session, but never across a reboot.
 
 **Full power.** On a Pi 5 `usb_max_current_enable=1` lets the USB ports draw 1.6 A between them. Without it the limit
@@ -55,9 +55,9 @@ down. On the Pi, these say which limit is set and whether the supply dropped:
 `verify-server.yml` checks the line in the served `config.txt`.
 
 **USB-C gadget mode.** `dtoverlay=dwc2,dr_mode=peripheral` is applied on the Pi 4 and Pi 5 only. Their USB-C
-port is a dwc2 OTG controller that the firmware leaves in host mode; in peripheral mode a laptop on that port
+port is a dwc2 OTG controller that the firmware leaves in host mode. In peripheral mode a laptop on that port
 gets the kernel log and a login. It is safe on exactly these two models because their USB-A ports hang off
-separate controllers (the VL805 on a Pi 4, the RP1 on a Pi 5), so nothing is lost, whereas on a Pi 3 or a Zero
+separate controllers (the VL805 on a Pi 4, the RP1 on a Pi 5), so nothing is lost. On a Pi 3 or a Zero, by contrast,
 dwc2 is the only USB there is, and on a 3B+ that includes the Ethernet. The fleet Pis take their power over PoE,
 so the USB-C port is free. Orange Pi H3 boards need nothing here: `musb` autoloads (`tweeks.yml`).
 
@@ -69,7 +69,7 @@ directions (`TECHDEBT.md`, items 2 and 3):
 
 **Edits to the root itself.** `tweeks.yml` also edits the root, mostly to stop units failing where nobody can
 see them. It deletes `console-setup.service` from `multi-user.target.wants` (a failed console-setup on every
-boot) and `profile.d/wifi-check.sh` (a "Wi-Fi is blocked by rfkill" warning on every login), and deletes
+boot) and `profile.d/wifi-check.sh` (a "Wi-Fi is blocked by rfkill" warning on every login). It deletes
 `/etc/hostname` so the DHCP-supplied name wins. It removes the masks it used to put on `networking.service`
 and `ifupdown-pre.service`, and the never-applied `eth1`/`eth-fpga` stanza. `ifupdown` is no longer in the root,
 because systemd-networkd manages the network ([The network after boot](../netboot.md#the-network-after-boot)).
