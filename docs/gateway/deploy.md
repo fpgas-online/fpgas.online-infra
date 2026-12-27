@@ -2,7 +2,7 @@
 
 **You operate the fleet and want to deploy fpgas.online-infra's `main` to welland's gateway, tweed, and check
 that it worked.** A deploy that changes the NFS root reboots every Pi ([Updating the NFS
-root](../netboot/update-root.md)); visitors use the boards at any time, so say beforehand when you deploy.
+root](../netboot/update-root.md)). Visitors use the boards at any time, so say beforehand when you deploy.
 
 ## What you need
 
@@ -90,10 +90,10 @@ $ uv run ansible-playbook ansible/web.yml --limit fpgas.online
 ```
 
 `web.yml` installs the tip of fpgas.online-site's `main`, with the package versions that its `gateway-requirements.txt`
-names, and nothing newer: a merge in fpgas.online-poe or rpi-hwid reaches a gateway through a pull request in
+names, and nothing newer. A merge in fpgas.online-poe or rpi-hwid reaches a gateway through a pull request in
 fpgas.online-site ([What a deploy does](https://github.com/fpgas-online/fpgas.online-site/blob/main/docs/webapp/deploy.md)).
 Only what differs is installed. When that, or a setting, changed something, gunicorn, daphne and uvicorn restart, so the
-new code is served; a run of unchanged code restarts nothing, unless the run before it broke off, when it restarts
+new code is served. A run of unchanged code restarts nothing, unless the run before it broke off, when it restarts
 them all. The host's `local_settings.py`, which holds the
 production settings, is created once and never overwritten.
 
@@ -101,7 +101,7 @@ A new wheel means new code and templates. The running `gunicorn`, `daphne` and `
 versions until they are restarted. So the task after the install notifies the "Restart django services" handler,
 which restarts all three. It also notifies "Restart fleet-consumer" and "Restart switch-poller".
 The way back is a run with `-e site_version=<commit>`, the whole hash of an older commit that has a
-`gateway-requirements.txt`; it brings back that commit's package versions too. The database is not taken back. The next
+`gateway-requirements.txt`. That run brings back that commit's package versions too. The database is not taken back. The next
 run without it installs `main` again.
 
 ## 4. Check
@@ -128,13 +128,13 @@ $ uv run ansible-playbook ansible/verify-pi.yml -i ansible/inventory -i 10.21.2.
 - `-e verify_pi_via=fpgas.online` names that gateway (ps1's is `ps1.fpgas.online`). It also reaches each Pi
   through it, as the `ansible` account with the automation key: the Pi network, `10.21.0.0/16`, is routed only
   on the gateway. The hop to the gateway uses the gateway's own inventory settings: welland's log in as
-  `ansible`; ps1's inventory sets no `ansible_user`, so that hop logs in as your own user name.
+  `ansible`. ps1's inventory sets no `ansible_user`, so that hop logs in as your own user name.
 - The run fails before connecting:
   - with no gateway in the inventory;
   - with two gateways and none named;
   - when `ansible_ssh_common_args` ends in an option with no value. A `-e 'ansible_ssh_common_args=-o ProxyJump=…'`
     without inner quotes is parsed as key=value pairs and leaves a bare `-o`, which kills ansible's worker
-    ("A worker was found in a dead state"); `verify_pi_via` replaces it.
+    ("A worker was found in a dead state"). `verify_pi_via` replaces it.
 - A run that selects no Pi, `--limit fpgas.online` for example, fails too.
 
 The VM test runs `verify-pi.yml` this way as well, through its virtual gateway (`tests/vm/run_tests.py`).
@@ -178,7 +178,7 @@ The whole gateway can be tested with no site at all. `tests/vm/` boots a Debian 
 on every pull request and every push to `main` (`.github/workflows/vm-test.yml`).
 
 The patched QEMU adds BCM2838 GENET ethernet emulation to the `raspi4b` machine; only the inventory differs from
-production. A full run takes roughly two hours under TCG, less when `/dev/kvm` is available, and CI uploads the
+production. A full run takes roughly two hours under TCG, less when `/dev/kvm` is available. CI uploads the
 serial logs as an artifact whether it passed or failed.
 
 > [!NOTE]
