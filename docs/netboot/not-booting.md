@@ -4,7 +4,7 @@
 stops.** You need a login on the site's gateway. A netbooted Pi has no disk to look at; these are the ways to
 watch one boot, in the order to try them. The Orange Pis boot the same root by another route: [Orange Pi H3
 hosts](https://docs.fpgas.online/en/latest/setup/orange-pi.html). They take the same DHCP, TFTP root and NFS
-root, so the lease check (1) applies to them unchanged; the netconsole and gateway-serial methods (3, 7) do not,
+root, so the lease check (1) applies to them unchanged. The netconsole and gateway-serial methods (3, 7) do not apply,
 because their command line carries no `netconsole=` and no UART of theirs is wired to the gateway. Their console is
 the USB gadget log captured on their hub host.
 
@@ -38,7 +38,7 @@ $ sudo journalctl -u dnsmasq --since -15min | grep -i tftp | grep 10.21.2.46
 ```
 
 A Pi 4 or 5 asks for `<serial>/start4.elf` and then, finding nothing, the same names without the prefix
-([Where TFTP serves from](../netboot.md#where-tftp-serves-from)); those "not found" lines are normal. A Pi 5 (and a CM5)
+([Where TFTP serves from](../netboot.md#where-tftp-serves-from)). Those "not found" lines are normal. A Pi 5 (and a CM5)
 also asks for `kernel_2712.img` and, not finding it, fetches `kernel8.img`. The same files fetched again every two
 minutes or so means the Pi is rebooting in a loop: the kernel starts and something later fails.
 

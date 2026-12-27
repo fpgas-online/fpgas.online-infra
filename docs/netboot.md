@@ -5,8 +5,9 @@ so that you can reason about a boot problem or a change to the root.** To put a 
 find out why a Pi does not boot, go to the pages listed under [The tasks](#the-tasks).
 
 A fleet Pi boots from the network, not from an SD card. (The Orange Pis boot the same root by another route, through a hub host: [Orange Pi H3 hosts](https://docs.fpgas.online/en/latest/setup/orange-pi.html).) Its boot ROM asks for DHCP,
-fetches its firmware and kernel over TFTP, and mounts one shared, read-only NFS root from the site's gateway,
-with a tmpfs on top that is thrown away at every reboot. This page describes what fpgas.online-infra builds. ps1's gateway was not built by it as it stands. The [ps1 site
+fetches its firmware and kernel over TFTP, and mounts one shared, read-only NFS root from the site's gateway. A tmpfs on
+top of that root is thrown away at every reboot. This page describes what fpgas.online-infra builds. ps1's gateway was
+not built by it as it stands. The [ps1 site
 page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 provides.
 
 ## The tasks
@@ -39,7 +40,7 @@ page](https://docs.fpgas.online/en/latest/sites/ps1.html) describes what ps1 pro
 1. The Pi powers on and its boot ROM broadcasts DHCP.
 2. dnsmasq on the gateway answers with an address and the gateway as TFTP server. It binds with
    `bind-dynamic`, which starts even when one of its interfaces is missing or down and binds each as it
-   appears; with `bind-interfaces` dnsmasq aborts at start in that case
+   appears. With `bind-interfaces` dnsmasq aborts at start in that case
    (`roles/pxe/templates/dnsmasq-base.conf.j2`).
 3. The Pi fetches its firmware, `config.txt`, `cmdline.txt`, the kernel, the device tree and the initramfs over
    TFTP.
@@ -58,11 +59,11 @@ tftp_root: "{{ (nfs_root ~ '/boot') if switches is defined else '/srv/tftp' }}"
 ```
 
 At welland (`switches` defined) dnsmasq serves the root's own `boot/` directly. A Pi 4 or 5 asks for
-`<serial>/<file>` first and, when that is not there, asks again without the prefix (Raspberry Pi's bootloader
-setting `TFTP_PREFIX`), so no Pi is registered by serial number: plug it into its port and it boots.
+`<serial>/<file>` first. When that is not there, the Pi asks again without the prefix (Raspberry Pi's bootloader
+setting `TFTP_PREFIX`), so no Pi is registered by serial number. Plug it into its port and it boots.
 
 On a MAC-table gateway, `/srv/tftp` holds one link per Pi serial number pointing at the root's `boot/`
-(`roles/fixpi/tasks/netboot.yml`); adding a Pi means adding its entry to `switch.nos` in the gateway's
+(`roles/fixpi/tasks/netboot.yml`). Adding a Pi means adding its entry to `switch.nos` in the gateway's
 `host_vars` and converging, so its link is made. `/srv/tftp` also holds a `bootcode.bin` link at the top, to the
 root's `boot/bootcode.bin`, because a Pi asks for that file without its serial number.
 Each entry in `switch.nos` is `{port, mac, sn, model, loc, cable_color}`, as in `host_vars/ps1.fpgas.online.yml`.
@@ -223,9 +224,9 @@ handling the next state change.
 restart).
 
 **After the gateway's DHCP was down past the lease** the board still holds its address, so the gateway must not
-ping an address before offering it: the board would answer, and dnsmasq would refuse it its own address
+ping an address before offering it. The board would answer, and dnsmasq would refuse it its own address
 ("no address available") until it rebooted. The gateway runs dnsmasq with `no-ping`
-(`roles/pxe/templates/dnsmasq-base.conf.j2`); a per-port range has one address for one device, so the ping could
+(`roles/pxe/templates/dnsmasq-base.conf.j2`). A per-port range has one address for one device, so the ping could
 only ever find the board itself. `no-ping` applies to every range dnsmasq serves, because it has no per-range form.
 So the VLAN 1 quarantine range and a site's `dhcp_range` pool (ps1's 10.21.0.128 to .254) also lose the
 duplicate-address check. A device that holds one of those addresses statically could be handed the same address.
@@ -262,7 +263,7 @@ root](netboot/update-root.md) is how that happens.
 ## EEPROM write protect
 
 Users have root on the fleet Pis, on purpose. Everything a user
-changes on a fleet Pi's root is gone at the next reboot, but not the bootloader EEPROM: the flash holding the
+changes on a fleet Pi's root is gone at the next reboot, but not the bootloader EEPROM. The EEPROM is the flash holding the
 Pi's second-stage bootloader and its settings (`BOOT_ORDER`, `NET_INSTALL_*` and the rest). A user with root could
 rewrite it with `rpi-eeprom-update`, `rpi-eeprom-config` or `flashrom` and change how the board boots
 for good. (A board's own flash, an Acorn's for example, is a separate matter, on its board's pages.) So the
@@ -276,7 +277,7 @@ How much that protects depends on the model:
   cleared only with the `TP14` and `TP1` pads joined. Count on the lock against accidents and the standard tools,
   not against a visitor who sets out to break it.
 - **Raspberry Pi 4:** `/WP` (`TP5`) is not held low, so the setting stops the standard tools, but a root user
-  could clear the register; pulling `TP5` low makes it a hardware lock.
+  could clear the register. Pulling `TP5` low makes it a hardware lock.
 - **Compute Module 4 and 5:** `/WP` is the module's `EEPROM_nWP` pin, and what it is tied to depends on the carrier
   board.
 
