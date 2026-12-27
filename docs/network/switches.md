@@ -2,7 +2,7 @@
 
 **You want welland's two switches to carry the VLANs the inventory says (after adding a switch, changing a
 port range, or replacing a switch), and to know the converge did what it should.** ps1 has no per-port
-VLANs and nothing on this page applies to it: its switch, a Netgear FS728TPv2, is a Plus-series unit
+VLANs and nothing on this page applies to it. Its switch, a Netgear FS728TPv2, is a Plus-series unit
 that the per-port design put out of scope ([`docs/superpowers/specs/2026-08-14-vlan-per-port-network-design.md`](../superpowers/specs/2026-08-14-vlan-per-port-network-design.md),
 lines 8-9 and 27).
 
@@ -10,8 +10,8 @@ lines 8-9 and 27).
 
 `fpgas-switch-setup`, the command-line tool in [fpgas.online-poe](https://github.com/fpgas-online/fpgas.online-poe),
 reads the `switches:` list from `/etc/fpgas/switches.yml` on the gateway, reads the switch's state over SNMP,
-and writes only the difference: it creates the VLANs, sets the trunk ports' memberships, sets each access
-port's VLAN, takes the access ports out of every other VLAN, and deletes per-port VLANs that are no longer wanted.
+and writes only the difference. It creates the VLANs, sets the trunk ports' memberships and sets each access
+port's VLAN. It takes the access ports out of every other VLAN and deletes per-port VLANs that are no longer wanted.
 Four rules bound what it can break:
 
 - It creates and deletes only VLANs **2101 to 2348**. In any other VLAN it only takes access ports out.
@@ -31,7 +31,7 @@ The inventory that the converge follows is `ansible/inventory/host_vars/fpgas.on
 cabling in the table was confirmed from the switches' own LLDP on 2026-08-22.
 
 Both are 52-port units. Both are managed over the house network's VLAN 5. On 9 October 2026 switch 2
-got it tagged over the trunk from switch 1 (its port 51) and its house uplink, port 52, had no link; while that is so,
+got it tagged over the trunk from switch 1 (its port 51) and its house uplink, port 52, had no link. While that is so,
 a fault on the trunk also cuts off switch 2's management. Which
 board is on which port is on the [Welland page](https://docs.fpgas.online/en/latest/sites/welland.html).
 

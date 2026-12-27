@@ -40,7 +40,7 @@ unmodified from Debian's `u-boot-sunxi_2025.01-3+deb13u1_armhf.deb`
 `.deb`, with a refresh procedure of download, `dpkg-deb -x`, copy, update the
 hashes. The inventory names the boards `orangepi-pc`, and nobody has confirmed the
 model on them. The `orangepi_pc_plus` build suits the PC and the PC Plus, because they share
-the H3 and the 1 GB DRAM; the extra eMMC and wifi nodes are harmless, and it
+the H3 and the 1 GB DRAM. The extra eMMC and wifi nodes are harmless, and the build
 only has to reach distro-boot.
 
 ## Where the design changed before it shipped

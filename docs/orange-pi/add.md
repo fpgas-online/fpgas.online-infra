@@ -30,10 +30,10 @@ the row is changed.
 ## Deploying
 
 A change to the Orange Pi boot (the kernel, the device trees, the U-Boot configuration) reaches them by the
-ordinary whole-playbook deploy of the welland gateway, scoped only with `--limit` and `-e`, never with tags
-([Deploying to a gateway](../gateway/deploy.md)): the gateway's `sunxi.yml` publishes the kernel, initrd and
-device trees from the root to TFTP `sunxi/`. A change to the kernel itself comes in a new root image
-([Updating the NFS root](../netboot/update-root.md)), and the boards reboot into it by their watchdog, whoever is
+ordinary whole-playbook deploy of the welland gateway. The deploy is scoped only with `--limit` and `-e`, never
+with tags ([Deploying to a gateway](../gateway/deploy.md)). The gateway's `sunxi.yml` publishes the kernel, initrd
+and device trees from the root to TFTP `sunxi/`. A change to the kernel itself comes in a new root image
+([Updating the NFS root](../netboot/update-root.md)). The boards reboot into it by their watchdog, whoever is
 using them; visitors use the boards at any time, so say beforehand when you deploy.
 
 A different sunxi board model needs its own U-Boot build, vendored in `fpgas.online-setup-pi/felboot/u-boot/`,

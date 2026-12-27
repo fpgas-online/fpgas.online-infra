@@ -24,7 +24,7 @@ keys and host key.
   `PasswordAuthentication yes` on the Pis for that reason. This is
   intentional; only tweed is key-only.
 - **The ssh login banner.** The board pages say "password is in login
-  banner", so the boards' sshd shows one before the password prompt:
+  banner", so the boards' sshd shows one before the password prompt.
   `fixpi/tasks/userconf.yml` writes `/etc/ssh/sshd_banner` in the root from
   `fixpi/templates/etc/ssh/sshd_banner.j2`, with the lines `user: pi` and
   `password: <pi_pw>`, and the drop-in `sshd_config.d/banner.conf` sets
@@ -67,7 +67,7 @@ no key change touches none of them.
 
 A real key change replaces the file, which gives it a new inode. The booted
 boards' overlay over NFS answers that with ESTALE. The change also counts as a
-root change for `nfsroot_generation`, which bumps the generation, and each
+root change for `nfsroot_generation`, which bumps the generation. Each
 board's nfsroot-watchdog then reboots it in its stagger slot (up to about 40
 minutes for a two-switch site, `onpi_nfsroot_watchdog_*`). **Adding or removing
 a Pi key therefore reboots the whole fleet.** Changing `pi_pw` does too: the

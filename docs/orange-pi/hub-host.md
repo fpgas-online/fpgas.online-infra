@@ -11,7 +11,7 @@ except where a line names another month.
 
 `pi-sw2-p30` is a Raspberry Pi 5 Rev 1.1, 1 GB, serial `3c1fc2b41d68ae81`, eth0 `98:fe:54:13:f5:9c`, on switch 2
 port 30. Its USB tree is one Realtek RTS5411 hub at `1-1` with four RTS5411 sub-hubs `1-1.1`
-to `1-1.4`, giving 16 downstream ports; the USB-3 twin at `2-1` (0bda:0411) has nothing attached.
+to `1-1.4`, giving 16 downstream ports. The USB-3 twin at `2-1` (0bda:0411) has nothing attached.
 
 - **It boots its own microSD**, not the NFS root. The card carries Raspberry Pi OS trixie with the host name
   `rpi5-new-13f59c` and the accounts `tim` and `ansible`. Its EEPROM holds `BOOT_ORDER=0xf21`: SD first, netboot only
