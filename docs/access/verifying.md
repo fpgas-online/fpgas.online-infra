@@ -16,6 +16,8 @@ access.
 | [`verify-pi.yml`](../../ansible/verify-pi.yml) | on a booted board: `pi`'s password is usable (`passwd -S` = `P`), and `ansible` logs in with the automation key, gets `sudo -n` to root and has a locked password |
 | `verify-pi.yml` | tweed's jump account reaches the board as `pi` with its own key (`BatchMode`) |
 
+Set `ANSIBLE_VAULT_PASSWORD_FILE` first: tweed's host_vars are vaulted ([`ansible.cfg`](../../ansible.cfg) lines 3-6).
+
 ```bash
 uv run ansible-playbook ansible/verify-server.yml --limit fpgas.online
 ```

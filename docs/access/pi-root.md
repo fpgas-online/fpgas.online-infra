@@ -23,8 +23,9 @@ keys and host key.
   `fixpi/files/etc/ssh/sshd_config.d/password.conf` keeps
   `PasswordAuthentication yes` on the Pis for that reason. This is
   intentional; only tweed is key-only.
-- **The ssh login banner.** The board pages say "password is in login
-  banner", so the boards' sshd shows one before the password prompt.
+- **The ssh login banner.** The board pages give the password next to the ssh
+  command (site c94e9ce). Their test checks that they no longer point to a
+  "login banner". The boards' sshd also shows a banner before the password prompt.
   `fixpi/tasks/userconf.yml` writes `/etc/ssh/sshd_banner` in the root from
   `fixpi/templates/etc/ssh/sshd_banner.j2`, with the lines `user: pi` and
   `password: <pi_pw>`, and the drop-in `sshd_config.d/banner.conf` sets
@@ -48,7 +49,7 @@ keys and host key.
   run before the root is touched.
 - **Host key.** Every board presents the same ED25519 host key,
   `SHA256:tL3Mm5hn0pSKtUhZxl9CuJTMh5fFpAYxPdFq5tGlRhI` (public key ending
-  `…hN/k2`). It is the site's, not the image's. The img pull's rsync
+  `…hN/k2`). It has been on this page since 29 September 2026; no other record of ours holds it. It is the site's, not the image's. The img extraction's rsync
   excludes `/etc/ssh/ssh_host_*`, so a new image keeps it. That is how it
   works at every site today. The versioned NFS root, not switched on
   anywhere yet ([roles/nfsroot_versions](../../ansible/roles/nfsroot_versions/README.md)),
@@ -58,8 +59,8 @@ keys and host key.
 
 ## Who owns `authorized_keys`, and why a key change reboots the fleet
 
-The image ships no `authorized_keys`. The img pull
-([`roles/img/tasks/pull.yml`](../../ansible/roles/img/tasks/pull.yml)) excludes
+The image ships no `authorized_keys`. The img extraction
+([`roles/img/tasks/extract.yml`](../../ansible/roles/img/tasks/extract.yml)) excludes
 `/root/.ssh/authorized_keys` and `/home/*/.ssh/authorized_keys` from its
 `rsync --delete`. fixpi builds the complete list and writes each file once
 with `copy`, which leaves an identical file alone. So a converge with

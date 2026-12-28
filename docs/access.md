@@ -13,11 +13,9 @@ it.
 - The jump account runs no command except `ssh` and `ssh-keyscan`, and its own key logs in to `pi@` a board.
 - Through `-J pi@tweed`, an operator's key logs in to `pi@` and `root@` a board.
 
-No secrets are recorded here. The only private material involved is the
-`fpgas.online-ansible` automation key (vaulted as
-`vault_ansible_ssh_private_key` in
-[`host_vars/fpgas.online.yml`](../ansible/inventory/host_vars/fpgas.online.yml))
-and the vaulted `pi_pw`. The `pi` password is public by design: the board
+No secrets are recorded here. Which private material exists, and where each
+piece is kept, is on [Where the keys come from](access/keys.md) and
+[The Pi NFS root](access/pi-root.md). The `pi` password is public by design: the board
 pages on fpgas.online publish it, and the boards are ephemeral and isolated
 per port.
 
@@ -25,7 +23,7 @@ per port.
 
 | Where | Login methods | Who |
 |---|---|---|
-| tweed | SSH public key only ([`roles/sshd`](../ansible/roles/sshd)) | `ansible` (automation), `admin` (site services), `tim` and `carl` (operators), `pi` (restricted jump), `root` (key only) |
+| tweed | SSH public key only ([`roles/sshd`](../ansible/roles/sshd)) | `ansible` (automation), `admin` (site services, with sudo), `tim` and `carl` (operators), `pi` (restricted jump), `root` (key only) |
 | Pi NFS root, every board `pi-sw<S>-p<P>` = `10.21.<S>.<P>` | public key, plus a password for `pi` | `pi` (the web terminal and people), `root`, `ansible` (automation) |
 
 The Pis are not routable from outside tweed, so every login to a board goes

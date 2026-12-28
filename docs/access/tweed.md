@@ -7,10 +7,10 @@ split-horizon DNS (the public row as seen in December 2026, the inside row in Se
 
 | Resolver | A | AAAA |
 |---|---|---|
-| public (ns1/ns2.rollernet.us) | `87.121.95.37`, which is [the upstream router](../upstream-gateway.md), not tweed | `2404:e80:a137:2100::1`, `2404:e80:a137:9921::2` (tweed) |
+| public (ns1/ns2.rollernet.us: the resolver names as recorded in infra ce9c779 on 29 September 2026) | `87.121.95.37`, which is [the upstream router](../upstream-gateway.md), not tweed | `2404:e80:a137:2100::1`, `2404:e80:a137:9921::2` (tweed) |
 | inside the site | `10.99.21.2` (uplink), `10.21.0.1` (eth-local) | the same two |
 
-Which path reaches tweed's sshd (as seen in September 2026):
+Which path reaches tweed's sshd (as recorded on 29 September 2026, infra ce9c779; not checked since):
 
 | From | Use | Why |
 |---|---|---|
@@ -25,8 +25,8 @@ tweed's own firewall accepts SSH on every interface
 
 | Account | uid | sudo | `authorized_keys` | Managed by |
 |---|---|---|---|---|
-| `ansible` | 1000 | NOPASSWD (`/etc/sudoers.d/ansible`) | exactly the `fpgas.online-ansible` key, `SHA256:D/6/i3vPET3EeQKtO0kv0y0YfukEVg7/ZIF7oW3U6yA` (ED25519). Written `exclusive`, so a key added by hand is removed at the next converge | [`roles/automation_user`](../../ansible/roles/automation_user), only where `automation_user_manage: true` (tweed and the CI VM). The Debian preseed creates the account on a fresh install |
-| `admin` | 1001 | NOPASSWD (`server_user_sudo: true`) | exactly the keys published at `https://github.com/mithro.keys` and `https://github.com/CarlFK.keys`. Written `exclusive`, after every id has downloaded (see [Where the keys come from](keys.md)) | [`roles/server_user`](../../ansible/roles/server_user) (`user_name: admin`, `server_user_ssh_import_ids` = the operators' ids). `server_user_rename_from` renames an older `videoteam` account in place |
+| `ansible` | 1000 (as on the host; no file of ours sets it) | NOPASSWD (`/etc/sudoers.d/ansible`) | exactly the `fpgas.online-ansible` key, `SHA256:D/6/i3vPET3EeQKtO0kv0y0YfukEVg7/ZIF7oW3U6yA` (ED25519; on this page since 29 September 2026: check it against your own `~/.ssh/fpgas.online-ansible.pub` with `ssh-keygen -lf`). Written `exclusive`, so a key added by hand is removed at the next converge | [`roles/automation_user`](../../ansible/roles/automation_user), only where `automation_user_manage: true` (tweed and the CI VM). The Debian preseed creates the account on a fresh install |
+| `admin` | 1001 (as on the host; no file of ours sets it) | NOPASSWD (`server_user_sudo: true`) | exactly the keys published at `https://github.com/mithro.keys` and `https://github.com/CarlFK.keys`. Written `exclusive`, after every id has downloaded (see [Where the keys come from](keys.md)) | [`roles/server_user`](../../ansible/roles/server_user) (`user_name: admin`, `server_user_ssh_import_ids` = the operators' ids). `server_user_rename_from` renames an older `videoteam` account in place |
 | `tim`, `carl` | | NOPASSWD (`/etc/sudoers.d/<name>`) | the GitHub keys of `operators_accounts[].ssh_import_ids` (`gh:mithro`, `gh:CarlFK`), added (not exclusive), minus `ssh_public_keys_revoked` | [`roles/operators`](../../ansible/roles/operators) |
 | `pi` | | none (the role deletes any `/etc/sudoers.d/pi`) | `ssh_public_keys` (static) plus the GitHub keys of `ssh_imports` (`gh:CarlFK`, `gh:mithro`), added (not exclusive), minus `ssh_imports_revoked` and `ssh_public_keys_revoked` | [`roles/jump`](../../ansible/roles/jump) |
 | `root` | 0 | | not managed by any role | sshd: `PermitRootLogin prohibit-password` |
