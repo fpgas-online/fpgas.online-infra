@@ -44,7 +44,7 @@ Anybody can run programs on a Pi: that is what the site is for. The gateway limi
 | public IRC servers: tcp 194, 994, 6660 to 6669, 6697, 7000, 7070 and 9999 | refused | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
 | any private address beyond the uplink, the router's own included ([The uplink counts as the internet](../upstream-gateway.md#the-uplink-counts-as-the-internet)) | refused | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
 
-The gateway refuses private addresses only. Your own machines with public addresses, IPv4 or IPv6, are reachable from
+The gateway refuses private addresses, the fleet switches, and the listed mail and IRC ports. Your own machines with public addresses, IPv4 or IPv6, are reachable from
 the Pis like any host on the internet, unless your router refuses connections from the gateway's uplink to them.
 
 Email through a web page over https stays possible, because https is allowed. Ports 2525, 7000, 7070 and 9999 are used
@@ -66,7 +66,8 @@ switches' VLANs and turns the Pis' power on and off over SNMP, so the router nee
 uplink counts as the internet:
 
 - Allow the gateway's uplink address (`192.0.2.10`) to reach each fleet switch's management address (`203.0.113.50`) on
-  **udp 161**, and nothing else from the gateway into your network.
+  **udp 161** (fpgas.online-poe `src/snmp_switch/utils.py:101`), and the resolver in `eth_uplink_dns_server`, on udp and
+  tcp 53, if it is on your network. Nothing else from the gateway into your network.
 - Visitors' programs on the Pis are not to use this way: the gateway
   refuses their traffic to the switches and to every private address ([The Pis](#the-pis)).
 

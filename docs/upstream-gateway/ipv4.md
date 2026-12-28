@@ -6,12 +6,12 @@
 
 | Requirement | State | Notes |
 |---|---|---|
-| One Ethernet link from the gateway's uplink interface to the upstream network, a standard 1500-byte link | built | The fleet's VLANs never appear on this link. |
+| One Ethernet link from the gateway's uplink interface to the upstream network, a standard 1500-byte link (nothing of ours sets an MTU: it is the default) | built | The fleet's VLANs never appear on this link. |
 | A fixed IPv4 address, a default route and a DNS resolver for the gateway, given in the inventory | built | `eth_uplink_static_*` and `eth_uplink_dns_server`. The inventory has no working DHCP uplink: the firewall and the web application use `eth_uplink_static_address` unconditionally. |
 | Outbound IPv4 from that address to the internet | built | The gateway masquerades the whole fleet behind its uplink address, so the upstream sees one source address. Behind a NAT gateway, the upstream NATs it once more. |
 | The address must not change | built | The gateway's firewall forwards per-board ports addressed to `eth_uplink_static_address`, and the web application lists it among its allowed host names. |
 | ICMP and ICMPv6 are not filtered | built | Path MTU discovery needs them. |
-| No address in `10.21.0.0/16` on the networks beyond the uplink, and no packet from outside with such a source passed on to the gateway | built | The site uses that range for its Pis, it cannot be changed today ([infra issue 362](https://github.com/fpgas-online/fpgas.online-infra/issues/362)), and the gateway trusts it. |
+| No address in `10.21.0.0/16` on the networks beyond the uplink, and no packet from outside with such a source passed on to the gateway | built | The site uses that range for its Pis, it cannot be changed today ([infra issue 362](https://github.com/fpgas-online/fpgas.online-infra/issues/362)), and the gateway accepts it only on the Pis' side. |
 
 ## Inbound IPv4
 
@@ -24,7 +24,7 @@ Pis' side, and by its own name over 80 and 443 ([DNS](ipv6-dns.md#dns)).
 |---|---|---|---|
 | tcp 80 | Let's Encrypt's `http-01` check (`/.well-known/acme-challenge/`) of every public name of the site; sends visitors on to https | yes | built |
 | tcp 443 | The web pages, the web terminal and the camera picture. **TLS ends on the gateway**: an upstream that proxies must pass TLS through untouched (route on the SNI name), not terminate it | yes | built |
-| tcp and udp `webrtc_media_port` (8189) | A camera picture with less delay. Without it the picture still comes over 443, later. The media cannot go through an HTTP or TLS proxy | optional | built at Welland |
+| tcp and udp `webrtc_media_port` (8189) | A camera picture with less delay. Without it the picture still comes over 443, later (HLS under `/live`, fpgas.online-cam `docs/camera.md:28-31` and `:46-47`). The media cannot go through an HTTP or TLS proxy | optional | built at Welland |
 | tcp `<s><pp>22`, one for each Pi | Anybody's own `ssh` to that Pi, with the public login. What they do there leaves from the site's public address | optional | built |
 | tcp `<s><pp>44`, one for each Pi | A second port, to port 4444 of the Pi. Nothing on a Pi uses it yet | leave closed | built |
 | tcp 22 | ssh to the gateway itself, for its operators. Needed only if they deploy from outside over IPv4 | optional | built |
@@ -40,8 +40,9 @@ Notes on the table:
   `<s><pp>44`, and PS1's legacy scheme uses `<100+N>22` and `<100+N>44` ([Network and power](../network.md)).
 - If the upstream is an HTTP reverse proxy for port 80 rather than a plain port forward, it must pass the `Host` header
   on: the gateway's virtual hosts are selected by it.
-- A design of 3 October 2026 adds ports 2222 to 2224 and logins by board name on tcp 22, through an ssh proxy on the
-  upstream router. None of it is built, and a site needs none of it
+- A design of 3 October 2026 adds logins by board name through an ssh proxy that "listens on its own port" on the
+  gateway, to which "the site router forwards public IPv4 port 22". Its status: "proposed. Nothing here is
+  implemented or deployed". A site needs none of it
   ([`docs/superpowers/specs/2026-10-03-ssh-username-proxy-design.md`](../superpowers/specs/2026-10-03-ssh-username-proxy-design.md)).
 
 ### Keep ssh closed until the first deploy
