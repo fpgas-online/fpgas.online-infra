@@ -5,7 +5,8 @@
 ## Boot and storage
 
 - **dnsmasq** (`pxe`, `dnsmasq.service`) provides DHCP, TFTP and DNS on the Pi network. It runs `no-resolv` with an explicit upstream, so it is the network's resolver. It binds with `bind-dynamic` rather than `bind-interfaces`, so it survives the per-port VLAN interfaces that mostly have no carrier (welland's gateway had 88 on 6 October 2026, [Netboot and the NFS root](../netboot.md#the-boot-chain)). Its lease database is pinned to an absolute path. The `pxe` role writes its files in `/etc/dnsmasq.d/`:
-  `rpi.conf` (the Raspberry Pi boot options) on every gateway; `ports.conf` on a per-port gateway (one with a
+  `base.conf` (the core options: the interface, `bind-dynamic`, the upstream) and `rpi.conf` (the Raspberry Pi
+  boot options) on every gateway; `ports.conf` on a per-port gateway (one with a
   `switches:` list); `pibs.conf` and `switch.conf` on a legacy MAC-table one. On a per-port gateway it removes
   the legacy MAC-table files `pibs.conf` and `switch.conf`, and `local.conf`, a hand-written file from before
   the VLANs that no template makes: `local.conf` carries `bind-interfaces`, and dnsmasq refuses to start with
@@ -29,7 +30,7 @@
   `NOPASSWD:ALL` the rule is a rail against mistakes, not a security boundary
   (`roles/pxe/tasks/lease_events.yml`).
 - **nfs-kernel-server and rpcbind** (`nfs`) export the read-only NFS roots, with `host=` in `/etc/default/nfs-kernel-server` set to the local NIC address (`eth_local_address`, `roles/nfs/tasks/main.yml`) so the export is not offered on the uplink.
-- **chrony** (`pxe`, `chrony.service`) serves NTP to the Pi LAN: `/etc/chrony/conf.d/fpgas-lan.conf` allows `<pib_network>.0.0/16` (welland: `10.21.0.0/16`). dnsmasq advertises the gateway as the time source with `dhcp-option ntp-server`. The Pis have no route to the internet, so without a LAN time source their clocks never leave the `fake-hwclock` date (rebuild record, entry C2-2).
+- **chrony** (`pxe`, `chrony.service`) serves NTP to the Pi LAN: `/etc/chrony/conf.d/fpgas-lan.conf` allows `<pib_network>.0.0/16` (welland: `10.21.0.0/16`). dnsmasq advertises the gateway as the time source with `dhcp-option ntp-server`. The Pis can reach the internet, apart from a few refused ports and addresses ([What a board can reach](https://docs.fpgas.online/en/latest/user/board-network.html)). They are given no time server there (`roles/pxe/tasks/main.yml`), so without a LAN time source their clocks never leave the `fake-hwclock` date (rebuild record, entry C2-2).
 - **netconsole-recv** (`netconsole`, `netconsole-recv.service`) stores the kernel log each Pi sends while it boots, one file per address in `/var/log/netconsole/`: [When a Pi does not boot](../netboot/not-booting.md).
 - **apt-cacher-ng** behind nginx (`apt_cache`) is the site's package cache, where it is enabled.
 - **The image pipeline.** `img` pulls the CI-built root image into the NFS root, and `fixpi` writes the site layer into it: [What is in the NFS root](../netboot/root.md).

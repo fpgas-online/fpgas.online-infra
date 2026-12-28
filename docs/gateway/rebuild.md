@@ -32,7 +32,8 @@ fpgas.online's side needs, in the order you meet it.
 - **The vault password file that decrypts the inventory** (B1-2). A converge was lost to three candidate
   password files; on 2026-08-25 the one that decrypted was not the README's documented path. CI has no vaulted
   variables, so only a production run finds this. The record suggests a decrypt test first; this one prints
-  only the length of one vaulted value:
+  only the length of one vaulted value. Set `ANSIBLE_VAULT_PASSWORD_FILE` to the candidate file first
+  (`ansible.cfg:3-6`); the command has not been run as written here:
 
   ```console
   $ uv run ansible localhost -i ansible/inventory -m ansible.builtin.debug \
