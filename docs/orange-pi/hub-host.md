@@ -17,7 +17,7 @@ to `1-1.4`, giving 16 downstream ports. The USB-3 twin at `2-1` (0bda:0411) has 
   `rpi5-new-13f59c` and the accounts `tim` and `ansible`. Its EEPROM holds `BOOT_ORDER=0xf21`: SD first, netboot only
   if the card fails. The gateway still hands it `10.21.2.30` and the name `pi-sw2-p30`.
 - **It refuses the fleet's `pi` login** (as seen in October 2026; this page's own note, added on 12 December 2026,
-  with no run record kept). An update of the NFS root does not reach it, and it is not part of a reboot
+  with no record of it cited here). An update of the NFS root does not reach it, and it is not part of a reboot
   of the fleet.
 
 Three things were configured on that OS by hand, outside this repository:

@@ -6,7 +6,7 @@ isolation, go to the pages listed under [The tasks](#the-tasks).
 
 Every Raspberry Pi in the fleet sits behind its site's gateway on a private `10.21.x.x` network. ps1 is one
 flat `/24` with every Pi on it. welland spreads a `/16` across one VLAN per switch port, so each Pi has a
-segment to itself: no other Pi is on it, and it reaches the internet through the gateway, apart from a few refused
+segment to itself. No other Pi is on it. It reaches the internet through the gateway, apart from a few refused
 ports and addresses ([What a board can reach](https://docs.fpgas.online/en/latest/user/board-network.html)). Power is PoE from the same switches, so
 "reboot the board" and "cut its port's power" are the same operation.
 
