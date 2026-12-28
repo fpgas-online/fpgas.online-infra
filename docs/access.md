@@ -14,8 +14,9 @@ it.
 - Through `-J pi@tweed`, an operator's key logs in to `pi@` and `root@` a board.
 
 No secrets are recorded here. Which private material exists, and where each
-piece is kept, is on [Where the keys come from](access/keys.md) and
-[The Pi NFS root](access/pi-root.md). The `pi` password is public by design: the board
+piece is kept, is on [The Pi NFS root](access/pi-root.md),
+[Logging in](access/logging-in.md) and [tweed](access/tweed.md). The vaulted values are in
+[`host_vars/fpgas.online.yml`](../ansible/inventory/host_vars/fpgas.online.yml). The `pi` password is public by design: the board
 pages on fpgas.online publish it, and the boards are ephemeral and isolated
 per port.
 

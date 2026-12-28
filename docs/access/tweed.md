@@ -10,7 +10,7 @@ split-horizon DNS (the public row as seen in December 2026, the inside row in Se
 | public (ns1/ns2.rollernet.us: the resolver names as recorded in infra ce9c779 on 29 September 2026) | `87.121.95.37`, which is [the upstream router](../upstream-gateway.md), not tweed | `2404:e80:a137:2100::1`, `2404:e80:a137:9921::2` (tweed) |
 | inside the site | `10.99.21.2` (uplink), `10.21.0.1` (eth-local) | the same two |
 
-Which path reaches tweed's sshd (as recorded on 29 September 2026, infra ce9c779; not checked since):
+Which path reaches tweed's sshd (as seen in September 2026; not checked since):
 
 | From | Use | Why |
 |---|---|---|
