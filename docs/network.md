@@ -6,7 +6,8 @@ isolation, go to the pages listed under [The tasks](#the-tasks).
 
 Every Raspberry Pi in the fleet sits behind its site's gateway on a private `10.21.x.x` network. ps1 is one
 flat `/24` with every Pi on it. welland spreads a `/16` across one VLAN per switch port, so each Pi has a
-segment to itself with the gateway as the only thing it can reach. Power is PoE from the same switches, so
+segment to itself. No other Pi is on it. It reaches the internet through the gateway, apart from a few refused
+ports and addresses ([What a board can reach](https://docs.fpgas.online/en/latest/user/board-network.html)). Power is PoE from the same switches, so
 "reboot the board" and "cut its port's power" are the same operation.
 
 ## The tasks
@@ -104,7 +105,8 @@ of it and keeps every other port in it as it was ([Converging the switches](netw
 What a fault looks like:
 
 - **Unconfigured port**: the device gets an address from the quarantine pool, 10.21.0.128 to 10.21.0.150, with no host name.
-  The device reaches only the gateway.
+  By the gateway's rules its traffic is treated as a board's: the same route out and the same refused ports and
+  addresses.
 
 - **Trunk misconfiguration**: no DHCP at all for that switch.
 
@@ -118,11 +120,12 @@ What a fault looks like:
   releases the old board's lease when the port's link goes down. If that release fails, the lease runs out within 5
   minutes.
 
-"Isolated networks", as the public site puts it, is about the network only: a person with a shell on one Pi
+"Isolated networks" is about the network only: at welland, a person with a shell on one Pi
 cannot reach another Pi. It does not give a person a board to themselves. There is no login, booking or lock on a
 board, so two people can be on one Pi at the same time.
 
-Combined with the read-only NFS root, the damage a user can do is bounded and reverts on the next power cycle.
+Combined with the read-only NFS root, the Pi's own files revert on the next power cycle. A board's flash, which a
+user can write, does not.
 
 ## Interface naming on the Pi
 
