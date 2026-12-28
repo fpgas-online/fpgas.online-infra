@@ -71,7 +71,7 @@ label sunxi
   kernel sunxi/vmlinuz
   initrd sunxi/initrd.img
   fdt sunxi/dtbs/{{ sunxi_default_dtb }}
-  append root=/dev/nfs nfsroot={{ eth_local_address }}:{{ nfs_root }}/root,nfsvers=3,tcp ro ip=dhcp rootwait consoleblank=0 overlayroot=tmpfs console=ttyS0,115200 systemd.log_level=info systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
+  append root=/dev/nfs nfsroot={{ eth_local_address }}:{{ nfsroot_mount_dir }}/root,nfsvers=3,tcp ro ip=dhcp rootwait consoleblank=0 overlayroot=tmpfs console=ttyS0,115200 systemd.log_level=info systemd.log_target=kmsg log_buf_len=1M printk.devkmsg=on
 ```
 
 `sunxi_default_dtb` is `sun8i-h3-orangepi-pc.dtb`. There is no `netconsole=` on that line, unlike the Pi [kernel
@@ -104,7 +104,8 @@ Which of them are up: [the site's Pi list](https://welland.fpgas.online/fleet/).
 
 `pi-sw2-p30` is a Raspberry Pi with the seven OTG cables on its USB hub; it boots its own SD card, not the NFS
 root ([The hub host](orange-pi/hub-host.md)). fpgas-online-setup-pi gives it two
-jobs: FEL-booting any Allwinner board that appears (`fpgas-felboot@.service`), and capturing each board's
+jobs: FEL-booting each Orange Pi PC that appears (`fpgas-felboot@.service`; another model needs its own U-Boot build,
+[Adding an Orange Pi](orange-pi/add.md)), and capturing each board's
 kernel log from the USB serial console into `/var/log/fpgas-usb-console/<usb path>.log` from the first byte
 (`fpgas-usb-console-log@.service`). If it is down, no Orange Pi can boot.
 
