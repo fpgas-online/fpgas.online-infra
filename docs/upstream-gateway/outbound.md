@@ -66,8 +66,8 @@ switches' VLANs and turns the Pis' power on and off over SNMP, so the router nee
 uplink counts as the internet:
 
 - Allow the gateway's uplink address (`192.0.2.10`) to reach each fleet switch's management address (`203.0.113.50`) on
-  **udp 161** (fpgas.online-poe `src/snmp_switch/utils.py:101`), and the resolver in `eth_uplink_dns_server`, on udp and
-  tcp 53, if it is on your network. Nothing else from the gateway into your network.
+  **udp 161** (fpgas.online-poe `src/snmp_switch/utils.py:101`). Also allow the resolver in `eth_uplink_dns_server`, on
+  udp and tcp 53, if it is on your network. Nothing else from the gateway into your network.
 - Visitors' programs on the Pis are not to use this way: the gateway
   refuses their traffic to the switches and to every private address ([The Pis](#the-pis)).
 

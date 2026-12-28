@@ -6,7 +6,7 @@
 
 | Requirement | State | Notes |
 |---|---|---|
-| One Ethernet link from the gateway's uplink interface to the upstream network, a standard 1500-byte link (nothing of ours sets an MTU: it is the default) | built | The fleet's VLANs never appear on this link. |
+| One Ethernet link from the gateway's uplink interface to the upstream network, a standard 1500-byte link (nothing of ours sets the uplink's MTU: it is the default) | built | The fleet's VLANs never appear on this link. |
 | A fixed IPv4 address, a default route and a DNS resolver for the gateway, given in the inventory | built | `eth_uplink_static_*` and `eth_uplink_dns_server`. The inventory has no working DHCP uplink: the firewall and the web application use `eth_uplink_static_address` unconditionally. |
 | Outbound IPv4 from that address to the internet | built | The gateway masquerades the whole fleet behind its uplink address, so the upstream sees one source address. Behind a NAT gateway, the upstream NATs it once more. |
 | The address must not change | built | The gateway's firewall forwards per-board ports addressed to `eth_uplink_static_address`, and the web application lists it among its allowed host names. |
