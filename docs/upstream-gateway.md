@@ -86,8 +86,9 @@ The gateway's uplink is a network of its own, here `192.0.2.8/30`, with only the
 router can then hold the gateway to the rules below; on a network shared with other machines it cannot.
 
 The networks that the gateway reaches through its uplink must not use any address in `10.21.0.0/16`. The site uses that
-range for its Pis, it cannot be changed today
-([infra issue 362](https://github.com/fpgas-online/fpgas.online-infra/issues/362)), and the gateway trusts it.
+range for its Pis, and it cannot be changed today
+([infra issue 362](https://github.com/fpgas-online/fpgas.online-infra/issues/362)). The gateway accepts it only on
+the Pis' side.
 
 A gateway that is directly on the internet holds `198.51.100.20` on its own uplink. Point 1 is then not needed, but any
 firewall in front of it must still let the same ports in.
@@ -102,7 +103,7 @@ exception is the gateway's SNMP to the fleet switches (point 4 above).
 | Rule | State |
 |---|---|
 | No private address crosses the uplink in the Pis' traffic, as sender or as destination. "Private" means every block that IANA's special-purpose address registries mark as not globally reachable, IPv4 and IPv6: `10.0.0.0/8`, `192.168.0.0/16`, `fc00::/7` and the others | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
-| The Pis cannot reach the fleet switches in any way, send email or reach public IRC servers. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
+| The Pis cannot reach the fleet switches in any way, and the listed mail and IRC ports are refused: the list goes by port. They can reach http, https and ssh ([Outbound](upstream-gateway/outbound.md#the-pis)) | built ([infra PR 393](https://github.com/fpgas-online/fpgas.online-infra/pull/393)) |
 | The gateway's own services keep working: its web site, ssh to it, its downloads and its SNMP to the switches | built, with the two rows above |
 | The uplink is a network of its own, with only the gateway and the router on it | built, with the rows above |
 
