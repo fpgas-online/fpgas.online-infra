@@ -135,6 +135,21 @@ def test_the_end_of_a_shortened_list_is_not_no_promotion(monkeypatch):
     assert "No re-run can pass" in refused.value.next_step
 
 
+def test_a_list_as_long_as_githubs_limit_is_not_no_promotion(monkeypatch):
+    # GitHub's total_count may itself stop at the limit.
+    pages = [[a_run(n, None if n == 1999 else "failure") for n in range(1999 - 100 * k, 1899 - 100 * k, -1)]
+             for k in range(10)]
+    github(monkeypatch, pages, {})
+    with pytest.raises(guard.GuardError, match="listed 1000 of the 1000 runs"):
+        guard.last_promotion("o/r", 1, 1999)
+
+
+def test_jobs_past_githubs_first_page_are_not_read_as_no_promotion(monkeypatch):
+    github(monkeypatch, [[a_run(9, None), a_run(8, "failure")]], {8: {"jobs": [], "total_count": 120}})
+    with pytest.raises(guard.GuardError, match="run 8 has 120 jobs"):
+        guard.last_promotion("o/r", 1, 9)
+
+
 def test_a_promotion_in_an_earlier_attempt_counts(monkeypatch):
     # Attempt 2 re-ran a failed job and failed before its promote job ran;
     # attempt 1 had promoted.

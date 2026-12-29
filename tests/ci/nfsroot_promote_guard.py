@@ -40,6 +40,10 @@ CALL_TIMEOUT = 60
 
 PER_PAGE = 100
 
+# GitHub lists at most this many runs for a branch. A list this long cannot
+# be told from a complete one, even by its total_count.
+LIST_LIMIT = 1000
+
 
 # What a person does after a failure, unless the failure says otherwise.
 RERUN = ("A re-run of this Promote job tries again, and a re-run that passes moves the tag, "
@@ -92,7 +96,11 @@ def is_ancestor(a: str, b: str) -> bool:
 def promoted(repo: str, run: dict) -> bool:
     # filter=all: the jobs of every attempt of the run. A run can promote in
     # one attempt and be partly re-run, and fail, in a later one.
-    jobs = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=all")["jobs"]
+    answer = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=all")
+    jobs = answer["jobs"]
+    if answer.get("total_count", len(jobs)) > len(jobs):
+        raise GuardError(f"run {run['id']} has {answer['total_count']} jobs over its attempts, "
+                         f"more than the {len(jobs)} on GitHub's first page: the promote job may be past it")
     promote = [j for j in jobs if j["name"] == PROMOTE_JOB]
     if not promote:
         if run["conclusion"] == "success":
@@ -139,7 +147,7 @@ def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, 
         if len(runs) < PER_PAGE:
             # The end of the list is "no promotion yet" only if it is the
             # whole list: GitHub lists at most 1,000 runs for a branch.
-            if total is None or seen < total:
+            if total is None or seen < total or seen >= LIST_LIMIT:
                 raise GuardError(
                     f"GitHub listed {seen} of the {total} runs on main and none of them promoted: "
                     "the last promotion is further back than GitHub lists",
