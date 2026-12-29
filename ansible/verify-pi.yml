@@ -110,6 +110,24 @@
           except (OSError, subprocess.TimeoutExpired) as e:
               return {"error": str(e)}
           return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+      # fpgas-cam-lens (fpgas.online-cam, from 0.0.post137) unbinds the CSI
+      # receiver and the sensor while it applies the lens overlay. Its notes,
+      # which tell an unbound camera from an absent one (#485): lens-stuck,
+      # written when a tool of its own is stuck in the kernel and the drivers
+      # stay unbound until a reboot; lens-unbound.json, what it has unbound and
+      # not yet bound again. Their text, "" when there is no file (a root
+      # without that cam has neither).
+      def lens_state(run_dir="/run/fpgas-cam"):
+          state = {}
+          for key, name in (("stuck", "lens-stuck"), ("unbound", "lens-unbound.json")):
+              try:
+                  with open(run_dir + "/" + name) as f:
+                      state[key] = f.read().strip()[:400] or "(empty)"
+              except FileNotFoundError:
+                  state[key] = ""
+              except OSError as e:
+                  state[key] = "(unreadable: " + str(e) + ")"
+          return state
     # This boot's run of fpgas-verify, as the FPGA checks below poll it: the
     # unit's state (systemctl show, with TZ=UTC and LC_ALL=C so its wall-clock
     # timestamps parse), any job still queued for it, and then -- read after those, so
@@ -433,7 +451,7 @@
               "cables": run("openFPGALoader", "--list-cables"),
               "rp1jtag_list": exists("/etc/apt/sources.list.d/rp1-jtag.list"),
               "cam": run("systemctl", "is-enabled", "fpgas-cam"),
-              "camera": dict(camera(), unit=cam_unit()),
+              "camera": dict(camera(), unit=cam_unit(), lens=lens_state()),
               "tt": run("systemctl", "is-enabled", "fpgas-tt"),
               "tt_demos": exists("/usr/share/fpgas-tt/demos/index.json"),
               "fpga_verify_enabled": run("systemctl", "is-enabled", "fpgas-verify.service"),
@@ -1087,6 +1105,8 @@
     #   which cam.service does not restart):                  pass, and says so
     #   no camera found, yet fpgas-cam streams: fail -- the probe no longer
     #   matches fpgas-cam's own detection and must be updated.
+    #   the drivers held unbound or fpgas-cam held stopping (#485): fail, as
+    #   below; an unbound sensor names no v4l-subdev, so it reads as "no camera".
     - name: Assert fpgas-cam service enabled
       ansible.builtin.assert:
         that: verify_pi_cam.stdout == "enabled"
@@ -1095,25 +1115,34 @@
     # A camera found but not streaming yet may only be starting (the collector
     # can run seconds after boot, and cam.service restarts after 1 s on any
     # failure but "no camera"): look again for up to a minute before failing.
+    # The same for drivers fpgas-cam-lens has noted unbound and fpgas-cam
+    # stopping (deactivating): a lens step or a stop in progress ends in
+    # seconds. lens-stuck lasts until a reboot, so it ends the look at once.
     - name: Wait for the camera found on this Pi to stream
       ansible.builtin.command:
         argv:
           - python3
           - -c
-          - "{{ verify_pi_camera_probe }}\nprint(json.dumps(dict(camera(), unit=cam_unit())))"
+          - "{{ verify_pi_camera_probe }}\nprint(json.dumps(dict(camera(), unit=cam_unit(), lens=lens_state())))"
       changed_when: false
       register: verify_pi_camera_wait
       until: >-
-        (verify_pi_camera_wait.stdout | from_json).rtmp > 0
-        and (verify_pi_camera_wait.stdout | from_json).unit.ActiveState | default('') == 'active'
+        ((verify_pi_camera_wait.stdout | from_json).rtmp > 0
+         and (verify_pi_camera_wait.stdout | from_json).unit.ActiveState | default('') == 'active')
+        or ((verify_pi_camera_wait.stdout | from_json).lens | default({})).stuck | default('') | length > 0
+        or ((verify_pi_camera_wait.stdout | from_json).csi + (verify_pi_camera_wait.stdout | from_json).usb) | length == 0
+           and ((verify_pi_camera_wait.stdout | from_json).lens | default({})).unbound | default('') | length == 0
+           and (verify_pi_camera_wait.stdout | from_json).unit.ActiveState | default('') != 'deactivating'
       retries: 12
       delay: 5
       failed_when: false
-      when:
-        - (verify_pi_camera_collected.csi + verify_pi_camera_collected.usb) | length > 0
-        - >-
-          not (verify_pi_camera_collected.rtmp > 0
-          and verify_pi_camera_collected.unit.ActiveState | default('') == 'active')
+      when: >-
+        ((verify_pi_camera_collected.csi + verify_pi_camera_collected.usb) | length > 0
+         and not (verify_pi_camera_collected.rtmp > 0
+                  and verify_pi_camera_collected.unit.ActiveState | default('') == 'active'))
+        or ((verify_pi_camera_collected.lens | default({})).stuck | default('') | length == 0
+            and ((verify_pi_camera_collected.lens | default({})).unbound | default('') | length > 0
+                 or verify_pi_camera_collected.unit.ActiveState | default('') == 'deactivating'))
 
     - name: What the camera probe found
       ansible.builtin.set_fact:
@@ -1127,6 +1156,24 @@
         verify_pi_camera_found: "{{ (verify_pi_camera.csi + verify_pi_camera.usb) | length > 0 }}"
         verify_pi_camera_streaming: >-
           {{ verify_pi_camera.rtmp > 0 and verify_pi_camera.unit.ActiveState | default('') == 'active' }}
+        # Why the camera cannot be judged, or "" (#485). Read after the
+        # second look, so a lens step or a stop that ended meanwhile is not one.
+        verify_pi_camera_held: >-
+          {% set lens = verify_pi_camera.lens | default({}) %}{% if lens.stuck | default('') | length > 0 %}fpgas-cam-lens
+          says a tool of its own is stuck in the kernel with the camera drivers unbound, so there is no camera
+          until the Pi is rebooted (/run/fpgas-cam/lens-stuck: {{ lens.stuck }}){% elif lens.unbound | default('')
+          | length > 0 %}fpgas-cam-lens has noted the camera drivers unbound and not bound again, a minute on
+          (/run/fpgas-cam/lens-unbound.json: {{ lens.unbound }}){% elif verify_pi_camera.unit.ActiveState
+          | default('') == 'deactivating' %}fpgas-cam has been stopping (deactivating) for a minute: a process of
+          it does not exit{% endif %}
+
+    - name: Assert the camera drivers are not held unbound and fpgas-cam is not held stopping
+      ansible.builtin.assert:
+        # An empty template is None to ansible-core, not "".
+        that: verify_pi_camera_held | default('', true) | length == 0
+        fail_msg: >-
+          {{ ansible_hostname }}: {{ verify_pi_camera_held }}. An unbound sensor names no v4l-subdev, so this
+          is not "no camera". fpgas-cam: {{ verify_pi_camera.unit }}.
 
     - name: Say that this Pi has no camera, so there is no stream to check
       ansible.builtin.debug:

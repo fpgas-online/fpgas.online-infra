@@ -143,6 +143,7 @@ CAMERA_TASKS = [
     "Wait for the camera found on this Pi to stream",
     "What the camera probe found",
     "What the camera checks decided",
+    "Assert the camera drivers are not held unbound and fpgas-cam is not held stopping",
     "Say that this Pi has no camera, so there is no stream to check",
     "Assert the camera streams if, and only if, this Pi has one",
 ]
@@ -182,10 +183,13 @@ def _run(tmp_path: Path, tasks: list[dict], facts: dict) -> tuple[int, str]:
     return result.returncode, result.stdout + result.stderr
 
 
-def _camera(csi=(), usb=(), rtmp=0, active="active", sub="running", status="0"):
-    return {"csi": list(csi), "usb": list(usb), "rtmp": rtmp,
-            "unit": {"ActiveState": active, "SubState": sub, "Result": "success" if status == "0" else "exit-code",
-                     "ExecMainStatus": status, "NRestarts": "0"}}
+def _camera(csi=(), usb=(), rtmp=0, active="active", sub="running", status="0", lens=None):
+    found = {"csi": list(csi), "usb": list(usb), "rtmp": rtmp,
+             "unit": {"ActiveState": active, "SubState": sub, "Result": "success" if status == "0" else "exit-code",
+                      "ExecMainStatus": status, "NRestarts": "0"}}
+    if lens is not None:
+        found["lens"] = lens
+    return found
 
 
 NO_CAMERA_GAVE_UP = _camera(active="failed", sub="failed", status="78")
@@ -504,3 +508,65 @@ def test_the_wait_is_bounded_by_the_units_own_timeout():
 
 def test_the_collector_no_longer_reads_the_report():
     assert "verify.json" not in _task("Collect the Pi's state")["vars"]["verify_pi_collector"]
+
+
+# --- #485: the camera drivers held unbound, or fpgas-cam held stopping -----------------------------------------------
+#
+# fpgas.online-cam 0.0.post137's fpgas-cam-lens leaves /run/fpgas-cam/lens-stuck when a tool of its own is stuck in
+# the kernel with the drivers unbound, and /run/fpgas-cam/lens-unbound.json while it has them unbound. No Pi runs that
+# cam yet: without the files every verdict must be exactly as before (the cases above, which carry no "lens" at all,
+# and the "no files" cases here).
+
+NO_LENS = {"stuck": "", "unbound": ""}
+STUCK_TEXT = "dtoverlay (pid 812) stuck in the kernel; unbound: rp1-cfe 1f00128000.csi, ov5647 10-0036"
+UNBOUND_TEXT = '{"receiver": "1f00128000.csi", "sensor": "10-0036"}'
+
+
+def test_lens_state_without_the_files_is_empty(tmp_path):
+    assert _probe()["lens_state"](run_dir=str(tmp_path / "missing")) == NO_LENS
+    assert _probe()["lens_state"](run_dir=str(tmp_path)) == NO_LENS
+
+
+def test_lens_state_reads_both_notes(tmp_path):
+    (tmp_path / "lens-stuck").write_text(STUCK_TEXT + "\n")
+    (tmp_path / "lens-unbound.json").write_text(UNBOUND_TEXT + "\n")
+    assert _probe()["lens_state"](run_dir=str(tmp_path)) == {"stuck": STUCK_TEXT, "unbound": UNBOUND_TEXT}
+
+
+def test_the_collector_and_the_second_look_carry_the_lens_notes():
+    text = VERIFY_PI.read_text()
+    assert '"camera": dict(camera(), unit=cam_unit(), lens=lens_state()),' in text
+    assert "print(json.dumps(dict(camera(), unit=cam_unit(), lens=lens_state())))" in text
+
+
+GAVE_UP_STUCK = _camera(active="failed", sub="failed", status="78", lens={"stuck": STUCK_TEXT, "unbound": UNBOUND_TEXT})
+LENS_STEP = _camera(active="activating", sub="start-pre", lens={"stuck": "", "unbound": UNBOUND_TEXT})
+STOPPING = _camera(active="deactivating", sub="stop-sigterm", lens=NO_LENS)
+
+
+@pytest.mark.parametrize(("collected", "second_look", "passes", "says_no_camera", "held"), [
+    pytest.param(_camera(active="failed", sub="failed", status="78", lens=NO_LENS), None, True, True, False,
+                 id="no files, no camera, gave up (78): pass, as before"),
+    pytest.param(_camera(csi=["ov5647 10-0036"], rtmp=1, lens=NO_LENS), None, True, False, False,
+                 id="no files, CSI camera streaming: pass, as before"),
+    pytest.param(GAVE_UP_STUCK, None, False, False, True, id="lens-stuck: fail, no second look"),
+    pytest.param(LENS_STEP, LENS_STEP, False, False, True, id="drivers still noted unbound a minute on: fail"),
+    pytest.param(LENS_STEP, _camera(csi=["ov5647 10-0036"], rtmp=1, lens=NO_LENS), True, False, False,
+                 id="lens step over on the second look, streaming: pass"),
+    pytest.param(STOPPING, STOPPING, False, False, True, id="fpgas-cam still deactivating a minute on: fail"),
+    pytest.param(STOPPING, _camera(active="failed", sub="failed", status="78", lens=NO_LENS), True, True, False,
+                 id="stop over on the second look, no camera: pass"),
+])
+def test_camera_verdict_with_the_lens_notes(tmp_path, collected, second_look, passes, says_no_camera, held):
+    tasks = [_task(n) for n in CAMERA_TASKS]
+    wait = tasks[0]
+    wait["ansible.builtin.command"] = {"argv": ["echo", json.dumps(second_look or {})]}
+    wait.update(retries=0, delay=0)
+    rc, output = _run(tmp_path, tasks, {"verify_pi_camera_collected": collected})
+    assert (rc == 0) == passes, output
+    looked = "skipping: [localhost]" not in output.split("TASK [Wait")[1].split("TASK [")[0]
+    assert looked == (second_look is not None), output
+    assert ("No camera on pi-sw1-p1" in output) == says_no_camera, output
+    assert ("An unbound sensor names no v4l-subdev, so this" in output) == held, output
+    if collected is GAVE_UP_STUCK:
+        assert "stuck in the kernel" in output and STUCK_TEXT in output, output
