@@ -77,14 +77,16 @@ tweed eth-local ═══ trunk ═══ [switch 1] ═══ trunk ═══ [
 - House-facing management port on each switch: **never touched** by
   the provisioning tool. Management traffic (VLAN 5) never mixes with
   the per-port VLANs, and per-port VLANs are never tagged onto the
-  house-facing port.
+  house-facing port. (Since December 2026 the tool does rewrite VLAN
+  5's port list, house-facing port included, when it takes an access port
+  out of it, and checks afterwards that the other ports did not change.)
 
 ## Switch management
 
 Management stays exactly as it is today: each switch is managed over
 the global **net VLAN 5** (`10.1.5.x`, DHCP/DNS from the upstream router) via its
-existing house-network connection. Nothing management-related rides
-the fpgas trunk. Known units:
+existing house-network connection. (As built, switch 2 gets VLAN 5 tagged
+over the trunk from switch 1; seen on 9 October 2026.) Known units:
 
 | Unit | Model | Library model key | Mgmt address |
 |------|-------|-------------------|--------------|
@@ -111,9 +113,10 @@ Behaviour:
   downstream VLAN blocks its trunks must carry.
 - Converges the switch to the desired state **for the 2101–2348 VLAN
   block only**. It reads current state first and applies diffs; it
-  never creates/deletes/modifies VLANs outside its own block and never
-  touches the house-uplink port. This keeps the dual-homed switches'
-  management plane (VLAN 5) safe even mid-write.
+  never creates/deletes VLANs outside its own block. (Changed in December
+  2026: it does take access ports out of VLANs outside the block, VLAN 5
+  included, and checks the trunk and uplink ports after each such write; see
+  [Converging the switches](../../network/switches.md).)
 - `--check` prints the diff without applying; exit code signals drift
   (usable from Ansible as a change detector).
 - Ordering rule: trunk memberships are written before access-port
@@ -187,8 +190,8 @@ host-record=pi-sw1-p7,pi-sw1-p7.fpgas.welland.mithis.com,10.21.1.7,2404:e80:a137
   visible, isolated.
 - **Trunk misconfiguration** → no DHCP for that switch at all: loud.
 - **Provisioning tool crash mid-run** → diff-based convergence means
-  re-running completes the job; house VLANs were never in the write
-  set.
+  re-running completes the job. (Since December 2026 not always: see the
+  exit codes in [Converging the switches](../../network/switches.md#exit-codes).)
 - **Pi swapped between ports** → it simply becomes the new port's
   identity; the old lease expires.
 

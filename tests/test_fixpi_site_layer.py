@@ -126,6 +126,79 @@ def test_the_site_layer_files_run_only_behind_the_gate():
     assert not ungated, ungated
 
 
+# The helper the image build's ARM-root tasks (useradd, apt, dpkg) run by
+# name from PATH. tasks/main.yml installs it; it has no other installer, on
+# the CI runner or anywhere else.
+CHROOT_HELPER = "chroot-mount-pi-fs.bash"
+IMAGE_BUILD = "fixpi_image_build | bool"
+
+
+def _conditions(conds) -> set[str]:
+    return {" ".join(c.split()) for c in conds}
+
+
+def _chroot_helper_tasks():
+    """(position, conditions) of the task that installs the helper and of
+    every task that calls it, in the order fixpi runs them."""
+    installs, callers = [], []
+    for position, (task, conds, _) in enumerate(fixpi_tasks()):
+        copy = task.get("ansible.builtin.copy")
+        if isinstance(copy, dict) and str(copy.get("src", "")).endswith(CHROOT_HELPER):
+            assert copy["dest"] == f"/usr/local/sbin/{CHROOT_HELPER}", copy
+            installs.append((position, _conditions(conds)))
+        if CHROOT_HELPER in str(task.get("ansible.builtin.command", "")):
+            callers.append((position, _conditions(conds)))
+    return installs, callers
+
+
+def test_the_chroot_helper_is_installed_before_its_first_caller():
+    """A caller that ran before the install, or under a condition the
+    install does not run under, would fail with "No such file" -- and only
+    in the image build, which no local check runs."""
+    installs, callers = _chroot_helper_tasks()
+    assert len(installs) == 1, installs
+    assert callers, "nothing calls the helper: delete it and this test"
+    install_position, install_conds = installs[0]
+    for position, conds in callers:
+        assert install_position < position
+        assert install_conds <= conds, (install_conds, conds)
+
+
+def test_the_chroot_helper_stays_out_of_the_gateway_run():
+    """The helper and every task that calls it run only in the image build
+    (fixpi_image_build): a gateway runs nothing inside the ARM root, so it
+    is not given the helper."""
+    installs, callers = _chroot_helper_tasks()
+    for _, conds in installs + callers:
+        assert IMAGE_BUILD in conds, conds
+
+
+def _removals_of(path: str):
+    """(task, conditions) of every fixpi task that deletes path."""
+    for task, conds, _ in fixpi_tasks():
+        module = task.get("ansible.builtin.file")
+        if not (isinstance(module, dict) and module.get("state") == "absent"):
+            continue
+        paths = [str(module.get("path", ""))]
+        if "{{ item }}" in paths[0]:
+            paths = [paths[0].replace("{{ item }}", str(i)) for i in task.get("loop", [])]
+        if path in paths:
+            yield task, conds
+
+
+def test_the_gateway_removes_the_retired_scripts_and_the_build_never_does():
+    """manage.yml put the two stubs and the helper in every fixpi host's
+    /usr/local/sbin. The gateway removes them; the image build, which has
+    just installed the helper for its ARM-root tasks, must never run that
+    removal, or every caller after it fails with "No such file"."""
+    for name in ("maintenance.sh", "production.sh", CHROOT_HELPER):
+        removals = list(_removals_of(f"/usr/local/sbin/{name}"))
+        assert len(removals) == 1, (name, removals)
+        _, conds = removals[0]
+        assert gated(conds), (name, conds)
+        assert IMAGE_BUILD not in _conditions(conds), (name, conds)
+
+
 @pytest.mark.parametrize("value, runs", [
     (True, False), ("true", False), ("True", False), ("yes", False),
     (False, True), ("false", True), ("no", True),

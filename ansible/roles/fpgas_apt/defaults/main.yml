@@ -1,9 +1,8 @@
 ---
-# The fpgas-online apt repo is a GitHub Pages site. The org site carries the
-# custom domain fpgas.online, so every project page -- including
-# fpgas-online.github.io/apt -- 301s to http://fpgas.online/<repo>, which apt
-# refuses to follow (https -> http). Use the canonical https URL directly.
-fpgas_apt_upstream_url: https://fpgas.online/apt
+# The fpgas-online apt repo is a GitHub Pages site with its own domain and
+# certificate. https://fpgas.online/apt and fpgas-online.github.io/apt only
+# redirect there.
+fpgas_apt_upstream_url: https://apt.fpgas.online
 
 # The "Pi" here is the NFS root on a gateway, so the gateway's apt cache
 # (roles/apt_cache publishes apt_cache_url) is read from the first nbp host's

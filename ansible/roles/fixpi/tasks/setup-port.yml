@@ -24,7 +24,7 @@
 # loud if the fleet's files no longer carry what it lifts.
 - name: Build the setup port's boot tree from the fleet's
   ansible.builtin.script:
-    cmd: "files/scripts/setup_port_tree.py {{ tftp_root }} {{ setup_port_tftp_root }}"
+    cmd: "files/scripts/setup_port_tree.py {{ nfsroot_boot_build_dir }} {{ nfsroot_setup_build_dir }}"
     executable: python3
   register: fixpi_setup_port_tree
   changed_when: fixpi_setup_port_tree.stdout_lines == ['changed']

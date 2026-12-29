@@ -1,0 +1,14 @@
+# Managed by ansible (fpgas.online-infra, pxe role).
+# Where dnsmasq's script (fpgas-lease-event, run as nobody) leaves its records. It is there before the service is, and
+# while the service restarts. systemd warns that nobody is shared by other processes: they could publish a record of
+# their own, which any host on the fleet network can do anyway (the broker asks for no login).
+[Unit]
+Description=the gateway's lease and netboot records, for the site
+
+[Socket]
+ListenDatagram=/run/fpgas-gateway-publish.sock
+SocketUser=nobody
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

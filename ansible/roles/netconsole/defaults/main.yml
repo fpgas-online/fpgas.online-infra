@@ -14,9 +14,10 @@ netconsole_port: 6666
 
 netconsole_user: netconsole
 
-# The receiver's UDP receive buffer. The Pis boot with systemd.log_level=debug and
-# log_buf_len=1M, so a boot is a burst of datagrams far beyond the kernel's default
-# buffer (about 208 KB); an overflow drops datagrams silently. The kernel caps a
+# The receiver's UDP receive buffer. It is sized for a Pi booting with
+# systemd.log_level=debug and log_buf_len=1M, as one being debugged may: that boot is a
+# burst of datagrams far beyond the kernel's default buffer (about 208 KB), and an
+# overflow drops datagrams silently. The kernel caps a
 # request at net.core.rmem_max, so the role raises that cap to this value (a sysctl
 # drop-in, below) rather than giving the unit CAP_NET_ADMIN for SO_RCVBUFFORCE: the
 # unit keeps an empty capability set, and the cap is only a ceiling for other sockets.

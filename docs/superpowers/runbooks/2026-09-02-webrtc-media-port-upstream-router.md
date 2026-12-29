@@ -46,7 +46,9 @@ then `sudo nft -f /etc/nftables.conf` and commit /etc (etckeeper).
 
 1. infra: this branch (mediamtx role + firewall + vhost include) converges
    tweed; then the manual DNAT on the upstream router above.
-2. Move the publishers onto the new nginx config. mediamtx pulls each
+2. (History: since infra issue 203 the RTMP server is `nginx-rtmp.service`,
+   an nginx of its own, and is restarted, never reloaded, on any change; the
+   step below now happens by itself.) Move the publishers onto the new nginx config. mediamtx pulls each
    camera from nginx-rtmp on demand, which only works once `wait_video on`
    is gone from the worker the Pi is publishing to - and an nginx reload
    leaves existing publishers on the OLD worker. Either restart nginx once

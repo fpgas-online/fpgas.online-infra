@@ -4,7 +4,8 @@
 # and the nginx vhost with ONE internal location that proxies a board's serial
 # WebSocket to whichever Pi Django says carries the board now. Nothing here
 # says which board is on which switch port (fpgas.online-tt issue #14).
-# Spec: docs/superpowers/specs/2026-08-22-tinytapeout-fpgas-online-design.md
+# Described in https://docs.fpgas.online/en/latest/setup/tinytapeout.html; the first design, kept as history, is
+# docs/superpowers/specs/2026-08-22-tinytapeout-fpgas-online-design.md
 - name: Assert embed pin is complete
   ansible.builtin.assert:
     that:
@@ -13,6 +14,8 @@
     fail_msg: "tt_commander_(legacy_)embed_sha256 must be the 64-hex sha256 when the matching version is set"
 
 - {name: Load the TT board catalogue, ansible.builtin.include_tasks: boards.yml}
-- {name: Configure the ttsite Django settings, ansible.builtin.include_tasks: django.yml}
+# The bundles before the settings that name them: a download that fails stops the play with Django still on the
+# version it has (#348).
 - {name: Install the Commander embed bundles, ansible.builtin.include_tasks: embed.yml}
+- {name: Configure the ttsite Django settings, ansible.builtin.include_tasks: django.yml}
 - {name: Configure the ttsite nginx vhost and certificate, ansible.builtin.include_tasks: nginx.yml}

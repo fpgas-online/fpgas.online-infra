@@ -15,8 +15,6 @@ remove userconf.txt and the password marker
 enable sshd
 create issue.d dir
 display IP, pw and things on console
-# get fixed sshswitch
-
 sshd password settings
 Generate ssh keys for server user
 create .ssh dirs
@@ -77,10 +75,3 @@ is server pi
 install packages on server
 tweeks.yml:    name: "{{ user_name }}"
 Git checkout this repo for safer 2 hour onpi
-
-
-
-### manage.yml
-create scripts dir
-install scripts to manage pi states
-put the pi boot system into maintenance mode

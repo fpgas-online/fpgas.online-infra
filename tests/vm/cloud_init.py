@@ -110,6 +110,12 @@ write_files:
 # fresh tweed. Installing them here was a minute of apt on every boot.
 
 runcmd:
+  # The Debian cloud image ships unattended-upgrades; no role installs it,
+  # and a gateway installed from the Debian installer has it only if the
+  # installer was asked for it. With it, apt_cache's verify fails unless the
+  # site sets --force-confold (roles/apt_cache/README.md): the test gateway
+  # takes the README's other choice and has none.
+  - apt-get -o DPkg::Lock::Timeout=300 purge -y unattended-upgrades
   # The pre-rename keypair, tagged so the check can tell it from a new one.
   - install -d -m 0700 -o {legacy_server_user} -g {legacy_server_user} /home/{legacy_server_user}/.ssh
   - runuser -u {legacy_server_user} -- ssh-keygen -q -t rsa -N "" -C pre-rename -f /home/{legacy_server_user}/.ssh/id_rsa

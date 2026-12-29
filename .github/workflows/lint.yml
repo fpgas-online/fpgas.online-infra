@@ -68,18 +68,54 @@ jobs:
       # (tests/test_fixpi_idempotent.py runs the role's script on a real DTB).
       # dnsmasq-base, dnsmasq-utils, udhcpc, isc-dhcp-client: the lease release lab
       # (tests/test_lease_release_lab.py, which needs sudo + network namespaces).
+      # openssh-server: sshd -T on the banner's config (tests/test_fixpi_ssh_banner.py).
+      # nftables: nft checks and loads the firewall's rendered rules in a user and network namespace of its own
+      # (tests/test_firewall_private_networks.py).
+      # mosquitto, mosquitto-clients: the fleet broker's listeners and ACL (tests/test_mqtt_acl.py).
       - name: Install the tests' tools
         # update first: the image's lists can name a dnsmasq the archive has superseded (404, 14 Oct 2026)
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y --no-install-recommends attr device-tree-compiler
-          dnsmasq-base dnsmasq-utils udhcpc isc-dhcp-client
+          dnsmasq-base dnsmasq-utils udhcpc isc-dhcp-client openssh-server nftables mosquitto mosquitto-clients
+      # Ubuntu's AppArmor takes the capabilities of an unprivileged user namespace away (`unshare --user`), which
+      # the nft tests use; on this throwaway runner, let it be.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       # The collections the roles use: tests/test_jump_authorized_keys.py runs
       # roles/jump's real tasks, which call ansible.posix.authorized_key.
+      # Same cache as ansible-lint and the VM test (tests/test_ci_collections_cache.py): with the pinned versions
+      # already restored, the install is a local no-op and needs no galaxy.ansible.com (issue 462).
+      - name: Cache Ansible collections
+        uses: actions/cache@v5
+        with:
+          path: ~/.ansible/collections
+          key: ansible-collections-${{ hashFiles('requirements.yml') }}
+
       - name: Install Ansible collections
         run: uv run ansible-galaxy collection install -r requirements.yml
+      # tests/test_nfsroot_generation.py runs this repository's nfsroot-generation command. From its default branch:
+      # a change there can fail this job with no change here.
+      - uses: actions/checkout@v6
+        with:
+          repository: fpgas-online/nfsroot-watchdog
+          path: tmp/nfsroot-watchdog
       - name: Run the unit tests
         env:
           NFSROOT_PODMAN_TEST: "1"
           LEASE_LAB_TEST: "1"
-        run: uv run pytest -q tests
+          NFSROOT_GENERATION: tmp/nfsroot-watchdog/src/nfsroot-generation
+        run: |
+          set -euo pipefail
+          # pytest has no option that fails on a skipped test: read its report
+          # the test left out here has a workflow of its own, gateway-api.yml
+          uv run pytest -q -rs tests \
+            --deselect tests/test_gateway_api_role.py::test_the_role_turns_the_service_on_and_off_in_a_container |
+            tee "$RUNNER_TEMP/tests.log"
+          if grep '^SKIPPED' "$RUNNER_TEMP/tests.log"; then
+            echo "::error::a test was skipped: install or set here what it needs"
+            exit 1
+          fi

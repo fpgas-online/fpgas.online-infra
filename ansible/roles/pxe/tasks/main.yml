@@ -11,9 +11,10 @@
     mode: "0644"
   notify: Restart dnsmasq
 
-# Serve NTP to the Pi LAN: Pis have no internet (forward policy drop) and
-# systemd-timesyncd is client-only, so without a LAN time source every Pi
-# sits on its fake-hwclock date forever (tweed rebuild C2-2; the old server
+# Serve NTP to the Pi LAN: the gateway is the Pis' one time source (they can
+# reach the internet, but are given no server there) and systemd-timesyncd is
+# client-only, so without a LAN time source every Pi sits on its fake-hwclock
+# date forever (tweed rebuild C2-2; the old server
 # ran chrony configured out-of-band). dnsmasq-base advertises this server
 # via dhcp-option ntp-server; fixpi additionally pins the NFS root's
 # timesyncd at the server.
@@ -68,20 +69,26 @@
     that:
       - setup_port is integer
       - setup_port >= 1
-      - setup_port <= item.access_ports
-    fail_msg: "setup_port {{ setup_port }} is not an access port of switch {{ item.index }} (1..{{ item.access_ports }})"
+      - setup_port <= pxe_access_ports
+    fail_msg: "setup_port {{ setup_port }} is not an access port of switch {{ item }} (1..{{ pxe_access_ports }})"
     quiet: true
-  loop: "{{ switches }}"
+  vars:
+    pxe_access_ports: "{{ (switches | selectattr('index', 'equalto', item) | first).access_ports }}"
+  loop: "{{ switches | map(attribute='index') | list }}"  # numbers only: an entry has the switch's write community
   loop_control:
-    label: "switch {{ item.index }}"
+    label: "switch {{ item }}"
   when: switches is defined and setup_port is defined
 
+# On a versioned site the path is through `current`: creating it would write
+# into a published version or the legacy tree. Each version carries its own
+# (fixpi's setup-port.yml builds it in the deploy), and the layout step makes
+# empty/boot-setup for a fresh gateway (roles/nfsroot_versions, layout.yml).
 - name: Create the setup port's TFTP root
   ansible.builtin.file:
     path: "{{ setup_port_tftp_root }}"
     state: directory
     mode: "0755"
-  when: switches is defined and setup_port is defined
+  when: switches is defined and setup_port is defined and not nfsroot_versioned | bool
 
 - name: Create dnsmasq.d ports.conf (per-port hosts)
   ansible.builtin.template:

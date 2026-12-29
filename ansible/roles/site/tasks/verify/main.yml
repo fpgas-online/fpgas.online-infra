@@ -72,7 +72,7 @@
 # The banner is a line in local_settings.py, which nothing else validates: a
 # host that silently lost it would keep serving pages that look fine. Assert
 # the rendered page agrees with site_under_construction in BOTH directions, so
-# this also proves ps1 is not showing a banner pointing at itself.
+# this also proves that a site without the setting shows no banner.
 # Sec-Fetch-Dest: document because the middleware only banners top-level
 # navigations -- curl sends no such header, and absent is treated as top level,
 # but sending it keeps the probe honest about what it is asking for.
@@ -97,6 +97,20 @@
       site_under_construction is {{ site_under_construction | bool }} but the banner is
       {{ 'present' if 'Under construction!' in site_v_banner.content else 'absent' }}
       on GET /fpgas/. Check UNDER_CONSTRUCTION in {{ django_dir }}/pib/local_settings.py.
+
+# --- whom to write to --------------------------------------------------------
+# SITE_CONTACT_EMAILS is a line in local_settings.py too, and a page without it
+# only lacks its "Help out!" button: the same fetched page must have the button
+# with this site's addresses, or no button when the site gives none.
+- name: Assert /fpgas/ gives the addresses in site_contact_emails
+  ansible.builtin.assert:
+    that: >-
+      ('mailto:' ~ site_contact_emails | join(',') ~ '?subject=' in site_v_banner.content)
+      if site_contact_emails else ('Help out!' not in site_v_banner.content)
+    fail_msg: >-
+      GET /fpgas/ does not have the "Help out!" button that site_contact_emails
+      ({{ site_contact_emails | join(', ') or 'empty' }}) asks for. Check
+      SITE_CONTACT_EMAILS in {{ django_dir }}/pib/local_settings.py.
 
 # --- the site's time zone ----------------------------------------------------
 # MANAGEMENT_TIME_ZONE is a line in local_settings.py; the Pi dashboard names
@@ -176,6 +190,13 @@
       TLS over IPv6 for {{ domain_name }} did not serve its own certificate.
       s_client said: {{ site_v_v6cert.stdout_lines | select('search', '^(subject|issuer)=') | join('; ') | default('no certificate', true) }}
 
+- name: Verify nginx serves the certificate on disk
+  ansible.builtin.include_role:
+    name: certbot_reload
+    tasks_from: verify/main.yml
+  vars:
+    certbot_reload_name: "{{ domain_name }}"
+
 # Fleet self-registration (fpgas.online-infra#47): broker + consumer +
 # pages, only on hosts that opted in via fleet_broker.
 # Read-only probe (noqa: command-instead-of-module): systemd_service needs an
@@ -217,6 +238,33 @@
     fail_msg: "GET /fleet/ returned {{ site_v_fleet_page.status }}, expected 200"
   when: fleet_broker | default(false)
 
+# Whether a deploy is in progress (fpgas.online-site issue 277): on a gateway
+# with switches the site reads it from the fleet watchdog's configuration and
+# the boards' root, and "unknown" means it cannot (the error says why).
+- name: GET /fleet/deploy-hold.json from the app server
+  ansible.builtin.uri:
+    url: http://localhost/fleet/deploy-hold.json
+    unix_socket: /run/gunicorn.sock
+    headers:
+      Host: "{{ domain_name }}"
+    follow_redirects: none
+    return_content: true
+  register: site_v_deploy_hold
+  failed_when: false
+  when: switches is defined
+
+- name: Assert the site can tell whether a deploy is in progress
+  ansible.builtin.assert:
+    that:
+      - site_v_deploy_hold.status == 200
+      - site_v_deploy_hold.json is defined
+      - site_v_deploy_hold.json.state | default('') in ['held', 'not held']
+    fail_msg: >-
+      GET /fleet/deploy-hold.json gave {{ site_v_deploy_hold.status }}
+      {{ site_v_deploy_hold.json | default(site_v_deploy_hold.content | default('')) }};
+      expected 200 with state "held" or "not held"
+  when: switches is defined
+
 # --- the pages through nginx ------------------------------------------------
 # The probes above go straight to gunicorn's socket, so they cannot see a
 # location include that nginx lost or never had: /management/ gave 403/404 on
@@ -249,6 +297,64 @@
   loop_control:
     label: "{{ item.item }}"
 
+# HTTP/2 (infra issue 406): asked for it, the vhost must answer in it. Over HTTP/1.1 a board page's requests queue
+# for the browser's 6 connections to the host. Same --resolve and -k as above, for the same reasons.
+- name: Ask the vhost for HTTP/2  # noqa: command-instead-of-module
+  ansible.builtin.command: >-
+    curl -sS -k --http2 -o /dev/null -w '%{http_version}'
+    --resolve {{ domain_name }}:443:127.0.0.1
+    https://{{ domain_name }}/fpgas/
+  changed_when: false
+  register: site_v_http2
+
+- name: Assert the vhost answers in HTTP/2
+  ansible.builtin.assert:
+    that: site_v_http2.stdout == "2"
+    fail_msg: >-
+      https://{{ domain_name }}/fpgas/ answered in HTTP/{{ site_v_http2.stdout }}, not HTTP/2.
+      Is `http2 on;` in its TLS server block (roles/site/templates/vhost.conf.j2)?
+
+# Compression and caching (infra issue 409), as a visitor's browser sees them: an unversioned script gzipped and
+# revalidated ("no-cache"); the versioned video player gzipped and kept a year. The player is checked where it is
+# installed (site PR 264); the script always.
+- name: Video player on disk
+  ansible.builtin.find:
+    paths: "{{ static_dir }}/videojs"
+    patterns: video.min.js
+    recurse: true
+  register: site_v_videojs
+
+- name: GET a script, and the video player where installed, through nginx asking for gzip  # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    curl -sS -k -o /dev/null -D - -H 'Accept-Encoding: gzip'
+    --resolve {{ domain_name }}:443:127.0.0.1
+    https://{{ domain_name }}{{ item.path }} | tr -d '\r' | tr 'A-Z' 'a-z'
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: site_v_static_headers
+  # The player's entry is left out when it is not installed: a `when` alone would come too late, after the loop's
+  # template has already failed on an empty list.
+  loop: >-
+    {{ [{'path': '/js/whep-live.js', 'cache': 'no-cache'}]
+       + ([{'path': '/static/' ~ (site_v_videojs.files | map(attribute='path') | sort | last | relpath(static_dir)),
+            'cache': 'public, max-age=31536000, immutable'}] if site_v_videojs.matched > 0 else []) }}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Assert each is gzipped and carries its cache policy
+  ansible.builtin.assert:
+    that:
+      - "'content-encoding: gzip' in item.stdout_lines"
+      - "('cache-control: ' ~ item.item.cache) in item.stdout_lines"
+    fail_msg: >-
+      {{ item.item.path }} through nginx: expected gzip and "Cache-Control: {{ item.item.cache }}"
+      (roles/site/templates/vhost.conf.j2, infra issue 409); got {{ item.stdout_lines }}
+  loop: "{{ site_v_static_headers.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
 - name: Assert the management index renders its heading
   ansible.builtin.assert:
     that: "'<h1>Management</h1>' in (site_v_nginx_pages.results[0].stdout)"
@@ -271,7 +377,8 @@
   when: switches is defined and (fleet_broker | default(false))
 
 # The netconsole directory reaches the running site (roles/site/tasks/django.yml): read from
-# the live gunicorn process, not the file it was written to.
+# the live gunicorn process, not the file it was written to. The environment also holds the switch
+# communities, so it is never printed, not even with -v.
 - name: Read the running gunicorn's environment
   ansible.builtin.shell:
     cmd: |
@@ -279,6 +386,7 @@
       tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value gunicorn)/environ
     executable: /bin/bash
   changed_when: false
+  no_log: true
   register: site_v_gunicorn_environ
 
 - name: Assert the site is told where the netconsole logs are

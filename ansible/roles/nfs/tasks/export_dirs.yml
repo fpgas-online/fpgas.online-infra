@@ -1,0 +1,47 @@
+---
+# The directories /etc/exports names, as nfs_export_dirs (main.yml writes
+# them, verify/main.yml checks them).
+#
+# A single-root site exports its root's boot/ and root/. A versioned site
+# exports versions/, the parent of every version, which each board mounts a
+# subdirectory of (versions/<id>/root): never `current`, which a later
+# `exportfs -r` would resolve again and so withdraw a path booted boards
+# still mount. While the legacy in-place tree exists, its two lines stay too:
+# an export line a booted board mounted through must never be removed (the
+# spec's "NFS exports").
+
+- name: Read the legacy root's boot and root
+  ansible.builtin.stat:
+    path: "{{ nfsroot_legacy_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+  loop: [boot, root]
+  register: nfs_legacy_stat
+  when: nfsroot_versioned | bool
+
+# A legacy boot or root that exists but is not a directory (a link, a file)
+# would otherwise just lose its line, and `exportfs -r` would withdraw it from
+# every board that mounted it.
+- name: Refuse a legacy boot or root that is not a directory
+  ansible.builtin.assert:
+    that: __nfs_not_dirs | length == 0
+    fail_msg: >-
+      {{ __nfs_not_dirs | join(' and ') }} exists but is not a directory: the
+      legacy root's export lines name real directories, and boards booted from
+      them would go stale if the line were dropped. Put the directory back.
+    quiet: true
+  vars:
+    __nfs_not_dirs: >-
+      {{ nfs_legacy_stat.results | default([]) | selectattr('stat', 'defined')
+         | selectattr('stat.exists') | rejectattr('stat.isdir')
+         | map(attribute='stat.path') | list }}
+  when: nfsroot_versioned | bool
+
+- name: Choose the directories to export
+  ansible.builtin.set_fact:
+    nfs_export_dirs: >-
+      {{ ([nfsroot_base_dir ~ '/versions']
+          + (nfs_legacy_stat.results | selectattr('stat', 'defined') | selectattr('stat.isdir', 'defined')
+             | selectattr('stat.isdir') | map(attribute='stat.path') | list))
+         if nfsroot_versioned | bool
+         else [nfs_root ~ '/boot', nfs_root ~ '/root'] }}

@@ -1,0 +1,55 @@
+---
+# The fleet broker's login for the gateway's services (site issue 258). Included by roles/pxe (the lease and netboot
+# publishers, which run before the broker's own role) and by roles/mqtt (the broker's password file), and read by
+# roles/site (FLEET_MQTT). Sets mqtt_credentials_password.
+
+- name: The broker login's directory, root only
+  ansible.builtin.file:
+    path: "{{ mqtt_credentials_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: The broker login's password, made once
+  ansible.builtin.copy:
+    dest: "{{ mqtt_credentials_dir }}/password"
+    content: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}\n"
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Read the broker login's password
+  ansible.builtin.slurp:
+    src: "{{ mqtt_credentials_dir }}/password"
+  register: mqtt_credentials_read
+  no_log: true
+
+- name: The password, for the roles that write it into their own files
+  ansible.builtin.set_fact:
+    mqtt_credentials_password: "{{ mqtt_credentials_read.content | b64decode | trim }}"
+  no_log: true
+
+- name: The password is not empty
+  ansible.builtin.assert:
+    that: mqtt_credentials_password | length >= 32
+    fail_msg: "{{ mqtt_credentials_dir }}/password is empty or short: remove it and converge again"
+    quiet: true
+  no_log: true
+
+# One option per line: mosquitto's clients read $XDG_CONFIG_HOME/mosquitto_pub (and .../mosquitto_sub) before their
+# command line. Without the file they connect anonymously, and the broker drops what they publish without a word:
+# whatever uses these checks that its file is there.
+- name: The login for mosquitto_pub and mosquitto_sub
+  ansible.builtin.copy:
+    dest: "{{ mqtt_credentials_dir }}/{{ item }}"
+    content: |
+      -u {{ mqtt_credentials_user }}
+      -P {{ mqtt_credentials_password }}
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [mosquitto_pub, mosquitto_sub]
+  no_log: true

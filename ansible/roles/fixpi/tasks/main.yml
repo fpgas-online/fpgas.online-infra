@@ -1,5 +1,28 @@
 ---
-- {name: Install the Pi state management scripts, ansible.builtin.include_tasks: manage.yml}
+# The image build's ARM-root tasks (netboot.yml: useradd, nfs-common;
+# sunxi-image.yml: keyring, kernel) run this helper by name from PATH, so it
+# is installed before either file is included. Image build only, like every
+# task that calls it: a gateway runs nothing inside the ARM root.
+# tests/test_fixpi_site_layer.py holds it ahead of its first caller.
+- name: Install the chroot helper the ARM-root tasks call
+  ansible.builtin.copy:
+    src: scripts/chroot-mount-pi-fs.bash
+    dest: /usr/local/sbin/chroot-mount-pi-fs.bash
+    mode: preserve
+  when: fixpi_image_build | bool
+# manage.yml used to install these three on every host fixpi ran on; the
+# gateway no longer gets any of them. Gateway only: the image build must
+# keep the helper it has just installed. Delete this task (and its check in
+# verify/main.yml) once tweed and ps1 have converged past this change.
+- name: Remove the retired fixpi scripts from the gateway
+  ansible.builtin.file:
+    path: "/usr/local/sbin/{{ item }}"
+    state: absent
+  loop:
+    - maintenance.sh
+    - production.sh
+    - chroot-mount-pi-fs.bash
+  when: not (fixpi_image_build | bool)
 - {name: Prepare the NFS root and TFTP tree for netboot, ansible.builtin.include_tasks: netboot.yml}
 # sunxi-image.yml bakes the armmp kernel into every image (CI build only);
 # sunxi.yml publishes it to TFTP on sites that declare sunxi_boards.

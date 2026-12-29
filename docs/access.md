@@ -6,23 +6,17 @@
 
 Who can log in to the welland gateway (tweed, inventory host `fpgas.online`)
 and to the netbooted Pi fleet, with what, and which role and variable decide
-it. Everything on these pages is what `main` configures. It was deployed to tweed
-(`main` 4de0b24) and checked live on 2026-09-29:
+it.
 
-- a password-only login to tweed gets `Permission denied (publickey)`;
-- `ansible` (automation key), and `admin` and `tim` (GitHub keys), log in and
-  get `sudo -n` to root, and `carl` holds exactly his GitHub key;
-- the jump account refuses commands, and its `authorized_keys` holds only Tim's
-  and Carl's GitHub keys (the Launchpad lines are gone);
-- through `-J pi@tweed`, `pi@` and `root@` a board work with Tim's key, and
-  `ansible@` a board works with the automation key, including `sudo`;
-- the jump account's own key logs in to `pi@` a board.
+- tweed takes public keys only: a password-only login gets `Permission denied (publickey)`.
+- `ansible`, `admin` and the operators have `sudo` without a password.
+- The jump account runs no command except `ssh` and `ssh-keyscan`, and its own key logs in to `pi@` a board.
+- Through `-J pi@tweed`, an operator's key logs in to `pi@` and `root@` a board.
 
-No secrets are recorded here. The only private material involved is the
-`fpgas.online-ansible` automation key (vaulted as
-`vault_ansible_ssh_private_key` in
-[`host_vars/fpgas.online.yml`](../ansible/inventory/host_vars/fpgas.online.yml))
-and the vaulted `pi_pw`. The `pi` password is public by design: the board
+No secrets are recorded here. Which private material exists, and where each
+piece is kept, is on [The Pi NFS root](access/pi-root.md),
+[Logging in](access/logging-in.md) and [tweed](access/tweed.md). The vaulted values are in
+[`host_vars/fpgas.online.yml`](../ansible/inventory/host_vars/fpgas.online.yml). The `pi` password is public by design: the board
 pages on fpgas.online publish it, and the boards are ephemeral and isolated
 per port.
 
@@ -30,7 +24,7 @@ per port.
 
 | Where | Login methods | Who |
 |---|---|---|
-| tweed | SSH public key only ([`roles/sshd`](../ansible/roles/sshd)) | `ansible` (automation), `admin` (site services), `tim` and `carl` (operators), `pi` (restricted jump), `root` (key only) |
+| tweed | SSH public key only ([`roles/sshd`](../ansible/roles/sshd)) | `ansible` (automation), `admin` (site services, with sudo), `tim` and `carl` (operators), `pi` (restricted jump), `root` (key only) |
 | Pi NFS root, every board `pi-sw<S>-p<P>` = `10.21.<S>.<P>` | public key, plus a password for `pi` | `pi` (the web terminal and people), `root`, `ansible` (automation) |
 
 The Pis are not routable from outside tweed, so every login to a board goes

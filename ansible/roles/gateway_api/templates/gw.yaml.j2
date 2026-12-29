@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# fpgas-gw (fpgas.online-gw). A key it does not know stops it.
+port: {{ gateway_api_port }}
+board_network: "{{ pib_network }}"
+netconsole_dir: {{ netconsole_dir }}
+state_dir: /var/lib/fpgas-gw
+# The setup port of each switch: people flash EEPROMs there, so its power is
+# never cut.
+{% if setup_port is defined %}
+never_switch:
+{% for switch in switches %}
+  - [{{ switch.index }}, {{ setup_port }}]
+{% endfor %}
+{% else %}
+never_switch: []
+{% endif %}
+lease_release: true
+{% if gateway_api_upload_key | length > 0 %}
+uploads:
+  key: /etc/fpgas-online/board-key
+  known_hosts: /etc/fpgas-online/boards-known-hosts
+  max_bytes: {{ gateway_api_upload_max_bytes }}
+{% endif %}
+# Digests only. The tokens are in the vault and on the web servers.
+tokens:
+{% for entry in gateway_api_tokens %}
+  - {name: {{ entry.name | to_json }}, sha256: "{{ entry.token | hash('sha256') }}", rights: {{ entry.rights | to_json }}}
+{% endfor %}

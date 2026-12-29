@@ -15,8 +15,22 @@ Runs in the `nbp` play of `site.yml`, after `img` and before `fixpi`.
 1. Installs apt-cacher-ng and writes `/etc/apt-cacher-ng/zzz_override.conf`
    (port, optional `BindAddress`, optional upstream `Proxy`, one `Remap-` per
    entry in `apt_cache_remaps`) plus one `backends_<name>` file per remap.
-   The package's own `acng.conf` is left alone; it supplies the stock
-   `/debian` remap.
+   The package's own `acng.conf` is diverted (`dpkg-divert --local
+   --rename`, to `apt_cache_package_conf_diverted`, where package upgrades
+   then install theirs) and replaced by `templates/acng.conf.j2`: the
+   package's settings with only the stock `/debian` and `/debian-security`
+   remaps (acng cannot take a remap away in another file). A request under
+   any other stock path (`/ubuntu`, `/kali`, `/gentoo`, ...) is refused. The role writes the `/debian`
+   remap's backend (`backends_debian`, from `apt_cache_debian_backend`).
+   The report page's actions need `AdminAuth` credentials, which the first
+   converge makes on the gateway (`apt_cache_admin_auth_file`, readable by
+   root and acng's group only); the package's daily cron job uses them to run
+   expiration. To run expiration by hand, as root on the gateway, run the cron
+   job's own command: `/usr/lib/apt-cacher-ng/acngtool maint -c
+   /etc/apt-cacher-ng SocketPath=/var/run/apt-cacher-ng/socket`. verify never
+   runs it. The cache directory keeps only the entries of the
+   remaps in `apt_cache_kept_entries` and acng's own `_*` entries; the
+   converge removes anything else.
 2. Installs nginx and renders `/etc/nginx/sites-enabled/<apt_cache_host>.conf`:
    ACME http-01 on port 80, TLS on 443 (v4 and v6) proxying to acng.
 3. Requests a certificate with `certbot certonly --webroot`, but only once the
@@ -38,15 +52,40 @@ source and its keyring), `fpgas_apt` (via `hostvars[groups['nbp'][0]]`), and
 
 ## Adding a repository
 
-acng will not CONNECT-tunnel HTTPS, so **a repository without a remap cannot be
-cached**. To add one:
+The cache fetches only from the backends its remaps name (`ForceManaged: 1`):
+a request for any other host, as a path under the cache or as a proxy request,
+is answered `403 Forbidden file type or location`. It follows no redirect
+itself (`RedirMax: 0`) and opens no CONNECT tunnel (`PassThroughPattern`
+matches nothing). So **a repository without a remap cannot be fetched at
+all**. To add one:
 
 1. Add an entry to `apt_cache_remaps` (`name`, `path`, `aliases`, `backend`,
    `probe`). Use the canonical backend URL, never one that redirects.
 2. Point the client at `{{ apt_cache_url }}/<path>/`.
 
-`verify/main.yml` fails if any `deb` or `URIs:` line in the NFS root does not
-start with `apt_cache_url`.
+`verify/main.yml` fetches every remap's probe through the cache, asks for the
+hosts in `apt_cache_refused_probes` and for a CONNECT tunnel and expects each
+to be refused, and fails if any `deb` or `URIs:` line in the NFS root does not
+start with `apt_cache_url` or names a path under it that no remap serves. It checks that the package's `acng.conf` is diverted and is the one
+the template was made from (`apt_cache_package_conf_sha256`; when the package
+changes it, update the template and the hash), that unattended-upgrades, if
+installed, runs with `--force-confold` in `DPkg::Options` (otherwise it would
+hold back apt-cacher-ng upgrades that change `acng.conf`; the role does not set
+this option, which applies to every package), that no configuration file but
+`apt_cache_admin_auth_file` sets `AdminAuth` and that none names a remap
+that is not kept (file and remap names only, never a value), reads acng's
+settings back (`acngtool printvar`), asks for the report page's count (`apt_cache_report_check`, which
+changes and fetches nothing) without the credentials and expects `401`, and
+with them, through `acngtool` as the cron job sends them, and expects `200`.
+It checks that the cron job is on, and that the last maintenance report
+(`maint_*.log.html` in acng's log directory) newer than the credentials
+names only cache paths under kept remaps and no address; with no such report
+yet it passes with a note. It never starts an expiration. The VM test asks
+the same of the cache from the virtual Pi, the count without credentials
+included, then runs `apt-get update` over every source of the root and fails
+on any error or warning but one (`KNOWN_WARNING`, by its full text: the root
+keeps the Raspbian key in `/etc/apt/trusted.gpg`), and downloads one package (`raspi-config`) from the
+Raspberry Pi archive (`tests/vm/apt_cache_check.py`).
 
 ## Prerequisites (outside this repo)
 

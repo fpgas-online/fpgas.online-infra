@@ -1,0 +1,85 @@
+---
+# Runs after the Pi NFS root update (site.yml): the boards' ssh host key is
+# read from the root, which a fresh server has only then. Everything else is
+# there already: the program (roles/switch_vlans installs fpgas.online-poe),
+# the switches and their communities (/etc/fpgas/poe.env, roles/site), and
+# the login to the Pis (the server account's key, roles/fixpi). So this role
+# changes nothing in the Pi root.
+
+- name: Read the Pi NFS root's ssh host key
+  ansible.builtin.slurp:
+    src: "{{ nfs_root }}/root/etc/ssh/ssh_host_ed25519_key.pub"
+  register: __fleet_watchdog_host_key
+
+# Every netbooted Pi has the root's one host key. Pinned, so that a board
+# with another key is a login that fails, not one that is trusted.
+- name: Install the boards' known_hosts
+  ansible.builtin.template:
+    src: known_hosts.j2
+    dest: /etc/fpgas/watchdog_known_hosts
+    mode: "0644"
+  notify: Restart fleet-watchdog
+
+- name: Install the watchdog's configuration
+  ansible.builtin.template:
+    src: watchdog.yml.j2
+    dest: /etc/fpgas/watchdog.yml
+    mode: "0644"
+  notify: Restart fleet-watchdog
+
+# The program, the switches and their communities belong to roles that ran in
+# earlier plays, where this role's handler cannot be notified. The service
+# reads them only at its start. So what they were is kept in a file, and a
+# change of the file restarts it.
+- name: Read which versions of the program and its libraries are installed
+  ansible.builtin.command: "{{ fleet_watchdog_venv }}/bin/pip freeze"
+  changed_when: false
+  check_mode: false
+  register: __fleet_watchdog_packages
+
+- name: Read the checksums of the switches' files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - /etc/fpgas/poe.env
+    - /etc/fpgas/switches.yml
+  register: __fleet_watchdog_inputs
+
+# Root only: it has the checksum of a file that holds secrets.
+- name: Record what the service starts with
+  ansible.builtin.template:
+    src: watchdog_inputs.j2
+    dest: /etc/fpgas/watchdog_inputs
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify: Restart fleet-watchdog
+
+- name: Install the fleet-watchdog systemd unit
+  ansible.builtin.template:
+    src: fleet-watchdog.service.j2
+    dest: /etc/systemd/system/fleet-watchdog.service
+    mode: "0644"
+  register: __fleet_watchdog_unit
+  notify: Restart fleet-watchdog
+
+# Once the service has given up (StartLimitBurst in the unit), systemd refuses
+# to start it for two hours, whoever asks. A converge is a person's new start.
+# When the service is turned off, its unit must not stay `failed` either.
+- name: Forget how often fleet-watchdog was started before
+  ansible.builtin.command: systemctl reset-failed fleet-watchdog.service
+  register: __fleet_watchdog_reset
+  changed_when: false
+  # A unit that never ran, or was stopped, has nothing to forget.
+  failed_when: __fleet_watchdog_reset.rc != 0 and 'not loaded' not in __fleet_watchdog_reset.stderr
+
+- name: Start or stop fleet-watchdog, as the site has it
+  ansible.builtin.systemd_service:
+    name: fleet-watchdog
+    daemon_reload: true
+    enabled: "{{ fleet_watchdog_enabled }}"
+    state: "{{ 'started' if fleet_watchdog_enabled else 'stopped' }}"
+  # A dry run before the first install: the unit is not there to ask about.
+  when: not (ansible_check_mode and __fleet_watchdog_unit is changed)

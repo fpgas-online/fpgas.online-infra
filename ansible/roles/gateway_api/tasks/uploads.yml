@@ -1,0 +1,23 @@
+---
+# Every netbooted board has the Pi NFS root's one ssh host key, which fixpi
+# makes there. A board with another key gets no file.
+- name: Read the Pi NFS root's ssh host key
+  ansible.builtin.slurp:
+    src: "{{ nfs_root }}/root/etc/ssh/ssh_host_ed25519_key.pub"
+  register: __gateway_api_host_key
+
+- name: Install the boards' ssh host key
+  ansible.builtin.template:
+    src: boards-known-hosts.j2
+    dest: /etc/fpgas-online/boards-known-hosts
+    mode: "0644"
+
+# With one line end after it, however the inventory has it.
+- name: Install the key that the service logs in to boards with
+  ansible.builtin.copy:
+    content: "{{ gateway_api_upload_key | trim }}\n"
+    dest: /etc/fpgas-online/board-key
+    owner: root
+    group: "{{ gateway_api_user }}"
+    mode: "0640"
+  no_log: true

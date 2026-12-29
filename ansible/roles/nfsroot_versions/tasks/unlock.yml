@@ -1,0 +1,6 @@
+---
+# deploy.yml's always: release the build lock lock.yml took.
+- name: Release the build lock
+  ansible.builtin.file:
+    path: "{{ nfsroot_base_dir }}/work.lock"
+    state: absent

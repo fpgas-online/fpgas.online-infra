@@ -1,0 +1,21 @@
+# Managed by ansible (fpgas.online-infra, pxe role).
+[Unit]
+Description=publish the gateway's lease and netboot records to the site (MQTT)
+Requires=fpgas-gateway-publish.socket
+After=fpgas-gateway-publish.socket network.target mosquitto.service
+# never give up: a service that did would take its socket down with it
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/sbin/fpgas-gateway-publish
+Restart=always
+RestartSec=5
+DynamicUser=yes
+# The broker login (roles/mqtt_credentials, site issue 258), handed over as $CREDENTIALS_DIRECTORY/mosquitto_pub: the
+# options file mosquitto_pub reads from $XDG_CONFIG_HOME. The unit does not start without it.
+LoadCredential=mosquitto_pub:/etc/fpgas-mqtt/mosquitto_pub
+ProtectHome=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,11 @@ After=network.target mosquitto.service redis-server.service
 User={{ user_name }}
 Group=www-data
 WorkingDirectory={{ django_dir }}
+{% if switches is defined %}
+# The consumer power cycles an Acorn's Pi once when its FPGA did not restart with it (fpgas.online-site#204), and the
+# PoE package then releases the port's DHCP lease through sudo, so no NoNewPrivileges here.
+EnvironmentFile=/etc/fpgas/poe.env
+{% endif %}
 ExecStart={{ django_dir }}/venv/bin/python manage.py fleet_consumer
 Restart=always
 RestartSec=10

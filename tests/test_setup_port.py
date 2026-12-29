@@ -185,7 +185,9 @@ def test_welland_names_its_setup_port_and_the_tree_path_is_shared():
     welland = (REPO / "ansible/inventory/host_vars/fpgas.online.yml").read_text().splitlines()
     assert [line for line in welland if line.startswith("setup_port:")] == ["setup_port: 1"]
     srv = yaml.safe_load((REPO / "ansible/inventory/group_vars/all/srv.yml").read_text())
-    assert srv["setup_port_tftp_root"] == "{{ nfs_root }}/boot-setup"
+    # The served path: nfs_root's own outside a deploy, and through current on a
+    # versioned site (the nfsroot versions spec, "The setup port's boot tree").
+    assert srv["setup_port_tftp_root"] == "{{ nfsroot_served_dir }}/boot-setup"
 
 
 def test_the_vm_test_builds_a_setup_tree_and_its_pi_boots_the_fleets():
@@ -211,7 +213,7 @@ def test_the_tree_is_built_last_and_never_in_the_image():
     (build,) = [t for t in tasks if "ansible.builtin.script" in t]
     assert build["when"] == ["setup_port is defined", "not (fixpi_image_build | bool)"]
     assert build["ansible.builtin.script"]["cmd"] == \
-        "files/scripts/setup_port_tree.py {{ tftp_root }} {{ setup_port_tftp_root }}"
+        "files/scripts/setup_port_tree.py {{ nfsroot_boot_build_dir }} {{ nfsroot_setup_build_dir }}"
 
 
 def test_every_boot_tree_gives_a_pi_5_its_full_usb_current():

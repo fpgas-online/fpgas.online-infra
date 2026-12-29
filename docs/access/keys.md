@@ -4,10 +4,9 @@
 
 [`roles/ssh_key_fetch`](../../ansible/roles/ssh_key_fetch) is the one place the
 server downloads keys. `operators`, `jump`, `server_user` (and its verify) and
-`fixpi` all use it (#161). It reads `https://github.com/<user>.keys` for a
+`fixpi` all use it. It reads `https://github.com/<user>.keys` for a
 `gh:<user>` id and never the rate-limited GitHub API. It reads Launchpad only
-for `lp:` or bare ids, and none are fetched now. `ssh-import-id` is no longer
-used.
+for `lp:` or bare ids, and the lists hold none.
 
 Each download is retried `ssh_key_fetch_retries` (3) times,
 `ssh_key_fetch_delay` (5) seconds apart, until it gets a 200 holding at least

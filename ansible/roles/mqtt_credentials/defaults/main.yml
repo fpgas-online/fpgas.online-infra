@@ -1,0 +1,8 @@
+---
+# The fleet broker's one login, for the gateway's own services (site issue 258). The Pis connect anonymously and may
+# only publish their Pi records (roles/mqtt); everything that reads the records or publishes the gateway's logs in.
+mqtt_credentials_user: fpgas-gateway
+# Root only. Holds the password (made once on this host, never changed by the role) and the options files from which
+# mosquitto_pub and mosquitto_sub take the login ($XDG_CONFIG_HOME/mosquitto_pub, .../mosquitto_sub), so the password
+# is never on a command line.
+mqtt_credentials_dir: /etc/fpgas-mqtt

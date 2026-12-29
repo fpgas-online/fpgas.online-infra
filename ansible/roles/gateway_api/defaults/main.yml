@@ -1,0 +1,41 @@
+---
+# The gateway's HTTP service, fpgas.online-gw, for a web server that is another
+# machine. Off until a site turns it on: README.md says how, step by step.
+gateway_api_enabled: false
+
+# The web servers that may call it, each with a token of its own:
+#   - {name: web, token: "{{ vault_gateway_api_token_web }}", rights: [read]}
+# The token itself comes from the vault; only its SHA-256 reaches the gateway.
+# rights: [read], [read, power], [read, upload] or [read, power, upload].
+gateway_api_tokens: []
+
+# The TCP port on 127.0.0.1.
+gateway_api_port: 8090
+
+# From the repository's main at every converge, into an environment of its own:
+# it pins a commit of fpgas.online-poe, the other environments take its main.
+gateway_api_package: "fpgas-online-gw @ git+https://github.com/fpgas-online/fpgas.online-gw.git"
+gateway_api_venv: /opt/fpgas-gw/venv
+
+gateway_api_user: fpgas-gw
+
+# The service's public name, with a certificate of its own. It needs a public
+# DNS record first. Without a name there is no nginx site, and the service
+# is on the loopback address only.
+gateway_api_host: ""
+
+# The addresses (or networks) the web servers call from. With any, nginx
+# refuses every other caller. It says nothing about logins of the gateway that
+# forward a port to the service (README.md). Empty: whoever has a token may call.
+gateway_api_allow_from: []
+
+# Request the certificate. The VM test has no public DNS, so it follows
+# site_certbot (false there).
+gateway_api_certbot: "{{ site_certbot | default(true) }}"
+
+# Sending files to boards: the private ssh key (from the vault) that the
+# boards' user `pi` accepts. Empty: the service takes no files.
+gateway_api_upload_key: ""
+# The largest file, in bytes. The same as the web site's own limit for an
+# upload (site_upload_max_body_size in roles/site).
+gateway_api_upload_max_bytes: 67108864

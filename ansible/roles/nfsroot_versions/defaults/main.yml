@@ -1,0 +1,43 @@
+---
+# Versions of the Pi NFS root: one directory per version, and `current`
+# naming the one the boards boot
+# (docs/superpowers/specs/2026-10-02-nfsroot-versions-design.md).
+# The shared inventory variables (nfsroot_versioned, nfsroot_base_dir,
+# nfsroot_served_dir, nfsroot_legacy_dir) are in group_vars/all/srv.yml.
+
+# The layout step fails when the base has less free than this, in GB: two
+# full trees (a deploy holds work/<id> and work/<id>.version at once) plus
+# headroom. podman's image store is not counted.
+nfsroot_versions_min_free_gb: 12
+
+# The entry in versions/ that names the in-place tree a site had before it
+# turned the layout on (nfsroot_legacy_dir), so that nfsroot-generation can
+# publish to it and roll back to it.
+nfsroot_versions_legacy_name: legacy-bookworm
+
+# The owner of the layout's directories. The tests, which never escalate, set
+# it to their own uid.
+nfsroot_versions_root_uid: 0
+
+# The owner of the pi user's files that keys.yml writes (home/pi/.ssh), and
+# the groups of both. The tests set all four to their own uid and gid.
+nfsroot_versions_pi_uid: 1000
+nfsroot_versions_root_gid: 0
+nfsroot_versions_pi_gid: 1000
+
+# false: deploy.yml builds the version and stops before publishing it,
+# leaving an orphan on purpose (the VM test's second version).
+nfsroot_versions_publish: true
+
+# The command that publishes: fpgas-online/nfsroot-watchdog's
+# nfsroot-generation, which roles/nfsroot_generation installs on the
+# gateway's PATH. nfsroot_generation_cmd, when the inventory or -e sets it
+# (the tests point it at a checkout), is used here too; that role's own
+# default is not visible from this role, hence the same default here.
+nfsroot_versions_generation_cmd: "{{ nfsroot_generation_cmd | default('nfsroot-generation') }}"
+
+# A publish that died part-way is repaired by running it again (the spec's
+# C7): this many more tries, this many seconds apart. The tests set the delay
+# to 0.
+nfsroot_versions_publish_retries: 2
+nfsroot_versions_publish_delay: 5

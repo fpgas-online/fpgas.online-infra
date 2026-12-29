@@ -41,9 +41,15 @@ journal and the kernel log.
 - **See what a board plans**: `nfsroot-watchdog status`.
 - **Pin the whole fleet**: on the gateway,
   `touch {{ nfs_root }}/root/etc/nfsroot-watchdog/inhibit`. Remove it to
-  release the fleet.
+  release the fleet. This is the command at every site today. On a site with
+  the versioned NFS root (not switched on anywhere yet;
+  [roles/nfsroot_versions](../nfsroot_versions/README.md)), a touch reaches
+  only the boards on that one version: there it is
+  `nfsroot-generation inhibit /srv/nfs/rpi` instead.
 - **Converge without rebooting anyone**: `-e nfsroot_generation_bump=never`.
-  Boards keep their stale handles until they next reboot for another reason.
+  Boards keep their stale handles until they next reboot for another reason. The [board restart
+  service](../fleet_watchdog/README.md) is not told about such an update. It only reports a board that then refuses
+  its login, and never restarts it. If more than half of the boards refuse, it stops with an error.
 - **Force a fleet reboot**: `-e nfsroot_generation_bump=always`.
 - **Dry run on the boards**: `onpi_nfsroot_watchdog_dry_run: true` (roles/onpi).
 - **Hand edits in the chroot**: wrap them so the boards wait and then pick
@@ -69,11 +75,13 @@ manual PoE cycle (one board at a time, as before). From then on they handle
 themselves. Installing the package (in the CI image build) swaps the root's
 dynamic `busybox` for `busybox-static`.
 
-## Interaction with the fleet watchdog (infra #88, not yet enabled)
+## Interaction with the fleet watchdog
 
-The watchdog PoE-cycles a board that fails its SSH check on two sweeps in a
-row (10 minutes). A stale `authorized_keys` makes that SSH check fail on every
-board at once, well before most boards reach their stagger slot. If both are
-enabled, the watchdog must not count a board as dead while the root's
-generation marker is newer than the board's uptime. Otherwise it will cycle
-the fleet together, which is exactly what the stagger exists to avoid.
+The [`fleet_watchdog`](../fleet_watchdog/README.md) service power-cycles a
+board that fails its ssh check on several sweeps in a row. A stale
+`authorized_keys` makes that check fail on every board at once, well before
+most boards reach their stagger slot. So the service reads the lock and the
+marker in this root: it restarts nothing while the lock is there, nor until
+every board's slot has passed after a new generation (`root_update_hold`, an
+hour). If the stagger or the number of switches grows past that hour, raise
+the two together.

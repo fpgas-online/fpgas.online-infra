@@ -2,11 +2,11 @@
 
 **You operate the fleet and want to know what is installed on every welland Pi, and which page has its
 services, its model differences and its camera.** Every welland Pi boots the same read-only NFS root, the one
-fpgas.online-infra builds ([Netboot and the NFS root](netboot.md)); nothing is installed at boot. ps1's
-blades boot another root, with none of these packages ([The ps1 gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)). CI builds that root, the gateway pulls it, and the
-gateway's `fixpi` role adds only the site layer: the `pi` password, the `authorized_keys` files and the SSH
-host keys ([Updating the NFS root](netboot/update-root.md#how-the-root-is-built), [Accounts and
-logins](https://docs.fpgas.online/en/latest/setup/access.html)).
+fpgas.online-infra builds ([Netboot and the NFS root](netboot.md)); nothing is installed at boot. CI builds that
+root and the gateway pulls it. The gateway's `fixpi` role adds the site layer: the `pi` password, the
+`authorized_keys` files, the SSH host keys and the rest of the site's settings ([What is in the NFS
+root](netboot/root.md), [Accounts and logins](access.md)). ps1's Pis boot another root, which this repository does
+not build ([The ps1 gateway and switch](https://docs.fpgas.online/en/latest/sites/ps1-gateway.html)).
 
 ## The other pages
 
@@ -38,21 +38,20 @@ logins](https://docs.fpgas.online/en/latest/setup/access.html)).
 <a id="camera"></a>
 - [Camera](https://github.com/fpgas-online/fpgas.online-cam/blob/main/docs/camera.md).
 
-- [Where each fact on these pages comes from](pi/sources.md): the files in the infra, setup-pi, cam, tt and test-designs repositories.
-
+<a id="sources"></a>
 
 ## Packages
 
-From fpgas.online-infra main, read 2026-10-07: the roles `fpgas_apt` (the repositories), `onpi` (`tasks/apt.yml`,
-`main.yml`, `fpga_verify.yml`, `litepcie.yml`, `tt.yml`, `stale_root.yml`) and `cam_pi`. They run in the CI
-build of the root, never on a running Pi.
+Three roles install the packages: `fpgas_apt` (the repositories), `onpi` and `cam_pi`. They run in the CI build of
+the root, never on a running Pi.
 
-**The fpgas.online repositories.** `fpgas_apt` adds `https://fpgas.online/apt` (suite `bookworm`; its key is
-refused unless its fingerprint is `878EC72910E22EA0E989EAA9BEB0EC3124E538E4`; the key is dearmoured into
-`/usr/share/keyrings/fpgas-online.gpg` and the source is suite `bookworm`, component `main`), the
+**The fpgas.online repositories.** `fpgas_apt` adds four: `https://apt.fpgas.online` (a flat repository,
+`bookworm/ ./`, its key kept as `/etc/apt/keyrings/apt.gpg`), the
 [fpgas.online-fpga-tools](https://github.com/fpgas-online/fpgas.online-fpga-tools) archive, the rpi-hwid
-archive and the nfsroot-watchdog archive, through the gateway's apt cache where there is one. How the main
-repository is built is on [Packages](https://docs.fpgas.online/en/latest/packages.html).
+archive and the nfsroot-watchdog archive. Each has its own key in `/etc/apt/keyrings/` and its own file in
+`/etc/apt/sources.list.d/`. The build refuses a key whose fingerprint is not the one pinned in
+`roles/fpgas_apt/defaults/main.yml`. How the main repository is built is on
+[Packages](https://docs.fpgas.online/en/latest/packages.html).
 
 | Package | Role, task | What it is |
 | --- | --- | --- |
@@ -63,25 +62,37 @@ repository is built is on [Packages](https://docs.fpgas.online/en/latest/package
 | `fpgas-online-cam` | `cam_pi` | `fpgas-cam.service`, the camera stream ([Camera](https://github.com/fpgas-online/fpgas.online-cam/blob/main/docs/camera.md)). |
 | `nfsroot-watchdog` | `onpi`, `stale_root.yml` | Reboots the Pi on its own after a root update ([Updating the NFS root](netboot/update-root.md)). |
 | `openfpgaloader-fpgasonline-git`, `openocd-fpgasonline-git` | `onpi`, `apt.yml` | openFPGALoader and OpenOCD with the fpgas.online patches: the `rp1pio` cable (JTAG through the Pi 5's and CM5's RP1 PIO), the NeTV2 and Tiny Tapeout FPGA boards, `--flash-info`, and an upstream new enough for `--read-dna`. They replace the retired `openfpgaloader-rp1pio` and `openocd-rp1pio` from mithro/rp1-jtag. |
+| `rpiboot` | `onpi`, `apt.yml` | Raspberry Pi's own tool for USB device boot: from this Pi, it loads a bootloader into a Compute Module or Zero that waits for one on its USB port. |
 | `python3-rpi-hwid` | `onpi`, `apt.yml` | The hardware identity probe the boot check uses (for example to tell a Tiny Tapeout ASIC host from an FPGA one). |
 
 `fpgas-online-setup-pi` also pulls in, through `depends:` in its `nfpm.yaml`, packages that no `onpi` task
-names: `sunxi-tools` (for `sunxi-fel`), `expect` (for the Arty detection script), `zsh` (for the shell skeleton
-it ships), `python3` and `python3-paho-mqtt` (for the fleet agent). Its other two `depends:` entries, `tmux` and
-`vim`, are also installed by `apt.yml`. `expect` reaches a Pi only this way: no task in `onpi` installs it
-(fpgas.online-setup-pi main and fpgas.online-infra main, read 2026-10-07).
+names: `sunxi-tools` (for `sunxi-fel`), `expect` (for the Arty detection script), `zsh` (it starts the shared tmux
+session, below), `python3` and `python3-paho-mqtt` (for the fleet agent), and `procps` (its `ps` finds whether a
+login's window is idle). Its other two `depends:` entries, `tmux` and `vim`, are also installed by `apt.yml`.
 
-The fpgas.online packages and the two JTAG tools are installed `state: latest`: they are rolling releases, and
-a root build takes the newest. The Tiny Tapeout packages are installed on purpose that way, gated on
-`tt_install | default(onpi_tt_boards is defined)`: a site that defines `tt_boards` gets them, and a build with
-none, such as the CI NFS root build, forces them in with `tt_install: true`. The daemon and the demos are
-generic fleet content, and a Pi with no `/dev/ttboard` waits for one. Enabling `fpgas-tt.service` is gated on
-`tt_boards` alone, because a service enabled everywhere would change behaviour on a site without the Tiny
-Tapeout site. The daemon reads no site catalogue: the root carries no `/etc/fpgas-online/tt-boards.yaml`
-(`tt.yml` removes it, and stops if the root's `fpgas-online-tt` is older than 0.0.post64; `onpi/tasks/tt.yml`,
-read 2026-10-07). Which versions a given root holds is read in the root itself, on a gateway fpgas.online-infra deploys.
-`cat /srv/nfs/rpi/bookworm/.image-digest` names the image the served root was extracted from.
-`dpkg-query --admindir=/srv/nfs/rpi/bookworm/root/var/lib/dpkg -W <package>` gives a package's version in that root.
+All of these are rolling releases, and a root build takes the newest of each. Most are installed `state: latest`.
+`fpgas-online-setup-pi` and `fpgas-online-cam` are `state: present`, and the roles' `apt` upgrade brings them up to
+date.
+
+The Tiny Tapeout packages are in every root: the CI build sets `tt_install: true`. `fpgas-tt.service` is enabled
+only where the site defines `tt_boards`. The daemon reads no site catalogue, so the root carries no
+`/etc/fpgas-online/tt-boards.yaml`. Where the site defines `tt_boards`, the gateway removes that file from the served
+root (`roles/fixpi/tasks/tt-site.yml`). It first stops the run if the root's `fpgas-online-tt` is older than
+0.0.post64, which still reads it.
+
+To see what the served root holds, run these on the gateway:
+
+```console
+$ # the image the root was extracted from
+$ cat /srv/nfs/rpi/bookworm/.image-digest
+$ # a package's version in that root
+$ dpkg-query --admindir=/srv/nfs/rpi/bookworm/root/var/lib/dpkg -W fpgas-online-tt
+```
+
+`/etc/fpgas-online/nfsroot-build.json` in the root names the build it came from: when that build packed the root,
+the commit it ran on and the dated tag it pushed. A build whose inputs did not change pushes no new root. It pushes only new
+tags on the last one, so the file can name an older tag than the one that was pulled. A root from an image built
+before the file was added has none. Every Pi sends it with its registration.
 
 **From Debian** (`onpi`, `tasks/apt.yml`, and `cam_pi`):
 
@@ -93,20 +104,41 @@ read 2026-10-07). Which versions a given root holds is read in the root itself, 
 | `fxload`, `openwince-jtag`, `uhubctl`, `i2c-tools` | USB firmware loading, older JTAG tools, USB hub port control, I²C (the identity probe uses it). |
 | `tio`, `minicom`, `picocom`, `screen`, `tmux`, `vim`, `git`, `tree`, `ack`, `rsync`, `sshfs` | Serial terminals and a shell to work in. |
 | `nmap`, `tcpdump` | Network diagnosis. |
-| `ssh-import-id`, `software-properties-common` | Installed by `apt.yml`; the Pis' keys are written by the gateway instead ([Accounts and logins](https://docs.fpgas.online/en/latest/setup/access.html)). |
+| `rfkill`, `iw`, `wpasupplicant` | The radios' tools, for a Pi on [the setup port](pi/setup-port.md), where the radios are left on. |
+| `networkd-dispatcher` | Runs the fleet's script at each change of the network's state (`onpi`, `networkd.yml`). |
+| `ssh-import-id` | Nothing on the Pi uses it. The gateway writes the Pis' keys instead ([Accounts and logins](access.md)). |
 | `python3-full`, `python3-venv`, `python3-pip`, `python3-dev`, `pipx`, `python3-serial`, `python3-rpi.gpio`, `python3-numpy`, `python3-tqdm` | Python and the libraries the test scripts use. |
-| `build-essential`, `dkms`, `libfreetype6-dev`, `libjpeg-dev` | So a `pip install` with a C extension builds on the Pi. |
-| `jq`, `lm-sensors`, `gstreamer1.0-tools`, the GStreamer plugin sets `base`, `good`, `bad`, `ugly` and `base-apps`, `gstreamer1.0-libcamera`, `rpicam-apps-lite` | The camera pipeline (`cam_pi`). `jq` is there because the publisher script reads the Pi's default route with `ip -json route` ([`gst-libcam.sh`](https://github.com/fpgas-online/fpgas.online-cam/blob/main/gst-libcam.sh) line 72, read 2026-10-07). |
+| `build-essential`, `dkms`, `libfreetype6-dev`, `libjpeg-dev` | Probably so a `pip install` with a C extension builds on the Pi: no record of ours says why they were added (a5eef7b, "apt install more things on the pi"). |
+| `jq`, `lm-sensors`, `gstreamer1.0-tools`, the GStreamer plugin sets `base`, `good`, `bad`, `ugly` and `base-apps`, `gstreamer1.0-libcamera`, `rpicam-apps-lite` | The camera pipeline (`cam_pi`). `jq` is there because the publisher script, [`gst-libcam.sh`](https://github.com/fpgas-online/fpgas.online-cam/blob/main/gst-libcam.sh), reads the Pi's default route with `ip -json route`. |
 
-`vim-tiny` is removed first: `dpkg-divert` refuses to rename its help file over the full `vim`'s. The
-role's comment quotes the error from an earlier root, naming `/usr/share/vim/vim82/doc/help.txt.vim-tiny`
-(`ansible/roles/onpi/tasks/apt.yml`); the path on the current root was not re-checked.
-`mpremote` and `uv` are installed with `pipx` into `/opt/pipx`, with their commands in `/usr/local/bin`: the
-tasks pin `PIPX_HOME` and `PIPX_BIN_DIR`, because a bare `pipx install` puts the environments wherever the
-calling environment points and the commands on no user's `PATH`, and an earlier root built on the gateway and
-the CI-built one disagreed (the same file's comment, read 2026-10-07; fpgas.online-infra issue #34).
+`vim-tiny` is removed first: `dpkg-divert` refuses to rename its help file over the full `vim`'s.
+`packagekit`, `packagekit-tools` and `software-properties-common` are purged after the install. PackageKit's apt
+hook starts its daemon after every `apt-get update`, and on a busy board it prints `Error: Timeout was reached`
+([issue 411](https://github.com/fpgas-online/fpgas.online-infra/issues/411)). `software-properties-common` depends on
+PackageKit, and nothing on the Pi uses either. The image build stops if the purge would take anything else with them.
+`mpremote` and `uv` are installed with `pipx` into `/opt/pipx`, with their commands in `/usr/local/bin`. The tasks
+pin `PIPX_HOME` and `PIPX_BIN_DIR`, because a bare `pipx install` puts the commands on no user's `PATH`.
 
-## Sources
+## What a login gets
 
-fpgas.online-infra main, read 2026-10-07: the roles `fpgas_apt`, `onpi` and `cam_pi`, as named in each row. The
-file behind every other fact on the Pi pages is listed on [Where each fact on these pages comes from](pi/sources.md).
+Everybody who logs in to a Pi on a terminal, over ssh or in the board page's web terminal, joins the same tmux
+session, `default`. Each login opens a window of its own.
+
+- **Everybody on the board can see and type in every window**, also after you have left. Never type or show a
+  password or a token there.
+- To go to the next window, press Ctrl-b, then n. Ctrl-b, then w, lists them all.
+- To leave, press Ctrl-b, then d, or close the terminal. If nothing runs in your window, it closes. A program you
+  leave running keeps its window, for everybody. Once it has ended, the window closes the next time somebody leaves
+  or logs in.
+- `exit` closes your window only. You then see another window, which can be somebody else's. Ctrl-b, then c,
+  opens a new one.
+
+| How | What you get |
+| --- | --- |
+| `ssh pi@<board>`, the web terminal | A window in the shared session, with bash |
+| `ssh pi@<board>` from a terminal the Pi does not know, such as kitty | A message, and bash outside the session. `TERM=xterm-256color ssh pi@<board>` joins it. |
+| `ssh pi@<board> <command>`, `ssh pi@<board> < script`, `scp`, `sftp` | bash, outside the session |
+
+The files that do this are `.bash_profile`, `.zprofile`, `.zshrc` and `.tmux.conf`. `fpgas-online-setup-pi` puts them
+in `/etc/skel`, and `onpi` (`shell.yml`) copies them to `/home/pi`. Change them in
+[fpgas.online-setup-pi](https://github.com/fpgas-online/fpgas.online-setup-pi/tree/main/onpi/tmux), not on a Pi.

@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import nfsroot_inputs
@@ -43,6 +44,7 @@ import nfsroot_inputs
 DIST = "bookworm"
 NFSROOT = f"/srv/nfs/rpi/{DIST}"
 IMAGE = "ghcr.io/fpgas-online/nfsroot"
+BUILD_FILE = "root/etc/fpgas-online/nfsroot-build.json"
 
 
 def run(cmd, **kwargs):
@@ -310,8 +312,29 @@ def push_tree(tags_: list[str], labels: dict[str, str], heading: str) -> list[st
     return pushed
 
 
+def write_build_file(dated: str) -> None:
+    """Name this build inside the root: {"built", "commit", "image"}, the last its dated tag.
+
+    Every Pi sends the file with its registration (fpgas.online-setup-pi,
+    fleet-scripts/collect.py), so the site can say which image a board
+    booted. A warm build starts from an image that holds its own file:
+    always replaced. --reuse builds nothing, so the tags it adds lead to a
+    root that names the build that made it. The image's digest cannot be in it, since the file is
+    part of what the digest covers; the gateway has it in .image-digest.
+    """
+    image = dated.rpartition(":")[2]
+    record = {"built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "commit": image.rpartition("-")[2], "image": image}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=os.environ.get("RUNNER_TEMP")) as f:
+        f.write(json.dumps(record) + "\n")
+        f.flush()
+        # -D: /etc/fpgas-online is otherwise made by the site layer, after the build
+        run(["sudo", "install", "-D", "-m", "0644", f.name, f"{NFSROOT}/{BUILD_FILE}"])
+
+
 def build() -> int:
     dated, inputs, others = tags()
+    write_build_file(dated)
     # The base-key label says which RasPiOS release the image descends from
     # (nfsroot_warm.py converges only an image with this checkout's base
     # key). inputs-<key> goes last: a later run that finds it (and reuses

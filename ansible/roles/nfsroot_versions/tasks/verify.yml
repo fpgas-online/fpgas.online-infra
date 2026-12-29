@@ -1,0 +1,145 @@
+---
+# verify-server.yml on a versioned site (the spec's "Verification"). Read-only.
+# One `nfsroot-generation list` gives every entry of versions/ with its marker,
+# version file, update lock and whether it is current; the boot files and the
+# build area are read here. The checks that read `nfs_root` (which is
+# `current` here) stay where they are in verify-server.yml.
+
+- name: List the versions
+  ansible.builtin.command:
+    argv: ["{{ nfsroot_versions_generation_cmd }}", list, "{{ nfsroot_base_dir }}"]
+  changed_when: false
+  check_mode: false
+  register: __nfsroot_versions_list
+
+- name: Read the list
+  ansible.builtin.set_fact:
+    __nfsroot_versions_listed: "{{ __nfsroot_versions_list.stdout | from_json }}"
+
+- name: Look at what current names
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/current/{{ item }}"
+  loop: [boot, root]
+  register: __nfsroot_versions_current_dirs
+
+- name: Assert current names a version with boot/ and root/
+  ansible.builtin.assert:
+    that:
+      - __nfsroot_versions_listed.current is not none
+      - __nfsroot_versions_current_dirs.results | map(attribute='stat.isdir', default=false) | select | list | length == 2
+    fail_msg: >-
+      {{ nfsroot_base_dir }}/current does not name an entry of versions/ with boot/ and
+      root/ (nfsroot-generation list says current is
+      {{ __nfsroot_versions_listed.current | default('none', true) }}): a board that
+      boots now gets no root, or the empty tree.
+    quiet: true
+
+# Each published entry holds the same marker, naming the current version
+# (only the third field: the epochs may differ, `uninhibit` restamps), and its
+# own name in its version file. A board reboots when its marker names another
+# version, so one that names an old version strands the boards on that entry.
+- name: Assert every published version names the current one and itself
+  ansible.builtin.assert:
+    that: __nfsroot_versions_wrong | length == 0
+    fail_msg: >-
+      Published versions whose marker does not name {{ __nfsroot_versions_listed.current }}
+      or whose version file is not their own name:
+      {{ __nfsroot_versions_wrong | join('; ') }}. Run
+      `nfsroot-generation publish {{ nfsroot_base_dir }} {{ __nfsroot_versions_listed.current }}`
+      again to finish a publish that stopped.
+    quiet: true
+  vars:
+    __nfsroot_versions_wrong: >-
+      {%- set wrong = [] -%}
+      {%- for v in __nfsroot_versions_listed.versions if v.published -%}
+      {%-   set named = (v.marker | default('', true)).split() -%}
+      {%-   if named | length < 3 or named[2] != __nfsroot_versions_listed.current or v.version != v.name -%}
+      {%-     set _ = wrong.append(v.name ~ ' (marker "' ~ v.marker ~ '", version file "' ~ v.version ~ '")') -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ wrong }}
+
+# An unpublished entry (an orphan) is listed, not failed: the VM test's second
+# version is one on purpose, and a deploy run with nfsroot_versions_publish
+# false leaves one. No board can boot it.
+- name: List the versions that were never published
+  ansible.builtin.debug:
+    msg: >-
+      Never published (no board boots them; publish or delete by hand):
+      {{ __nfsroot_versions_listed.versions | rejectattr('published') | map(attribute='name') | join(', ') }}
+  when: __nfsroot_versions_listed.versions | rejectattr('published') | list | length > 0
+
+# The single-root update lock (nfsroot_generation's begin/end) in any entry:
+# boards on that entry never reboot while it is there, and `publish` refuses.
+- name: Assert no version holds an update lock
+  ansible.builtin.assert:
+    that: __nfsroot_versions_locked | length == 0
+    fail_msg: >-
+      {{ __nfsroot_versions_locked | join(', ') }} hold etc/nfsroot-watchdog/update.lock:
+      a begin/end update ran there, or died. Boards on them never reboot, and
+      publish refuses until it is gone.
+    quiet: true
+  vars:
+    __nfsroot_versions_locked: "{{ __nfsroot_versions_listed.versions | selectattr('locked') | map(attribute='name') | list }}"
+
+# Each version's boot files name its own root, never current (check.yml
+# refuses to store one that does not; this finds one changed afterwards). A
+# symlinked entry (the in-place tree) is not a version directory.
+- name: Read every version's boot files
+  ansible.builtin.slurp:
+    path: "{{ nfsroot_base_dir }}/versions/{{ item.0.name }}/{{ item.1 }}"
+  loop: >-
+    {{ __nfsroot_versions_listed.versions | selectattr('link', 'none')
+       | product(['boot/cmdline.txt', 'boot/cmdline-pi5.txt']
+                 + (['boot-setup/cmdline.txt', 'boot-setup/cmdline-pi5.txt'] if setup_port is defined else []))
+       | list }}
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1 }}"
+  register: __nfsroot_versions_cmdlines
+
+- name: Assert every version's boot files name its own root
+  ansible.builtin.assert:
+    that: __nfsroot_versions_wrong | length == 0
+    fail_msg: >-
+      {{ __nfsroot_versions_wrong | join(', ') }} do not name their own version's root
+      ({{ nfsroot_base_dir }}/versions/<name>/root), or name {{ nfsroot_base_dir }}/current.
+    quiet: true
+  vars:
+    __nfsroot_versions_wrong: >-
+      {%- set wrong = [] -%}
+      {%- for r in __nfsroot_versions_cmdlines.results -%}
+      {%-   set text = r.content | b64decode -%}
+      {%-   if (nfsroot_base_dir ~ '/versions/' ~ r.item.0.name ~ '/root') not in text
+              or (nfsroot_base_dir ~ '/current') in text -%}
+      {%-     set _ = wrong.append(r.item.0.name ~ '/' ~ r.item.1) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ wrong }}
+
+# After a finished deploy the build area is empty and unlocked: a tree left in
+# work/ or a work.lock is a deploy that died (deploy.yml's always: removes the
+# lock unless the host went away).
+- name: Look in the build area
+  ansible.builtin.find:
+    paths: "{{ nfsroot_base_dir }}/work"
+    file_type: any
+    hidden: true
+  register: __nfsroot_versions_work
+
+- name: Look for the build lock
+  ansible.builtin.stat:
+    path: "{{ nfsroot_base_dir }}/work.lock"
+    follow: false
+    get_checksum: false
+  register: __nfsroot_versions_work_lock
+
+- name: Assert the build area is empty and unlocked
+  ansible.builtin.assert:
+    that:
+      - __nfsroot_versions_work.matched == 0
+      - not __nfsroot_versions_work_lock.stat.exists
+    fail_msg: >-
+      {{ nfsroot_base_dir }}/work holds {{ __nfsroot_versions_work.files | map(attribute='path') | join(', ') or 'nothing' }}
+      and work.lock {{ 'exists' if __nfsroot_versions_work_lock.stat.exists else 'is gone' }}:
+      a deploy died. Once no site.yml runs, remove both by hand.
+    quiet: true

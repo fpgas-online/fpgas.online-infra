@@ -1,0 +1,103 @@
+---
+# Installs the service's nginx site and lets nginx judge the whole of its
+# configuration, also when nothing changed. If nginx refuses, the site from
+# before comes back, or none if nginx takes its configuration only without it:
+# nginx must be able to start again, for the gateway's other web sites. A fault
+# in another file takes nothing of the service's away. Wants __gateway_api_cert.
+- name: Take the record of what nginx has loaded
+  ansible.builtin.include_tasks: take-record.yml
+  vars:
+    __gateway_api_record: /etc/fpgas-online/gw-nginx-loaded
+
+- name: Look for the service's nginx site from before
+  ansible.builtin.stat:
+    path: /etc/nginx/sites-enabled/fpgas-gw.conf
+  register: __gateway_api_site_before
+
+- name: Keep the service's nginx site from before
+  ansible.builtin.slurp:
+    src: /etc/nginx/sites-enabled/fpgas-gw.conf
+  register: __gateway_api_site_kept
+  when: __gateway_api_site_before.stat.exists
+
+- name: Install the service's nginx site, if nginx takes it
+  block:
+    - name: Install the service's nginx site
+      ansible.builtin.template:
+        src: nginx-fpgas-gw.conf.j2
+        dest: /etc/nginx/sites-enabled/fpgas-gw.conf
+        mode: "0644"
+
+    - name: Let nginx judge its configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      register: __gateway_api_judged
+  rescue:
+    - name: Take the service's nginx site out
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/fpgas-gw.conf
+        state: absent
+
+    - name: Let nginx judge its configuration without the service's site
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      failed_when: false
+      register: __gateway_api_judged_without
+
+    - name: Put the service's nginx site from before back
+      ansible.builtin.copy:
+        content: "{{ __gateway_api_site_kept.content | b64decode }}"
+        dest: /etc/nginx/sites-enabled/fpgas-gw.conf
+        mode: "0644"
+      when: __gateway_api_site_before.stat.exists
+
+    - name: Stop, because the fault is in another file
+      ansible.builtin.fail:
+        msg: >-
+          nginx refuses its configuration also without the service's site, so the fault is in another file.
+          The service's site is as it was before this converge. nginx says: {{ __gateway_api_judged_without.stderr }}
+      when: __gateway_api_judged_without.rc != 0
+
+    - name: Let nginx judge its configuration with the site from before
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      failed_when: false
+      register: __gateway_api_judged_before
+      when: __gateway_api_site_before.stat.exists
+
+    - name: Take the site from before out too, if nginx refuses that one as well
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/fpgas-gw.conf
+        state: absent
+      when: __gateway_api_site_before.stat.exists and __gateway_api_judged_before.rc != 0
+
+    - name: Stop, because nginx refuses the service's new site
+      ansible.builtin.fail:
+        msg: >-
+          nginx refuses its configuration with the service's new site, so that is not installed:
+          {{ __gateway_api_judged.stderr | default('the site could not be written') }}
+
+# As on.yml does it for the service: what nginx was last reloaded with is
+# written down after the reload, so one that did not happen is made up for.
+- name: Read the checksum of the service's nginx site
+  ansible.builtin.stat:
+    path: /etc/nginx/sites-enabled/fpgas-gw.conf
+    checksum_algorithm: sha256
+  register: __gateway_api_site
+
+- name: Reload nginx with the service's site
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+  when:
+    - not ansible_check_mode
+    - >-
+      (__gateway_api_loaded_before.content | default('') | b64decode | trim)
+      != (lookup('ansible.builtin.template', 'gw-nginx-loaded.j2') | trim)
+
+- name: Write down what nginx has loaded
+  ansible.builtin.template:
+    src: gw-nginx-loaded.j2
+    dest: /etc/fpgas-online/gw-nginx-loaded
+    mode: "0644"
+  changed_when: false

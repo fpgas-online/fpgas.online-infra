@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# The Pi NFS root's ssh host key, for every board port's address.
+{% for entry in switches | port_vlan_map(pib_network, pib_network6_base) %}
+{{ entry.ip4 }} {{ (__fleet_watchdog_host_key.content | b64decode).split()[:2] | join(' ') }}
+{% endfor %}

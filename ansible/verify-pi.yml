@@ -69,6 +69,31 @@
     verify_pi_server: >-
       {{ verify_pi_via if (verify_pi_via | default('') | length) > 0
          else ((groups['nbp'] | default([]))[0] if (groups['nbp'] | default([]) | length) == 1 else '') }}
+    # When systemd-networkd last acquired the uplink's lease this boot, from
+    # its journal (journalctl -b -u systemd-networkd -o json): the last
+    # "DHCPv4 address ... acquired from" line's monotonic time, which the
+    # clock's jump at the first NTP sync does not move, as a wall-clock epoch.
+    # A Pi's journal is size-limited, so on a Pi up long enough that line is
+    # gone (#391): then there is no time, and a reason that says what the
+    # journal still holds, never a 0 that a later check reads as a time. A
+    # time before this boot or after now is refused the same way. No `{{`/`{%`
+    # in here: it is templated.
+    verify_pi_networkd_acquired: |
+      def networkd_acquired(lines, uptime, now):
+          entries = [json.loads(l) for l in lines if l.strip()]
+          last = next((e for e in reversed(entries)
+                       if "DHCPv4 address" in e.get("MESSAGE", "") and "acquired from" in e.get("MESSAGE", "")), None)
+          if last is None:
+              held = ("; the earliest is from " + str(int(min(int(e["__MONOTONIC_TIMESTAMP"]) for e in entries) / 1e6))
+                      + " s after boot" if entries else "")
+              return {"epoch": None, "reason": "no \"DHCPv4 address ... acquired from\" line among the "
+                      + str(len(entries)) + " networkd journal lines of this boot" + held
+                      + " (a size-limited journal loses old lines on a Pi up long enough)"}
+          epoch = int(now - uptime + int(last["__MONOTONIC_TIMESTAMP"]) / 1e6)
+          if not now - uptime - 1 <= epoch <= now + 1:
+              return {"epoch": None, "reason": "networkd's last acquisition reads as " + str(epoch)
+                      + ", outside this boot (" + str(int(now - uptime)) + " to " + str(int(now)) + ")"}
+          return {"epoch": epoch, "reason": ""}
     # The camera fpgas-cam would use, found the way it finds one
     # (find_camera() in fpgas.online-cam's gst-libcam.sh): a CSI sensor the
     # kernel bound (a v4l-subdev named "<driver> <i2c bus>-<addr>", e.g.
@@ -110,6 +135,24 @@
           except (OSError, subprocess.TimeoutExpired) as e:
               return {"error": str(e)}
           return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+      # fpgas-cam-lens (fpgas.online-cam, from 0.0.post137) unbinds the CSI
+      # receiver and the sensor while it applies the lens overlay. Its notes,
+      # which tell an unbound camera from an absent one (#485): lens-stuck,
+      # written when a tool of its own is stuck in the kernel and the drivers
+      # stay unbound until a reboot; lens-unbound.json, what it has unbound and
+      # not yet bound again. Their text, "" when there is no file (a root
+      # without that cam has neither).
+      def lens_state(run_dir="/run/fpgas-cam"):
+          state = {}
+          for key, name in (("stuck", "lens-stuck"), ("unbound", "lens-unbound.json")):
+              try:
+                  with open(run_dir + "/" + name, errors="replace") as f:
+                      state[key] = f.read().strip()[:400] or "(empty)"
+              except FileNotFoundError:
+                  state[key] = ""
+              except OSError as e:
+                  state[key] = "(unreadable: " + str(e) + ")"
+          return state
     # This boot's run of fpgas-verify, as the FPGA checks below poll it: the
     # unit's state (systemctl show, with TZ=UTC and LC_ALL=C so its wall-clock
     # timestamps parse), any job still queued for it, and then -- read after those, so
@@ -255,6 +298,7 @@
         verify_pi_collector: |
           import base64, configparser, json, os, subprocess, time
           {{ verify_pi_camera_probe }}
+          {{ verify_pi_networkd_acquired }}
           def run(*argv, timeout=60):
               try:
                   r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
@@ -326,12 +370,10 @@
               if acquired["rc"] != 0:  # the read itself failed (sudo, journald): say so, not "networkd never took it"
                   raise SystemExit("reading networkd's journal failed (rc " + str(acquired["rc"]) + "): "
                                    + acquired["stderr"][:400])
-              last = next((json.loads(l) for l in reversed(acquired["stdout_lines"])
-                            if "DHCPv4 address" in l and "acquired from" in l), None)
               with open("/proc/uptime") as f:
                   uptime = float(f.read().split()[0])
-              acquired_epoch = (int(time.time() - uptime + int(last["__MONOTONIC_TIMESTAMP"]) / 1e6)
-                                if last else 0)
+              now_s = time.time()  # not `now`: that name holds the carrier counters below
+              acquisition = networkd_acquired(acquired["stdout_lines"], uptime, now_s)
               ifindex = (read("/sys/class/net/" + uplink + "/ifindex") or b"").decode().strip() if uplink else ""
               lease_path = "/run/systemd/netif/leases/" + ifindex
               lease = {}
@@ -352,7 +394,9 @@
                   "initramfs_records": sorted(f for f in os.listdir("/run") if f.startswith("net-") and f.endswith(".conf")),
                   "carrier_before_networkd": before,
                   "carrier_now": now,
-                  "acquired_epoch": acquired_epoch,
+                  "acquired_epoch": acquisition["epoch"],
+                  "acquired_reason": acquisition["reason"],
+                  "now_epoch": int(now_s),
                   "units": run("systemctl", "is-active", "systemd-networkd.service", "fpgas-uplink-network.service",
                                "networkd-dispatcher.service"),
                   "packages": run("dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n",
@@ -423,6 +467,7 @@
               "overlayroot": run("dpkg", "-l", "overlayroot"),
               "lldpd": run("dpkg", "-l", "lldpd"),
               "lldpd_active": run("systemctl", "is-active", "lldpd"),
+              "lldp_interfaces": run("sudo", "-n", "lldpcli", "-f", "json0", "show", "interfaces"),
               "watchdog_active": run("systemctl", "is-active", "nfsroot-watchdog-arm.service",
                                      "nfsroot-watchdog.timer"),
               "fpgatools": run("dpkg-query", "-W", "-f=${Package} ${Status}\n",
@@ -432,7 +477,7 @@
               "cables": run("openFPGALoader", "--list-cables"),
               "rp1jtag_list": exists("/etc/apt/sources.list.d/rp1-jtag.list"),
               "cam": run("systemctl", "is-enabled", "fpgas-cam"),
-              "camera": dict(camera(), unit=cam_unit()),
+              "camera": dict(camera(), unit=cam_unit(), lens=lens_state()),
               "tt": run("systemctl", "is-enabled", "fpgas-tt"),
               "tt_demos": exists("/usr/share/fpgas-tt/demos/index.json"),
               "fpga_verify_enabled": run("systemctl", "is-enabled", "fpgas-verify.service"),
@@ -461,6 +506,13 @@
               "identity": {"rc": 0, "stdout_lines": [serial, boot_id, fleet_agent["stdout"]]},
               "facts": {"hostname": uname.nodename.split(".")[0], "kernel": uname.release,
                         "architecture": uname.machine},
+              # The running kernel's modules are in the root it booted (a version
+              # built for another kernel would load none).
+              "kernel_modules": exists("/lib/modules/" + uname.release),
+              # The version file of the root this board booted: the NFS lower
+              # layer, the path `nfsroot-watchdog status` must print (asserted
+              # below). Present only on a versioned site's root.
+              "nfsroot_version_file": exists("/media/root-ro/etc/nfsroot-watchdog/version"),
           }))
 
     - name: Results of the collected checks
@@ -476,6 +528,7 @@
         verify_pi_overlayroot: "{{ verify_pi_state.overlayroot }}"
         verify_pi_lldpd: "{{ verify_pi_state.lldpd }}"
         verify_pi_lldpd_active: "{{ verify_pi_state.lldpd_active }}"
+        verify_pi_lldp_interfaces: "{{ verify_pi_state.lldp_interfaces }}"
         verify_pi_watchdog_active: "{{ verify_pi_state.watchdog_active }}"
         verify_pi_fpgatools: "{{ verify_pi_state.fpgatools }}"
         verify_pi_rpi_hwid_pkgs: "{{ verify_pi_state.rpi_hwid_pkgs }}"
@@ -506,8 +559,18 @@
         ansible_hostname: "{{ verify_pi_state.facts.hostname }}"
         ansible_kernel: "{{ verify_pi_state.facts.kernel }}"
         ansible_architecture: "{{ verify_pi_state.facts.architecture }}"
+        verify_pi_kernel_modules: "{{ verify_pi_state.kernel_modules }}"
+        verify_pi_nfsroot_version_file: "{{ verify_pi_state.nfsroot_version_file }}"
       vars:
         verify_pi_state: "{{ verify_pi_collected.stdout | from_json }}"
+
+    - name: Assert the running kernel's modules are in the root
+      ansible.builtin.assert:
+        that: verify_pi_kernel_modules.stat.exists
+        fail_msg: >-
+          {{ ansible_hostname }} runs kernel {{ ansible_kernel }}, but the root it
+          booted has no /lib/modules/{{ ansible_kernel }}: no module loads (a root
+          built for another kernel, or the boot files of another version).
 
     # The root's time zone is UTC, as the gateway's (#288): Raspberry Pi
     # OS's Europe/London put the boards an hour ahead of the gateway in summer.
@@ -657,6 +720,17 @@
       vars:
         verify_pi_gateway: "{{ hostvars[verify_pi_server].eth_local_address | default('10.21.0.1') }}"
 
+    # The renewal check below needs that time. Without it the gateway's
+    # journal would be read from the epoch's start, the whole of it, 24 times
+    # per Pi (#391): fail here instead, saying what the Pi's journal holds.
+    - name: Assert networkd's journal on the Pi says when it took the lease
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network.acquired_epoch is not none
+        fail_msg: >-
+          {{ ansible_hostname }}: the renewal check cannot run: read with journalctl -b -u systemd-networkd
+          on the Pi, {{ verify_pi_network.acquired_reason }}.
+
     # The gateway's half of the heartbeat: dnsmasq logs (log-dhcp) a DHCPACK
     # at every renewal. A renewal is an ACK for this board's address and MAC
     # at least 30 s after networkd last acquired the lease this boot: the
@@ -665,13 +739,20 @@
     # renewal is still due, so the check waits for it (the retries cover T1 on
     # the 5 minute lease). Compared on the gateway's clock; the Pi's is synced
     # to it (the timesyncd check above).
+    # The read starts no earlier than one lease lifetime (and a minute for
+    # the two clocks) before the Pi's now: a Pi that renews has an ACK in
+    # that window, since networkd rewrites the lease file at every ACK and
+    # the lease check above wants that file younger than one lifetime. Even
+    # a good acquisition time from days ago then reads minutes of log, not
+    # days (#391). Each read is limited too.
     - name: Wait for the gateway to acknowledge a renewal by this Pi
       ansible.builtin.command:
-        argv: [journalctl, -u, dnsmasq, --no-pager, -o, cat,
-               "--since=@{{ verify_pi_network.acquired_epoch | int + 30 }}"]
+        argv: [journalctl, -u, dnsmasq, --no-pager, -o, cat, "--since=@{{ verify_pi_ack_since }}"]
       delegate_to: "{{ verify_pi_server }}"
       become: true
       changed_when: false
+      timeout: 60
+      when: verify_pi_network.acquired_epoch is not none
       register: verify_pi_dhcpacks
       until: >-
         verify_pi_dhcpacks.stdout_lines
@@ -680,22 +761,24 @@
       retries: 24
       delay: 10
       failed_when: false
+      vars:
+        verify_pi_ack_since: >-
+          {{ [verify_pi_network.acquired_epoch | int + 30,
+              verify_pi_network.now_epoch | int - (verify_pi_network.lease.lifetime_s | default(0) | int) - 60] | max }}
 
     - name: Assert the gateway acknowledged a renewal by this Pi
       ansible.builtin.assert:
         that:
-          - verify_pi_network.acquired_epoch | int > 0
           - verify_pi_dhcpacks.rc == 0
           - >-
             verify_pi_dhcpacks.stdout_lines
             | select('search', 'DHCPACK\\(\\S+\\) ' ~ (verify_pi_expected_ip | regex_escape) ~ ' ' ~ verify_pi_network.mac ~ '( |$)')
             | list | length > 0
         fail_msg: >-
-          {% if verify_pi_network.acquired_epoch | int == 0 %}networkd's journal on the Pi has no "DHCPv4 address ...
-          acquired from" this boot: networkd never took the lease.{% else %}No DHCPACK for {{ verify_pi_expected_ip }}
-          {{ verify_pi_network.mac }} in {{ verify_pi_server }}'s dnsmasq journal after networkd's acquisition
-          ({{ verify_pi_network.acquired_epoch }} + 30 s), waited 4 min: the Pi is not renewing. Its DHCP lines:
-          {{ verify_pi_dhcpacks.stdout_lines | select('search', verify_pi_network.mac) | list }}{% endif %}
+          No DHCPACK for {{ verify_pi_expected_ip }} {{ verify_pi_network.mac }} in {{ verify_pi_server }}'s
+          dnsmasq journal (rc {{ verify_pi_dhcpacks.rc }}) after networkd's acquisition
+          ({{ verify_pi_network.acquired_epoch }} + 30 s) and within one lease lifetime, waited 4 min: the Pi
+          is not renewing. Its DHCP lines: {{ verify_pi_dhcpacks.stdout_lines | select('search', verify_pi_network.mac) | list }}
 
     # IPv6 (decided 2026-10-07, PR #251): systemd-networkd gives the
     # board's interface (whatever its name) the port's address, <pib_network6_base><switch, two digits>::<port>, and a
@@ -787,6 +870,29 @@
           terminal's password login fails. fixpi/userconf.yml writes it
           into the NFS root on the gateway.
 
+    # onpi/shell.yml. Only the files: a login to try it would open a window on a board somebody may be using.
+    # The VM test logs in for real (tests/vm/shared_session.py).
+    - name: Compare the pi user's session files with the package's
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - >-
+            getent passwd pi; getent passwd pi | grep -q ':/bin/bash$' || exit 1;
+            for f in .bash_profile .zprofile .zshrc .tmux.conf; do sudo -n cmp "/etc/skel/$f" "/home/pi/$f" || exit 1; done
+      changed_when: false
+      failed_when: false
+      check_mode: false  # read-only
+      register: verify_pi_shared_session
+
+    - name: Assert the pi user's interactive logins join the shared tmux session
+      ansible.builtin.assert:
+        that: verify_pi_shared_session.rc == 0
+        fail_msg: >-
+          pi's login shell is not bash, or a file that makes a login join the shared tmux session differs from
+          the one in /etc/skel. If somebody changed it on this Pi, a restart brings it back.
+          {{ verify_pi_shared_session.stdout }} {{ verify_pi_shared_session.stderr }}
+
     # The automation account (fixpi: netboot.yml builds it into the image,
     # authorized_keys.yml authorizes the key per site): a fresh SSH login as
     # it with the automation key, then sudo with no password (-n fails
@@ -854,6 +960,24 @@
         that: verify_pi_lldpd_active.stdout == "active"
         fail_msg: "lldpd is not active on Pi (is-active: {{ verify_pi_lldpd_active.stdout }})"
 
+    # What lldpd says it sends, not the file that asks for it (issue #268).
+    - name: Assert the uplink announces its name as the LLDP port id
+      ansible.builtin.assert:
+        that:
+          - verify_pi_lldp_ports | length == 1
+          - verify_pi_lldp_ports[0].type == 'ifname'
+          - verify_pi_lldp_ports[0].value == verify_pi_network.uplink
+        fail_msg: >-
+          {{ ansible_hostname }}: lldpd announces {{ verify_pi_lldp_ports }} on {{ verify_pi_network.uplink }}, want
+          the interface name (/etc/lldpd.d/fpgas-port-id.conf; a Pi booted before the NFS root gained that file
+          needs a reboot to pick it up): {{ verify_pi_lldp_interfaces }}
+      vars:
+        verify_pi_lldp_ports: >-
+          {{ (verify_pi_lldp_interfaces.stdout | default('{}', true) | from_json).lldp | default([])
+             | map(attribute='interface', default=[]) | flatten
+             | selectattr('name', 'equalto', verify_pi_network.uplink)
+             | map(attribute='port') | flatten | map(attribute='id') | flatten }}
+
     # Stale-NFS-root watchdog (nfsroot-watchdog, roles/onpi stale_root.yml):
     # the arm unit stages a static busybox and the checker into /run at boot,
     # and the timer runs it from there. `nfsroot-watchdog status` reads the
@@ -902,6 +1026,44 @@
           (rc={{ verify_pi_watchdog_status.rc }},
           out={{ verify_pi_watchdog_status.stdout }}
           err={{ verify_pi_watchdog_status.stderr }})
+
+    # The versioned NFS root (the spec's "Verification"): a board on a version
+    # reboots when the marker names another version, so the version it
+    # booted must be the one its marker names. Read from the same output:
+    # "label:" padded, then the value (the client's documented form).
+    - name: Read the version lines of nfsroot-watchdog's status
+      ansible.builtin.set_fact:
+        # None when the client printed no version: line.
+        verify_pi_watchdog_version: >-
+          {{ verify_pi_watchdog_status.stdout_lines | select('match', 'version:\s')
+             | map('regex_replace', '^version:\s+', '') | first | default(None) }}
+        verify_pi_watchdog_generation: >-
+          {{ verify_pi_watchdog_status.stdout_lines | select('match', 'root generation:\s')
+             | map('regex_replace', '^root generation:\s+', '') | first | default('') }}
+
+    - name: Assert the booted version is the one the marker names
+      ansible.builtin.assert:
+        that:
+          - verify_pi_watchdog_generation.split() | length >= 3
+          - verify_pi_watchdog_version == verify_pi_watchdog_generation.split()[2]
+        fail_msg: >-
+          {{ ansible_hostname }} booted version {{ verify_pi_watchdog_version }}, but
+          its marker reads "{{ verify_pi_watchdog_generation }}"
+          (the third field names the version boards should run): it reboots
+          into that one, or the publish did not finish.
+      when: verify_pi_watchdog_version is not none
+
+    # No "version:" line on a root that has the version file: a client too old
+    # to read it, which never reboots into a new version.
+    - name: Assert a versioned root's client prints its version
+      ansible.builtin.assert:
+        that: not verify_pi_nfsroot_version_file.stat.exists
+        fail_msg: >-
+          {{ ansible_hostname }}'s root has etc/nfsroot-watchdog/version, but
+          `nfsroot-watchdog status` prints no version: line. The client in this
+          root is older than the version rule (nfsroot-watchdog PR 8) and will
+          never reboot into a new version.
+      when: verify_pi_watchdog_version is none
 
     # JTAG tools: roles/onpi/tasks/apt.yml installs the fpgas.online builds
     # from fpgas.online-fpga-tools (source: roles/fpgas_apt/tasks/
@@ -989,6 +1151,8 @@
     #   which cam.service does not restart):                  pass, and says so
     #   no camera found, yet fpgas-cam streams: fail -- the probe no longer
     #   matches fpgas-cam's own detection and must be updated.
+    #   the drivers held unbound or fpgas-cam held stopping (#485): fail, as
+    #   below; an unbound sensor names no v4l-subdev, so it reads as "no camera".
     - name: Assert fpgas-cam service enabled
       ansible.builtin.assert:
         that: verify_pi_cam.stdout == "enabled"
@@ -997,25 +1161,38 @@
     # A camera found but not streaming yet may only be starting (the collector
     # can run seconds after boot, and cam.service restarts after 1 s on any
     # failure but "no camera"): look again for up to a minute before failing.
+    # The same for drivers fpgas-cam-lens has noted unbound and fpgas-cam
+    # stopping (deactivating): a lens step or a stop in progress ends in
+    # seconds. lens-stuck lasts until a reboot, so it ends the look at once.
+    # "The transient is over" ends a look only on a Pi where no camera was
+    # seen at the first look: one that saw a camera waits for its stream, as
+    # before, even if the camera is unseen for a moment.
     - name: Wait for the camera found on this Pi to stream
       ansible.builtin.command:
         argv:
           - python3
           - -c
-          - "{{ verify_pi_camera_probe }}\nprint(json.dumps(dict(camera(), unit=cam_unit())))"
+          - "{{ verify_pi_camera_probe }}\nprint(json.dumps(dict(camera(), unit=cam_unit(), lens=lens_state())))"
       changed_when: false
       register: verify_pi_camera_wait
       until: >-
-        (verify_pi_camera_wait.stdout | from_json).rtmp > 0
-        and (verify_pi_camera_wait.stdout | from_json).unit.ActiveState | default('') == 'active'
+        ((verify_pi_camera_wait.stdout | from_json).rtmp > 0
+         and (verify_pi_camera_wait.stdout | from_json).unit.ActiveState | default('') == 'active')
+        or ((verify_pi_camera_wait.stdout | from_json).lens | default({})).stuck | default('') | length > 0
+        or (verify_pi_camera_collected.csi + verify_pi_camera_collected.usb) | length == 0
+           and ((verify_pi_camera_wait.stdout | from_json).csi + (verify_pi_camera_wait.stdout | from_json).usb) | length == 0
+           and ((verify_pi_camera_wait.stdout | from_json).lens | default({})).unbound | default('') | length == 0
+           and (verify_pi_camera_wait.stdout | from_json).unit.ActiveState | default('') != 'deactivating'
       retries: 12
       delay: 5
       failed_when: false
-      when:
-        - (verify_pi_camera_collected.csi + verify_pi_camera_collected.usb) | length > 0
-        - >-
-          not (verify_pi_camera_collected.rtmp > 0
-          and verify_pi_camera_collected.unit.ActiveState | default('') == 'active')
+      when: >-
+        ((verify_pi_camera_collected.csi + verify_pi_camera_collected.usb) | length > 0
+         and not (verify_pi_camera_collected.rtmp > 0
+                  and verify_pi_camera_collected.unit.ActiveState | default('') == 'active'))
+        or ((verify_pi_camera_collected.lens | default({})).stuck | default('') | length == 0
+            and ((verify_pi_camera_collected.lens | default({})).unbound | default('') | length > 0
+                 or verify_pi_camera_collected.unit.ActiveState | default('') == 'deactivating'))
 
     - name: What the camera probe found
       ansible.builtin.set_fact:
@@ -1029,6 +1206,25 @@
         verify_pi_camera_found: "{{ (verify_pi_camera.csi + verify_pi_camera.usb) | length > 0 }}"
         verify_pi_camera_streaming: >-
           {{ verify_pi_camera.rtmp > 0 and verify_pi_camera.unit.ActiveState | default('') == 'active' }}
+        # Why the camera cannot be judged, or "" (#485). Read after the
+        # second look, so a lens step or a stop that ended meanwhile is not one.
+        verify_pi_camera_held: >-
+          {% set lens = verify_pi_camera.lens | default({}) %}{% if lens.stuck | default('') | length > 0 %}fpgas-cam-lens
+          says a tool of its own is stuck in the kernel with the camera drivers unbound, so there is no camera
+          until the Pi is rebooted (/run/fpgas-cam/lens-stuck: {{ lens.stuck }}). An unbound sensor names no
+          v4l-subdev, so this is not "no camera"{% elif lens.unbound | default('')
+          | length > 0 %}fpgas-cam-lens has noted the camera drivers unbound and not bound again, a minute on
+          (/run/fpgas-cam/lens-unbound.json: {{ lens.unbound }}). An unbound sensor names no v4l-subdev, so
+          this is not "no camera"{% elif verify_pi_camera.unit.ActiveState
+          | default('') == 'deactivating' %}fpgas-cam has been stopping (deactivating) for a minute: a process of
+          it does not exit{% endif %}
+
+    - name: Assert the camera drivers are not held unbound and fpgas-cam is not held stopping
+      ansible.builtin.assert:
+        # An empty template is None to ansible-core, not "".
+        that: verify_pi_camera_held | default('', true) | length == 0
+        fail_msg: >-
+          {{ ansible_hostname }}: {{ verify_pi_camera_held }}. fpgas-cam: {{ verify_pi_camera.unit }}.
 
     - name: Say that this Pi has no camera, so there is no stream to check
       ansible.builtin.debug:
@@ -1330,8 +1526,8 @@
         verify_pi_sunxi: "{{ hostvars[verify_pi_server].sunxi_boards | default([]) }}"
 
     # fpgas-felboot.sh leaves /run/fpgas-felboot/<usb-device> on success; the
-    # journal is volatile and rotates within minutes under systemd debug
-    # logging, and finished oneshot instances are unloaded from systemctl.
+    # journal is volatile and limited in size, and finished oneshot
+    # instances are unloaded from systemctl.
     - name: List FEL-boot success markers on the hub host
       ansible.builtin.find:
         paths: /run/fpgas-felboot

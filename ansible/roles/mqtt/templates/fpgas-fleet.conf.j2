@@ -1,9 +1,18 @@
 # Ansible managed -- fpgas.online fleet broker
 listener 1883 {{ eth_local_address | default('10.21.0.1') }}
 persistence true
-# Anonymous on the LAN listener (resolved D-4): per-port VLAN isolation +
-# the firewall are the trust boundary; sensors2mqtt shares this listener.
+# Who may do what (site issue 258): anonymous clients, the Pis, may only
+# publish their site's Pi records; the gateway's services log in
+# (roles/mqtt_credentials) and may do everything. These are global settings
+# on purpose: with per_listener_settings, mosquitto 2.0.21 keeps nothing for
+# a session while its client is away, and the site's fleet consumer relies
+# on that across its own restarts and the broker's.
 allow_anonymous true
+password_file /etc/mosquitto/fpgas-fleet.passwd
+acl_file /etc/mosquitto/fpgas-fleet.acl
+# A session nobody has used for two weeks is forgotten, with what waits in it:
+# the consumer's old client id, which was public, among them.
+persistent_client_expiration 14d
 
 # all.fpgas.online fan-out (D-1: config-ready only; enable when the
 # aggregator exists -- the bridge authenticates OUTBOUND over TLS, so

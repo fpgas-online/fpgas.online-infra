@@ -304,7 +304,12 @@ def test_site_downloads_the_root_keys_before_the_root_update_begins():
     not half-way through the update with the lock held."""
     plays = yaml.safe_load((REPO / "ansible/site.yml").read_text())
     play = next(p for p in plays if p.get("name") == "Update the Pi NFS root")
-    first = play["tasks"][0]
+    # A single-root site's chain; a versioned site's deploy.yml has the same
+    # download at its head (tests/test_nfsroot_versions_deploy.py).
+    [single] = [t for t in play["tasks"] if t.get("name") == "Update the single Pi NFS root in place"]
+    assert single["when"] == "not nfsroot_versioned | bool"
+    tasks = single["block"]
+    first = tasks[0]
     assert first["ansible.builtin.include_role"]["name"] == "fixpi"
     assert first["ansible.builtin.include_role"]["tasks_from"] == "github_keys.yml"
     # Runs on every gateway converge: no condition and no tag (the image
@@ -313,7 +318,7 @@ def test_site_downloads_the_root_keys_before_the_root_update_begins():
     assert "when" not in first
     assert "tags" not in first
     assert "apply" not in first["ansible.builtin.include_role"]
-    assert play["tasks"][1]["name"] == "Take the Pi NFS root update lock"
+    assert tasks[1]["name"] == "Take the Pi NFS root update lock"
 
 
 def test_the_early_download_fails_on_an_empty_answer(tmp_path, keyserver):

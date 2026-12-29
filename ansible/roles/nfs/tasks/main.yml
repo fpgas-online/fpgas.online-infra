@@ -10,15 +10,19 @@
 # boot/root trees are only populated by later roles (fixpi/netboot) —
 # exportfs fails with "Failed to stat" on missing paths (rebuild #2 P2-3,
 # caught by CI before it hit hardware).
+# On a versioned site that is versions/ (the layout step made it already) and
+# the legacy root's two directories only where they exist: never current.
 - name: Create some dirs
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     mode: "0755"
-  loop:
-    - "{{ nfs_root }}"
-    - "{{ nfs_root }}/boot"
-    - "{{ nfs_root }}/root"
+  loop: >-
+    {{ [nfsroot_base_dir ~ '/versions'] if nfsroot_versioned | bool
+       else [nfs_root, nfs_root ~ '/boot', nfs_root ~ '/root'] }}
+
+- name: Choose the directories to export
+  ansible.builtin.include_tasks: export_dirs.yml
 
 - name: Nfs only on internal nic
   ansible.builtin.lineinfile:

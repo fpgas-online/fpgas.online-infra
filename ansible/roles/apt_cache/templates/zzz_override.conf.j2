@@ -11,6 +11,17 @@ BindAddress: {{ apt_cache_bind_addresses }}
 Proxy: {{ apt_cache_upstream_proxy }}
 {% endif %}
 
+# Fetch only from the backends of a remap (the ones below, and the stock ones
+# in acng.conf that name a backend). A request for any other host, by path or
+# as a proxy request, is answered "403 Forbidden file type or location".
+ForceManaged: 1
+# Redirects from a backend go back to the client, never followed here
+# (ForceManaged's own default, written out).
+RedirMax: 0
+# No CONNECT tunnels at all: a pattern that matches no host:port. (The stock
+# default lets two hosts through; debconf's "tunnelenable" sets ".*".)
+PassThroughPattern: $.^
+
 {% for r in apt_cache_remaps %}
 Remap-{{ r.name }}: {{ r.path }} {{ r.aliases | join(' ') }} ; file:backends_{{ r.name }}
 {% endfor %}

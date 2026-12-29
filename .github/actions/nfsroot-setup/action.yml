@@ -1,7 +1,7 @@
 # The arm64 runner setup every nfsroot build job needs before it runs an
 # image-build playbook (nfsroot-build.yml's `stages` and `build` jobs):
-# Python and Ansible with the pinned collections, and the two download
-# caches the build reads.
+# a check that the machine can do the build, Python and Ansible with the
+# pinned collections, and the two download caches the build reads.
 name: nfsroot build setup
 description: uv venv, Ansible collections, and the RasPiOS and deb caches
 
@@ -16,6 +16,18 @@ outputs:
 runs:
   using: composite
   steps:
+    # The build runs the Pi's own 32-bit programs in the root. Not every
+    # ubuntu-24.04-arm machine can (#345). This runs no such program: it asks
+    # the kernel, which refuses the personality when the CPU cannot.
+    - name: Check that this machine runs 32-bit ARM programs
+      shell: bash
+      run: |
+        lscpu
+        setarch linux32 true || {
+          echo "::error::This runner cannot run 32-bit ARM programs, which the Pi root build needs. Rerun the failed job."
+          exit 1
+        }
+
     - uses: astral-sh/setup-uv@v5
       with:
         python-version: "3.12"

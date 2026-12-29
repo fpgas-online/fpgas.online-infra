@@ -1,14 +1,4 @@
 ---
-- name: Check wssh.socket unit file exists
-  ansible.builtin.stat:
-    path: /etc/systemd/system/wssh.socket
-  register: wssh_socket_stat
-
-- name: Assert wssh.socket unit file exists
-  ansible.builtin.assert:
-    that: wssh_socket_stat.stat.exists
-    fail_msg: "/etc/systemd/system/wssh.socket not found"
-
 - name: Check wssh.service unit file exists
   ansible.builtin.stat:
     path: /etc/systemd/system/wssh.service
@@ -18,3 +8,47 @@
   ansible.builtin.assert:
     that: wssh_service_stat.stat.exists
     fail_msg: "/etc/systemd/system/wssh.service not found"
+
+- name: Check for the old wssh socket unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wssh.socket
+  register: wssh_socket_stat
+
+- name: Assert the old wssh socket unit is gone
+  ansible.builtin.assert:
+    that: not wssh_socket_stat.stat.exists
+    fail_msg: "/etc/systemd/system/wssh.socket is still there"
+
+# Read-only probe (noqa: command-instead-of-module): the systemd module needs
+# an action, and only `systemctl show` gives the running process's id.
+- name: Get the wssh service's process  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show -p MainPID --value wssh.service
+  changed_when: false
+  register: wssh_main_pid
+
+- name: Get the wssh process's user
+  ansible.builtin.command: ps -o user= -p {{ wssh_main_pid.stdout | trim }}
+  changed_when: false
+  register: wssh_process_user
+  failed_when: false
+
+- name: Assert the wssh service runs as the web terminal's user
+  ansible.builtin.assert:
+    that:
+      - wssh_main_pid.stdout | trim not in ["", "0"]
+      - wssh_process_user.stdout | trim == "wssh"
+    fail_msg: >-
+      wssh.service's process {{ wssh_main_pid.stdout | trim }} runs as
+      '{{ wssh_process_user.stdout | trim }}', not wssh
+
+- name: Get the wssh service's listening sockets
+  ansible.builtin.command: ss -Hltn sport = :8888
+  changed_when: false
+  register: wssh_listening
+
+- name: Assert the wssh service listens on loopback only
+  ansible.builtin.assert:
+    that: >-
+      wssh_listening.stdout_lines | map('split') | map(attribute=3) | list
+      == ['127.0.0.1:8888']
+    fail_msg: "listening on port 8888: {{ wssh_listening.stdout }}"

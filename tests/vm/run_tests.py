@@ -10,20 +10,25 @@ a diskless aarch64 Pi VM from the server, and verifies everything works.
 
 import argparse
 import concurrent.futures
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import pi_network
+from tests.vm import apt_cache_check, nfsroot_versions_vm, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
 from tests.vm.network import proxy_jump_string
+from tests.vm.shared_session import shared_session_fault
 from tests.vm.ssh_auth import openssh_password_attempt, probe
+from tests.vm.ssh_command import run_command
 from tests.vm.vswitch import AccessPortSwitch
 from tests.vm.vm_manager import (
     DEBIAN_CLOUD_URL,
@@ -44,8 +49,12 @@ ANSIBLE_DIR = REPO_ROOT / "ansible"
 TEST_INVENTORY = REPO_ROOT / "tests" / "inventory" / "test-hosts"
 # The dry run of roles/server_user ahead of site.yml (see the playbook).
 SERVER_USER_CHECK = Path(__file__).parent / "server_user_check.yml"
+# The second version of the versioned Pi NFS root, built and not published (see the playbook).
+NFSROOT_VERSION_B = Path(__file__).parent / "nfsroot_version_b.yml"
 
 SSH_PORT = 2222
+# The runner's port QEMU forwards to the gateway's per-board ssh port of switch 1 port 1 (tests/vm/uplink_rule.py).
+BOARD_SSH_FWD_PORT = uplink_rule.free_port()
 # Switch 1, port 1: 2000 + 100*1 + 1 (see ansible/filter_plugins/port_vlans.py).
 # Must match tests/inventory/host_vars/test-vm.yml's `switches:` entry.
 VLAN = 2101
@@ -139,6 +148,10 @@ def piroot_check(server: VMManager, key_path: Path, present: bool) -> bool:
     return True
 
 
+# Each login starts bash, zsh and some ten tmux commands on an emulated Pi that verify-pi loads as well.
+SHARED_SESSION_STEP_TIMEOUT = 240  # seconds
+
+
 def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump: str) -> bool:
     """Log in to the Pi as `pi` with the shared password, as the web terminal does.
 
@@ -147,6 +160,9 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     above says nothing about that path -- useradd creates the account with
     its password locked, and only fixpi/userconf.yml writing the hash into
     the NFS root makes it usable.
+
+    Logged in as pi, it also checks that two logins on a terminal join the
+    shared tmux session (tests/vm/shared_session.py, #310).
     """
     sock = open_proxied_socket(proxy_jump, key_path, host, 22)
     client = paramiko.SSHClient()
@@ -160,11 +176,34 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
     except paramiko.ssh_exception.AuthenticationException as exc:
         print(f"[pi] password login as pi FAILED: {exc}")
         return False
-    _in, out, _err = client.exec_command("id -un", timeout=30)
-    who = out.read().decode(errors="replace").strip()
-    client.close()
-    print(f"[pi] password login as pi OK (id -un: {who})")
-    return who == "pi"
+    try:
+        _in, out, _err = client.exec_command("id -un", timeout=30)
+        who = out.read().decode(errors="replace").strip()
+        fault = shared_session_fault(client, SHARED_SESSION_STEP_TIMEOUT) if who == "pi" else None
+    finally:
+        client.close()
+    print(f"[pi] password login as pi OK (id -un: {who}); interactive logins "
+          + (f"FAILED: {fault}" if fault else "share one tmux session"))
+    return who == "pi" and fault is None
+
+
+def pi_password_run(host: str, password: str, key_path: Path, proxy_jump: str, cmd: str) -> str:
+    """Open a NEW login to the Pi as `pi` with the shared password (as pi_password_login_works does, through the
+    server) and run cmd; return "rc=N\n" + stdout + stderr. A refused password is rc=255 with paramiko's error."""
+    sock = open_proxied_socket(proxy_jump, key_path, host, 22)
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        client.connect(host, port=22, username="pi", password=password, look_for_keys=False, allow_agent=False,
+                       timeout=5, auth_timeout=10, sock=sock)
+    except (paramiko.SSHException, OSError) as exc:  # AuthenticationException is an SSHException
+        client.close()
+        return f"rc=255\npassword login failed: {type(exc).__name__}: {exc}\n"
+    try:
+        rc, out, err = run_command(client, cmd, 120)
+        return f"rc={rc}\n{out}{err}"
+    finally:
+        client.close()
 
 
 def run_ansible(playbook: str | Path, inventory: Path, limit: str, extra_args: list[str] | None = None,
@@ -316,6 +355,37 @@ def server_pubkey_only(key_path: Path) -> bool:
     return ok
 
 
+# The NFS root's keys on a versioned site (roles/nfsroot_versions/vars/main.yml, the spec's "Keys"): production keeps
+# them in its vault; the test inventory, which turns the layout on, gets throwaway ones made for each run, so no
+# private key is kept in the repo. ssh-keygen type and the variables of its private and public halves.
+NFSROOT_KEYS = [
+    ("rsa", "vault_nfsroot_ssh_host_rsa_key", "nfsroot_ssh_host_rsa_key_pub"),
+    ("ecdsa", "vault_nfsroot_ssh_host_ecdsa_key", "nfsroot_ssh_host_ecdsa_key_pub"),
+    ("ed25519", "vault_nfsroot_ssh_host_ed25519_key", "nfsroot_ssh_host_ed25519_key_pub"),
+    ("rsa", "vault_nfsroot_root_id_ssh_rsa", "nfsroot_root_id_ssh_rsa_pub"),
+    ("rsa", "vault_nfsroot_pi_id_ssh_rsa", "nfsroot_pi_id_ssh_rsa_pub"),
+]
+
+
+def nfsroot_keys(directory: Path) -> Path:
+    """Make NFSROOT_KEYS afresh in `directory` and write them as an Ansible extra-vars file (0600); its path."""
+    directory.mkdir(parents=True, exist_ok=True)
+    found = {}
+    for kind, private, public in NFSROOT_KEYS:
+        key = directory / private
+        for old in (key, key.with_suffix(".pub")):
+            old.unlink(missing_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-C", f"{public} vm-test", "-f", str(key)],
+                       check=True, stdin=subprocess.DEVNULL)
+        found[private] = key.read_text()
+        found[public] = key.with_suffix(".pub").read_text().strip()
+    out = directory / "vars.yml"
+    out.touch(mode=0o600)
+    out.chmod(0o600)
+    out.write_text(yaml.safe_dump(found, default_style="|"))
+    return out
+
+
 def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | None:
     """Run the server phase: boot VM, apply roles, verify."""
     dist = args.distro
@@ -337,22 +407,21 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 
     # Boot server
     server = VMManager("server", workdir)
-    server.boot_server(overlay, seed_iso, ssh_port=SSH_PORT, trunk_port=switch.trunk_port)
+    server.boot_server(overlay, seed_iso, ssh_port=SSH_PORT, trunk_port=switch.trunk_port,
+                       board_ssh_fwd=(BOARD_SSH_FWD_PORT, uplink_rule.BOARD_SSH_PORT))
 
     # SSH, then cloud-init's first boot finished (its runcmd sets up DNS and
     # the trunk NIC) before any role runs.
     try:
         ssh = server.wait_for_ssh(port=SSH_PORT, key_path=key_path, timeout=300)
-        _in, out, _err = ssh.exec_command("cloud-init status --wait", timeout=600)
-        status = out.read().decode(errors="replace").strip()
-        rc = out.channel.recv_exit_status()
+        rc, status, _err = run_command(ssh, "cloud-init status --wait", 600)
         ssh.close()
-    except TimeoutError:
-        print("ERROR: Server VM SSH did not become available.")
+    except TimeoutError as e:
+        print(f"ERROR: Server VM SSH did not become available, or its first boot did not end: {e}")
         print(f"Serial log: {server.serial_log}")
         server.shutdown()
         return None
-    print(f"[server] cloud-init: {status} (rc={rc})")
+    print(f"[server] cloud-init: {status.strip()} (rc={rc})")
     if rc != 0:
         print(f"ERROR: cloud-init did not finish cleanly. Serial log: {server.serial_log}")
         server.shutdown()
@@ -385,6 +454,10 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
     # here, so the VM test exercises the production pull path with the
     # PR's own roles baked in.
     extra.extend(["-e", f"img_nfsroot_image={args.nfsroot_image}"])
+    extra.extend(package_overrides(args.site_ref, args.poe_ref))
+    # The test inventory turns the versioned NFS root on; its keys are made for this run (nfsroot_keys).
+    if args.inventory != "production":
+        extra.extend(["-e", f"@{nfsroot_keys(workdir / 'nfsroot-keys')}"])
 
     # The key and become come from the inventory and ansible.cfg, as in
     # production (tests/inventory/group_vars/all/controller.yml names the
@@ -437,6 +510,7 @@ def phase_server(args, workdir: Path, switch: AccessPortSwitch) -> VMManager | N
 
     if args.inventory != "production" and not (
         check_server_user_rename(server, key_path) and check_jump_key_options(server, key_path)
+        and check_cert_renewal(server, key_path)
     ):
         if not args.keep_vm:
             server.shutdown()
@@ -471,11 +545,11 @@ if getent passwd {SERVER_USER_OLD}; then echo "{SERVER_USER_OLD} still exists"; 
 getent passwd {SERVER_USER_NEW} | grep -q ':/home/{SERVER_USER_NEW}:'
 pub=$(sudo cat /home/{SERVER_USER_NEW}/.ssh/id_rsa.pub)
 case "$pub" in *" pre-rename") ;; *) echo "keypair was regenerated: $pub"; exit 1;; esac
-sudo grep -qxF "$pub" /srv/nfs/rpi/bookworm/root/home/pi/.ssh/authorized_keys
+sudo grep -qxF "$pub" /srv/nfs/rpi/current/root/home/pi/.ssh/authorized_keys
 static={STATIC_TEST_KEY!r}
-sudo grep -qxF "$static" /srv/nfs/rpi/bookworm/root/home/pi/.ssh/authorized_keys || {{ echo "static key missing from home/pi"; exit 1; }}
+sudo grep -qxF "$static" /srv/nfs/rpi/current/root/home/pi/.ssh/authorized_keys || {{ echo "static key missing from home/pi"; exit 1; }}
 for other in root home/ansible; do
-  if sudo grep -qF "{STATIC_TEST_KEY.split()[1]}" /srv/nfs/rpi/bookworm/root/$other/.ssh/authorized_keys; then echo "static key in $other"; exit 1; fi
+  if sudo grep -qF "{STATIC_TEST_KEY.split()[1]}" /srv/nfs/rpi/current/root/$other/.ssh/authorized_keys; then echo "static key in $other"; exit 1; fi
 done
 systemctl is-active server-user-probe.service
 test "$(ps -o user= -p "$(systemctl show -p MainPID --value server-user-probe.service)")" = {SERVER_USER_NEW}
@@ -524,6 +598,62 @@ def check_jump_key_options(server: VMManager, key_path: Path) -> bool:
         print("ERROR: the jump account's authorized_keys does not hold the test line with its options exactly once")
         return False
     return True
+
+
+# What a renewal does to the server, without Let's Encrypt: new files under
+# live/<name>/, then every executable in certbot's deploy hook directory. The
+# fingerprint nginx serves must still be the old one before the hooks run
+# (nothing else reloads nginx) and the new one after them (the old workers
+# may answer for a moment, hence the retries).
+CERT_RENEWAL_CHECK = """set -e
+name=test.fpgas.online
+live=/etc/letsencrypt/live/$name
+disk() { sudo openssl x509 -noout -fingerprint -sha256 -in $live/fullchain.pem; }
+served() { openssl s_client -connect 127.0.0.1:443 -servername $name </dev/null | openssl x509 -noout -fingerprint -sha256; }
+test -n "$(disk)" || { echo "no certificate on disk for $name"; exit 1; }
+test "$(served)" = "$(disk)" || { echo "nginx does not serve the certificate on disk to begin with"; exit 1; }
+old=$(disk)
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=$name -keyout $live/privkey.pem -out $live/fullchain.pem
+test "$(served)" = "$old" || { echo "nginx changed its certificate before the hooks ran"; exit 1; }
+for hook in /etc/letsencrypt/renewal-hooks/deploy/*; do sudo "$hook"; done
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  if test "$(served)" = "$(disk)"; then echo "renewed certificate served after try $try"; exit 0; fi
+  sleep 1
+done
+echo "nginx still serves $(served), not the renewed $(disk)"
+exit 1
+"""
+
+
+def check_cert_renewal(server: VMManager, key_path: Path) -> bool:
+    """Check a renewed certificate reaches nginx through certbot's deploy hooks (issue #304)."""
+    out = server_run(server, key_path, CERT_RENEWAL_CHECK)
+    print(f"[server] certificate renewal check:\n{out}")
+    if not out.startswith("rc=0\n"):
+        print("ERROR: nginx does not serve a certificate certbot has renewed")
+        return False
+    return True
+
+
+def inventory_versioned() -> bool:
+    """Whether the test inventory turns the versioned Pi NFS root on (nfsroot_versioned in test-vm.yml)."""
+    return yaml.safe_load((TEST_INVENTORY.parent / "host_vars/test-vm.yml").read_text()).get("nfsroot_versioned") is True
+
+
+def server_side(args, server: VMManager, log_path: Path, version_b_log: Path) -> bool:
+    """The server's half of the Pi phase, in the background: verify-server.yml, then (with the versioned NFS root)
+    version B built by tests/vm/nfsroot_version_b.yml. B comes after verify-server, which so never sees work/ or
+    work.lock. The playbook's output goes to version_b_log, printed by main()."""
+    ok = verify_server(args, server, log_path)
+    if args.inventory == "production" or not inventory_versioned():
+        return ok
+    started = time.monotonic()
+    rc = run_ansible(NFSROOT_VERSION_B, server.ansible_inventory, "test-vm", server.ansible_extra,
+                     log_path=version_b_log)
+    print(f"[server] version B built in {time.monotonic() - started:.0f} s (rc={rc})")
+    if rc != 0:
+        print(f"ERROR: {NFSROOT_VERSION_B.name} failed with exit code {rc}")
+    return ok and rc == 0
 
 
 def verify_server(args, server: VMManager, log_path: Path | None = None) -> bool:
@@ -576,10 +706,8 @@ def server_run(server: VMManager, key_path: Path, cmd: str, timeout: int = 120) 
     """Run a shell command on the server VM; return rc + stdout + stderr."""
     ssh = server.wait_for_ssh(port=SSH_PORT, key_path=key_path)
     try:
-        _in, out, err = ssh.exec_command(cmd, timeout=timeout)
-        rc = out.channel.recv_exit_status()
-        return (f"rc={rc}\n{out.read().decode(errors='replace')}"
-                f"{err.read().decode(errors='replace')}")
+        rc, out, err = run_command(ssh, cmd, timeout)
+        return f"rc={rc}\n{out}{err}"
     finally:
         ssh.close()
 
@@ -601,33 +729,33 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
     """A function running a shell command on the Pi as pi; returns rc + stdout + stderr.
 
     One ssh connection, kept: each handshake with the emulated Pi takes tens of
-    seconds. A command whose connection broke (the cable was out) reconnects
-    and runs once more."""
+    seconds. A command whose connection broke (the cable was out), or that has
+    not ended within its timeout, reconnects and runs once more, unless
+    `again` is False: for one that must not run twice. A connection is waited for up to `ssh_wait` seconds."""
     held = {}
 
-    def run(cmd: str, timeout: int = 180) -> str:
+    def run(cmd: str, timeout: int = 180, again: bool = True, ssh_wait: int = 300) -> str:
         for attempt in (1, 2):
             if "ssh" not in held:
                 held["ssh"] = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path,
-                                              proxy_jump=proxy, timeout=300)
+                                              proxy_jump=proxy, timeout=ssh_wait)
             try:
-                _in, out, err = held["ssh"].exec_command(cmd, timeout=timeout)
-                rc = out.channel.recv_exit_status()
-                return (f"rc={rc}\n{out.read().decode(errors='replace')}"
-                        f"{err.read().decode(errors='replace')}")
+                rc, out, err = run_command(held["ssh"], cmd, timeout)
+                return f"rc={rc}\n{out}{err}"
             except (paramiko.SSHException, OSError, EOFError):
                 held.pop("ssh").close()
-                if attempt == 2:
+                if attempt == 2 or not again:
                     raise
         raise AssertionError("unreachable")
 
     return run
 
 
-def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str, timeout: int = 1200) -> bool:
+def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str, timeout: int = 1200,
+                label: str = "second boot") -> str | None:
     """Hard-reset the virtual Pi (QMP system_reset, as a PoE cycle does) and wait until it answers ssh with a boot
-    id other than `first`. The firmware netboots the same root again."""
-    print(f"[pi] second boot: resetting the Pi (boot {first})")
+    id other than `first`; return that boot id, or None. The firmware netboots whatever the server serves."""
+    print(f"[pi] {label}: resetting the Pi (boot {first})")
     pi.monitor.command("system_reset")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -637,16 +765,51 @@ def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str
         except TimeoutError:
             continue
         try:
-            _in, out, _err = ssh.exec_command("cat /proc/sys/kernel/random/boot_id", timeout=60)
-            now = out.read().decode().strip()
+            now = run_command(ssh, "cat /proc/sys/kernel/random/boot_id", 60)[1].strip()
+        except (paramiko.SSHException, OSError, EOFError):  # it went away again (TimeoutError is an OSError)
+            continue
         finally:
             ssh.close()
         if now and now != first:
-            print(f"[pi] second boot: up as boot {now}")
-            return True
-    print(f"ERROR: the Pi did not come back with a new boot id within {timeout} s of the reset")
+            print(f"[pi] {label}: up as boot {now}")
+            return now
+    print(f"ERROR: {label}: the Pi did not come back with a new boot id within {timeout} s of the reset")
     dump_pi_serial_logs(pi)
-    return False
+    return None
+
+
+def versioned_boots(pi: VMManager, boot: str, host: str, key_path: Path, proxy: str, inventory: Path,
+                    on_server: Callable[[str], str], server_quiet: Callable[[], object]) -> int:
+    """Publish version B while the Pi runs A, boot it into B, verify it there, then roll the server back to A.
+    Returns the phase's rc. The Pi is not rebooted after the rollback: its marker names A, so it would reboot into A
+    by itself."""
+    server_quiet()
+    try:
+        a, b = nfsroot_versions_vm.a_and_b(nfsroot_versions_vm.listing(on_server))
+        nfsroot_versions_vm.publish(on_server, b)
+    except AssertionError as e:
+        print(f"ERROR: {e}")
+        return 1
+    if not nfsroot_versions_vm.pi_after_publish(pi_shell(pi, host, key_path, proxy), a, b):
+        return 1
+    if not nfsroot_versions_vm.new_logins(
+            lambda cmd: pi_password_run(host, pi_password_from_inventory(), key_path, proxy, cmd),
+            on_server, host, b):
+        return 1
+    if second_boot(pi, boot, host, key_path, proxy, label=f"boot of version {b}") is None:
+        return 1
+    if not (nfsroot_versions_vm.booted_version(pi_shell(pi, host, key_path, proxy), b)
+            and nfsroot_versions_vm.server_names(on_server, b, VLAN)):
+        return 1
+    rc = run_ansible("verify-pi.yml", inventory, "test-pi")
+    if rc != 0:
+        return rc
+    try:
+        nfsroot_versions_vm.publish(on_server, a, rollback=True)
+    except AssertionError as e:
+        print(f"ERROR: {e}")
+        return 1
+    return 0 if nfsroot_versions_vm.server_names(on_server, a, VLAN) else 1
 
 
 def start_pi(workdir: Path, switch: AccessPortSwitch) -> VMManager | None:
@@ -696,7 +859,8 @@ def netconsole_log_arrived(server: VMManager, key_path: Path, pi_address: str, t
         time.sleep(5)
 
 
-def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
+def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
+             server_quiet: Callable[[], object] = lambda: None) -> bool:
     """Run the Pi phase: boot QEMU raspi4b with PXE from server.
 
     Uses qemu-rpi (patched QEMU with GENET ethernet) and qemu-rpi-pxeboot
@@ -756,6 +920,16 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         pi.shutdown()
         return False
 
+    # What the web terminal's service connects to (tests/vm/web_terminal_reach.py): as its own user on the
+    # gateway, the Pi's ssh and nothing else; and through nginx's /wssh/, a login to the Pi works while one to
+    # the uplink side's host is refused.
+    domain = yaml.safe_load((TEST_INVENTORY.parent / "host_vars/test-vm.yml").read_text())["streaming_frontend_hostname"]
+    if not web_terminal_reach.check(lambda cmd: server_run(server, key_path, cmd, timeout=300), domain,
+                                    pi_password_from_inventory(), SSH_PORT):
+        print("ERROR: the web terminal's service does not connect to the Pi's ssh only")
+        pi.shutdown()
+        return False
+
     # The web terminal's login path (password, no key; see the docstring),
     # checked alongside verify-pi: both only read, and each SSH handshake
     # with the emulated Pi takes tens of seconds.
@@ -782,6 +956,24 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("ERROR: the pi user's password login failed -- the web terminal cannot log in.")
         rc = rc or 1
     pool.shutdown()
+    # The gateway's apt cache asked as a board asks it (tests/vm/apt_cache_check.py): every
+    # source the root uses fetches, a host no remap names and a CONNECT tunnel are refused.
+    if rc == 0 and not apt_cache_check.run(pi_shell(pi, pi_host, key_path, proxy)):
+        rc = 1
+    # The uplink counts as the internet for the boards' traffic (tests/vm/uplink_rule.py). Before pi_network,
+    # whose last step leaves the Pi unreachable.
+    if rc == 0 and not uplink_rule.run(pi_shell(pi, pi_host, key_path, proxy),
+                                       lambda cmd: server_run(server, key_path, cmd, timeout=180),
+                                       BOARD_SSH_FWD_PORT):
+        rc = 1
+    # A camera publisher survives a reload of the web nginx and a restart of the RTMP server, and comes back
+    # by itself without a reboot of the Pi (tests/vm/rtmp_reconnect.py, issue 203).
+    # It reloads and restarts services on the server: wait for anything still reading it (verify-server).
+    if rc == 0:
+        server_quiet()
+    if rc == 0 and not rtmp_reconnect.check(pi_shell(pi, pi_host, key_path, proxy),
+                                            lambda cmd: server_run(server, key_path, cmd, timeout=180), PI_ADDRESS):
+        rc = 1
     # What only a test can provoke (tests/vm/pi_network.py): renewals, a
     # networkd restart, the gateway's DHCP down past the lease, the cable out.
     first_boot = None
@@ -794,13 +986,22 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
             rc = 1
     # A second boot of the same root, nothing changed between (fpgas.online-infra #271; decided 14 Oct 2026): the
     # root is read-only NFS under a tmpfs overlay (overlayroot=tmpfs), so anything a first boot wrote is gone.
-    # verify-pi passing again proves no check rested on a write into the overlay.
-    if rc == 0 and not second_boot(pi, first_boot, pi_host, key_path, proxy):
+    # verify-pi passing again proves no check rested on a write into the overlay. It also brings the Pi back:
+    # the network steps above leave it unreachable on purpose.
+    second = second_boot(pi, first_boot, pi_host, key_path, proxy) if rc == 0 else None
+    if rc == 0 and second is None:
         rc = 1
     if rc == 0:
         rc = run_ansible("verify-pi.yml", inventory, "test-pi")
+    # The versioned NFS root (tests/vm/nfsroot_versions_vm.py; the spec's "In the VM CI"): version B, built by
+    # the server's thread after verify-server, is published while the Pi runs A; the Pi reads through its root
+    # without ESTALE and its watchdog schedules a reboot. A third boot, a reset as a PoE cycle is, boots B: the
+    # kernel mounts B's root, the server names B, and verify-pi passes on B. Then a rollback to A.
+    if rc == 0 and args.inventory != "production" and inventory_versioned():
+        rc = versioned_boots(pi, second, pi_host, key_path, proxy, inventory,
+                             lambda cmd: server_run(server, key_path, cmd, timeout=300), server_quiet)
     if rc != 0:
-        print(f"ERROR: verify-pi.yml failed with exit code {rc}")
+        print(f"ERROR: the Pi phase failed (rc {rc}): the first ERROR above says at which step")
         print("[server] network view of the Pi at failure:\n"
               + server_run(server, key_path, SERVER_NET_DIAG))
         text = pi.serial_log.read_text(errors="replace") if pi.serial_log.exists() else ""
@@ -810,7 +1011,7 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
         print("[pi] ===== end =====")
 
     if args.ssh_to_pi:
-        print(f"\nSSH into Pi via ProxyJump:")
+        print("\nSSH into Pi via ProxyJump:")
         print(f"  ssh -i {key_path} -o StrictHostKeyChecking=no -o ProxyJump=debian@127.0.0.1:{SSH_PORT} pi@{pi_host}")
         print("Press Ctrl+C to exit.")
         try:
@@ -830,6 +1031,28 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager) -> bool:
     return rc == 0
 
 
+SITE_GIT = "git+https://github.com/fpgas-online/fpgas.online-site.git"
+POE_GIT = "git+https://github.com/fpgas-online/fpgas.online-poe.git"
+
+
+def git_ref(value):
+    """A branch, tag or commit name, as argparse's type: nothing that could reach pip or Ansible as anything else."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", value) or ".." in value:
+        raise argparse.ArgumentTypeError(f"not a git ref: {value!r}")
+    return value
+
+
+def package_overrides(site_ref, poe_ref):
+    """Ansible extra vars that install the site and poe from those refs (roles/site defaults, roles/site_venv). JSON,
+    because the poe value has spaces, which key=value would split on."""
+    found = {}
+    if site_ref:
+        found["site_version"] = site_ref
+    if poe_ref:
+        found["site_poe_package_override"] = f"fpgas-online-poe[cli] @ {POE_GIT}@{poe_ref}"
+    return ["-e", json.dumps(found)] if found else []
+
+
 def main():
     parser = argparse.ArgumentParser(description="QEMU VM integration tests for fpgas.online")
     # tweed runs Debian 13 (trixie): test the server OS production runs.
@@ -840,6 +1063,13 @@ def main():
                              "(e.g. ghcr.io/fpgas-online/nfsroot:bookworm-armhf); "
                              "CI passes the image built from the same checkout")
     parser.add_argument("--keep-vm", action="store_true", help="Don't teardown on success")
+    parser.add_argument("--site-ref", type=git_ref,
+                        help="Install the site, and the packages its gateway-requirements.txt names, from this "
+                             "branch, tag or commit of fpgas.online-site instead of main (site_version): for a change "
+                             "that needs a site change not merged yet")
+    parser.add_argument("--poe-ref", type=git_ref,
+                        help="Install fpgas-online-poe from this branch, tag or commit instead of main (on top, "
+                             "as site_poe_package_override does)")
     parser.add_argument("--inventory", choices=["minimal", "production"], default="minimal")
     parser.add_argument("--vault-password-file", type=str, help="Vault password file for production inventory")
     parser.add_argument("--ssh-to-server", action="store_true", help="Drop into SSH on server after setup")
@@ -875,18 +1105,23 @@ def main():
             # which a real deploy's boards are PoE-cycled -- and verify both
             # sides at once. verify-server only reads, so it runs in the
             # background (output printed when it ends) while the Pi netboots
-            # and verify-pi runs against it.
+            # and verify-pi runs against it. The Pi phase waits for it before
+            # the RTMP check, which reloads and restarts services on the server.
             pi = start_pi(workdir, switch)
             if pi is None:
                 print("\nPI PHASE FAILED")
                 sys.exit(1)
             server_log = workdir / "verify-server.log"
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                server_ok = pool.submit(verify_server, args, server, server_log)
-                pi_ok = phase_pi(args, workdir, server, pi)
+                server_ok = pool.submit(server_side, args, server, server_log, workdir / "nfsroot-version-b.log")
+                pi_ok = phase_pi(args, workdir, server, pi, server_quiet=server_ok.result)
                 server_passed = server_ok.result()
             print(f"\n{'=' * 60}\nverify-server.yml output (ran alongside the Pi phase)\n{'=' * 60}")
             print(server_log.read_text(errors="replace"))
+            version_b_log = workdir / "nfsroot-version-b.log"
+            if version_b_log.exists():
+                print(f"\n{'=' * 60}\n{NFSROOT_VERSION_B.name} output (version B, after verify-server)\n{'=' * 60}")
+                print(version_b_log.read_text(errors="replace"))
             print(f"\nSERVER PHASE {'PASSED' if server_passed else 'FAILED'}")
             print(f"PI PHASE {'PASSED' if pi_ok else 'FAILED'}")
             if not (server_passed and pi_ok):

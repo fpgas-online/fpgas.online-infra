@@ -1,0 +1,51 @@
+name: Gateway API
+
+# roles/gateway_api turned on and off in a docker container (tests/gateway_api). It takes some minutes, so it runs
+# only when something it reads changes (both lists are the same); the other tests of the role are in lint.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/gateway-api.yml
+      - ansible/filter_plugins/gateway_api.py
+      - ansible/inventory/group_vars/all/**
+      - ansible/roles/certbot_reload/**
+      - ansible/roles/gateway_api/**
+      - ansible/roles/pxe/files/fpgas-release-port-lease
+      - ansible/roles/switch_vlans/templates/switches.yml.j2
+      - tests/gateway_api/**
+      - tests/inventory/**
+      - tests/test_gateway_api_role.py
+  pull_request:
+    paths:
+      - .github/workflows/gateway-api.yml
+      - ansible/filter_plugins/gateway_api.py
+      - ansible/inventory/group_vars/all/**
+      - ansible/roles/certbot_reload/**
+      - ansible/roles/gateway_api/**
+      - ansible/roles/pxe/files/fpgas-release-port-lease
+      - ansible/roles/switch_vlans/templates/switches.yml.j2
+      - tests/gateway_api/**
+      - tests/inventory/**
+      - tests/test_gateway_api_role.py
+
+concurrency:
+  group: gateway-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync
+      - name: Turn the role on and off in a container
+        env:
+          GATEWAY_API_CONTAINER_TEST: "1"
+        run: uv run pytest -q tests/test_gateway_api_role.py::test_the_role_turns_the_service_on_and_off_in_a_container

@@ -1,13 +1,17 @@
 ---
-- name: Reload nginx
-  ansible.builtin.systemd:
-    name: nginx
-    state: reloaded
-
 - name: Restart nginx
   ansible.builtin.systemd:
     name: nginx
     state: restarted
+
+- name: Restart nginx-rtmp
+  # Never reloaded (rtmp-server.conf.j2): the Pis connect again within seconds.
+  ansible.builtin.systemd:
+    name: nginx-rtmp
+    state: restarted
+    daemon_reload: true
+  # A --check run of the first converge has no unit to restart (tasks/base.yml).
+  when: not (ansible_check_mode and stream_server_rtmp_unit_file is changed)
 
 - name: Reload-systemd
   ansible.builtin.systemd:

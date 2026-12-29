@@ -19,6 +19,7 @@ import base64
 import hashlib
 import http.server
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -273,6 +274,22 @@ def test_a_pis_answer_cannot_send_the_visitor_on_to_another_pi(site):
     status, _ = ask(port, "/ws/board/rogue/serial")
     assert " 418 " in status, status
     assert bridges[PI_ROGUE].requests and len(bridges[PI_A].requests) == before
+
+
+def test_the_vhost_sends_daphnes_sockets_to_daphne_and_a_boards_serial_to_django():
+    """Issue #324: the switch page's socket answered 404 on the Tiny Tapeout name. The rendered vhost itself is read:
+    the nginx these tests run has a location of its own for Django."""
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["bool"] = bool
+    for cert in (False, True):
+        text = env.from_string((ROLE / "templates/vhost.conf.j2").read_text()).render(
+            ansible_managed="Ansible managed", ttsite_domain="tt.example", static_dir="/static",
+            conference_name="pib", ttsite_cert_exists=cert)
+        (pattern,) = re.findall(r"location ~ (\S+) \{\s+proxy_pass http://127\.0\.0\.1:8085;", text)
+        for path in ("/ws/pistat/pi-sw2-p9/", "/ws/switches/"):
+            assert re.search(pattern, path)
+        for path in ("/ws/board/fpga-4/serial", "/ws/board/pistat/serial", "/ws/", "/board/fpga-4/"):
+            assert not re.search(pattern, path)
 
 
 def test_the_rendered_file_names_no_board_and_no_port():

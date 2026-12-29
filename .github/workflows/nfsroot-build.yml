@@ -26,7 +26,7 @@ on:
     outputs:
       image:
         description: "GHCR ref of the image this run pushed (dated tag)"
-        value: ${{ jobs.build.outputs.image }}
+        value: ${{ jobs.build.outputs.image || jobs.build_again.outputs.image }}
 
 permissions:
   contents: read
@@ -49,7 +49,11 @@ jobs:
     timeout-minutes: 60
     outputs:
       scratch: ${{ steps.stages.outputs.scratch }}
-    steps:
+      # 'true' when this runner cannot run 32-bit ARM programs: stages_again
+      # then rebuilds the stages on a fresh runner.
+      retry: ${{ steps.aarch32.outputs.ok == 'false' }}
+    # stages_again runs these same steps (the alias below).
+    steps: &stages_steps
       - uses: actions/checkout@v6
 
       - name: Log in to GHCR
@@ -59,25 +63,72 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The stages are the Pi's own 32-bit programs too, and not every
+      # ubuntu-24.04-arm machine can run them (#345). As `build` does
+      # (#403): `stages` hands over to stages_again, which gets a fresh
+      # runner; only when that one cannot either does the run fail. The same
+      # check, by alias, is `build`'s. Asks the kernel, which refuses the
+      # personality when the CPU cannot; runs no 32-bit program itself.
+      - name: Check that this machine runs 32-bit ARM programs
+        id: aarch32
+        run: &aarch32_check |
+          lscpu
+          if setarch linux32 true; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            case "$GITHUB_JOB" in
+              build | stages)
+                echo "::warning::This runner cannot run 32-bit ARM programs, which the Pi root build needs. The job '$GITHUB_JOB again' does this job's work on a fresh runner."
+                echo "ok=false" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "::error::This runner cannot run 32-bit ARM programs either (the first runner for this job could not). Rerun the failed jobs."
+                exit 1
+                ;;
+            esac
+          fi
+
       - name: Set up the build
+        if: steps.aarch32.outputs.ok == 'true'
         uses: ./.github/actions/nfsroot-setup
 
       - name: Rebuild the RasPiOS stages
+        if: steps.aarch32.outputs.ok == 'true'
         id: stages
         run: >-
           uv run tests/ci/nfsroot_stages.py
           ${{ github.event_name == 'workflow_dispatch' && 'all' || 'scheduled' }}
 
-  build:
-    # After `stages` when it runs (the schedules), at once when it is
-    # skipped (PR and push builds).
+  # The same stage rebuild on a fresh runner, when `stages` landed on one
+  # that cannot run 32-bit ARM programs. `build` waits for it.
+  stages_again:
+    name: stages again
     needs: stages
-    if: ${{ !cancelled() && needs.stages.result != 'failure' }}
+    if: ${{ !cancelled() && needs.stages.outputs.retry == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      scratch: ${{ steps.stages.outputs.scratch }}
+    steps: *stages_steps
+
+  build:
+    # After `stages` (or `stages again`) when it runs (the schedules), at
+    # once when it is skipped (PR and push builds). A handed-over `stages`
+    # passes with no stages built: `stages again` then has the outputs.
+    needs: [stages, stages_again]
+    if: >-
+      ${{ !cancelled()
+      && needs.stages.result != 'failure'
+      && needs.stages_again.result != 'failure' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     outputs:
       image: ${{ steps.reuse.outputs.image || steps.publish.outputs.image }}
-    steps:
+      # 'true' when this runner cannot run 32-bit ARM programs: build_again
+      # then does the build on a fresh runner.
+      retry: ${{ steps.aarch32.outputs.ok == 'false' }}
+    # build_again runs these same steps (the alias below).
+    steps: &build_steps
       - uses: actions/checkout@v6
 
       - name: Log in to GHCR
@@ -94,14 +145,25 @@ jobs:
       # after the stages were rebuilt from the download: that run exists to
       # build on them.
       - name: Reuse an image built from the same inputs
-        if: needs.stages.outputs.scratch != 'true'
+        if: (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'
         id: reuse
         env:
           NFSROOT_EXTRA_TAG: ${{ inputs.extra_tag }}
         run: python3 tests/ci/nfsroot_publish.py --reuse
 
-      - name: Set up the build
+      # The build runs the Pi's own 32-bit programs in the root, and not
+      # every ubuntu-24.04-arm machine can (#345). GitHub gives no way to ask
+      # for one that can, so on such a runner `build` hands over to
+      # build_again, which gets a fresh runner; only when that one cannot
+      # either does the build fail (#403). Asks the kernel, which refuses the
+      # personality when the CPU cannot; runs no 32-bit program itself.
+      - name: Check that this machine runs 32-bit ARM programs
         if: steps.reuse.outputs.reused != 'true'
+        id: aarch32
+        run: *aarch32_check
+
+      - name: Set up the build
+        if: steps.aarch32.outputs.ok == 'true'
         id: setup
         uses: ./.github/actions/nfsroot-setup
 
@@ -114,8 +176,8 @@ jobs:
       # than a day old. See tests/ci/nfsroot_warm.py.
       - name: Start from main's latest image (warm build)
         if: >-
-          steps.reuse.outputs.reused != 'true'
-          && needs.stages.outputs.scratch != 'true'
+          steps.aarch32.outputs.ok == 'true'
+          && (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'
           && !inputs.from_scratch
         id: warm
         run: python3 tests/ci/nfsroot_warm.py ghcr.io/fpgas-online/nfsroot:bookworm-armhf /srv/nfs/rpi/bookworm
@@ -123,11 +185,11 @@ jobs:
       # Not a warm build: start from the upgraded RasPiOS stage for this
       # checkout's key, building it first if none is published.
       - name: Start from the upgraded RasPiOS stage
-        if: steps.reuse.outputs.reused != 'true' && steps.warm.outputs.warm != 'true'
+        if: steps.aarch32.outputs.ok == 'true' && steps.warm.outputs.warm != 'true'
         run: uv run tests/ci/nfsroot_stages.py ensure
 
       - name: Build the NFS root (same roles as site.yml, chroot connection)
-        if: steps.reuse.outputs.reused != 'true'
+        if: steps.aarch32.outputs.ok == 'true'
         working-directory: ansible
         run: >-
           sudo env "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections"
@@ -138,33 +200,33 @@ jobs:
       # apt leaves its root-only lock file and partial/ dir in the cache
       # (the save's tar failed on them): keep only the debs, runner-owned.
       - name: Tidy the build's deb cache for saving
-        if: steps.reuse.outputs.reused != 'true' && steps.setup.outputs.deb-cache-hit != 'true'
+        if: steps.aarch32.outputs.ok == 'true' && steps.setup.outputs.deb-cache-hit != 'true'
         run: |
           sudo find /var/cache/nfsroot-debs -mindepth 1 -maxdepth 1 ! -name '*.deb' -exec rm -rf {} +
           sudo chown -R "$(id -un)" /var/cache/nfsroot-debs
           du -sh /var/cache/nfsroot-debs
 
       - name: Save the build's deb cache
-        if: steps.reuse.outputs.reused != 'true' && steps.setup.outputs.deb-cache-hit != 'true'
+        if: steps.aarch32.outputs.ok == 'true' && steps.setup.outputs.deb-cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: /var/cache/nfsroot-debs
           key: nfsroot-debs-${{ steps.setup.outputs.day }}
 
       - name: Write nfsroot manifest (packages, boot hashes, configs)
-        if: steps.reuse.outputs.reused != 'true'
+        if: steps.aarch32.outputs.ok == 'true'
         run: |
           sudo .venv/bin/python tests/ci/nfsroot_manifest.py \
             /srv/nfs/rpi/bookworm manifest
 
       - uses: actions/upload-artifact@v4
-        if: steps.reuse.outputs.reused != 'true'
+        if: steps.aarch32.outputs.ok == 'true'
         with:
           name: nfsroot-manifest
           path: manifest/
 
       - name: Publish to GHCR
-        if: steps.reuse.outputs.reused != 'true'
+        if: steps.aarch32.outputs.ok == 'true'
         id: publish
         env:
           NFSROOT_EXTRA_TAG: ${{ inputs.extra_tag }}
@@ -174,3 +236,16 @@ jobs:
           command -v skopeo && command -v zstd \
             || { sudo apt-get update && sudo apt-get install -y skopeo zstd; }
           uv run tests/ci/nfsroot_publish.py
+
+  # The same build on a fresh runner, when `build` landed on one that cannot
+  # run 32-bit ARM programs (#403). The VM test waits for either
+  # (tests/ci/nfsroot_wait_guard.py).
+  build_again:
+    name: build again
+    needs: [stages, stages_again, build]
+    if: ${{ !cancelled() && needs.build.outputs.retry == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      image: ${{ steps.reuse.outputs.image || steps.publish.outputs.image }}
+    steps: *build_steps

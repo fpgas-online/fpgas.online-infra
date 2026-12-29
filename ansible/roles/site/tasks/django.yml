@@ -119,6 +119,8 @@
     state: present
     regexp: '^PI_PW = '
     line: "PI_PW = '{{ pi_pw | b64encode }}'"
+  notify:
+    - Restart django services
 
 - name: Sites's domain name
   ansible.builtin.lineinfile:
@@ -126,21 +128,103 @@
     state: present
     regexp: '^DOMAIN_NAME = '
     line: "DOMAIN_NAME = '{{ domain_name }}'"
+  notify:
+    - Restart django services
 
-# The mosquitto listener binds eth-local only (roles/mqtt), so the
-# consumer must dial that address -- 127.0.0.1 is not listening.
-- name: FLEET_MQTT broker address for the fleet consumer
+# Where the site reads whether a deploy is in progress (/fleet/deploy-hold.json,
+# fpgas.online-site issue 277): the fleet watchdog's own configuration, which
+# names the boards' root and the wave window (roles/fleet_watchdog). Only where
+# that role writes it, the gateways with switches; elsewhere the line is
+# removed and the page is 404, a site without the feature. The file is 0644, and
+# the site runs as the watchdog's own user, so it needs no grant.
+- name: FLEET_WATCHDOG_CONFIG
+  ansible.builtin.lineinfile:
+    path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
+    state: "{{ 'present' if switches is defined else 'absent' }}"
+    regexp: '^FLEET_WATCHDOG_CONFIG = '
+    line: "FLEET_WATCHDOG_CONFIG = '/etc/fpgas/watchdog.yml'"
+  notify:
+    - Restart django services
+
+# The fleet consumer's MQTT client id (site issue 258). The broker keeps the
+# consumer's session under that id, and a second client that connects with it
+# takes the session over; the old fixed id was in the site's public code. So
+# each gateway makes its own once, keeps it, and gives it only to the site.
+- name: The fleet consumer's own MQTT client id, made once
+  ansible.builtin.copy:
+    dest: /etc/fpgas-online-fleet-consumer-id
+    content: "fpgas-site-{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_lowercase', 'digits']) }}\n"
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  when: fleet_broker | default(false)
+  no_log: true
+
+- name: Read the fleet consumer's MQTT client id
+  ansible.builtin.slurp:
+    src: /etc/fpgas-online-fleet-consumer-id
+  register: site_fleet_consumer_id
+  when: fleet_broker | default(false)
+  no_log: true
+
+# The broker lets anonymous clients (the Pis) publish Pi records and nothing
+# else (roles/mqtt); the consumer and the switch poller log in with the
+# gateway's login (roles/mqtt_credentials).
+- name: The gateway services' broker login
+  ansible.builtin.include_role:
+    name: mqtt_credentials
+    # its defaults (the login's user and directory) are used by the tasks after this one
+    public: true
+  when: fleet_broker | default(false)
+
+# Before they get the login: the installed consumer and poller must read it,
+# or they would run without an error and the broker would send them nothing
+# and drop their records (fpgas.online-site issue 258). This fails, naming the
+# change each needs, when site or poe main is older than the login.
+- name: The installed fleet consumer and switch poller log in to the broker
+  ansible.builtin.script:
+    cmd: >-
+      check_fleet_mqtt_keys.py
+      'fleet.management.commands.fleet_consumer=fpgas.online-site pull request 260'
+      {% if switches is defined %}'snmp_switch.management.commands.switch_poller=fpgas.online-poe pull request 40'{% endif %}
+    executable: "{{ django_dir }}/venv/bin/python"
+  changed_when: false
+  when: fleet_broker | default(false)
+
+# The mosquitto listener binds eth-local only (roles/mqtt), so the consumer
+# must dial that address -- 127.0.0.1 is not listening. local_settings.py is
+# 0640, owner the site's user, group www-data, like the other secrets in it.
+- name: FLEET_MQTT broker address, login and client id for the fleet consumer and the switch poller
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
     state: present
     regexp: '^FLEET_MQTT = '
-    line: "FLEET_MQTT = {'host': '{{ eth_local_address }}', 'port': 1883}"
+    line: >-
+      FLEET_MQTT = {'host': '{{ eth_local_address }}', 'port': 1883,
+      'username': '{{ mqtt_credentials_user }}', 'password': '{{ mqtt_credentials_password }}',
+      'client_id': '{{ site_fleet_consumer_id.content | b64decode | trim }}'}
   when: fleet_broker | default(false)
+  no_log: true
+  # the switch poller and the pages read FLEET_MQTT too: without the login the poller's records would be refused
   notify:
+    - Restart django services
+    - Restart switch-poller
     - Restart fleet-consumer
 
-# The switch poller's topic site name, and the PoE views' and poller's lease release (the script and its sudoers
-# rule exist on per-port hosts only: roles/pxe, lease_events.yml).
+# A Reset may leave its on to the switch poller only where the poller runs (roles/site/defaults/main.yml).
+- name: Assert site_snmp_switch_owed_on_finisher is true or false, and true only where the switch poller runs
+  ansible.builtin.assert:
+    that:
+      - site_snmp_switch_owed_on_finisher is boolean
+      - not site_snmp_switch_owed_on_finisher or (switches is defined and (fleet_broker | default(false)))
+    fail_msg: >-
+      site_snmp_switch_owed_on_finisher must be true or false, and may be true only on a host that runs the switch
+      poller (switches defined and fleet_broker true): roles/site/defaults/main.yml; got
+      {{ site_snmp_switch_owed_on_finisher | default('nothing') }}.
+
+# The switch poller's topic site name, the lease release of the PoE views, the poller and the fleet consumer (the script and its sudoers
+# rule exist on per-port hosts only: roles/pxe, lease_events.yml), and whether a Reset leaves its on to the poller (the assert above).
 - name: Switch poller and lease release settings (per-port hosts)
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
@@ -150,12 +234,14 @@
   loop:
     - {key: SWITCH_POLLER_SITE, value: "'{{ fleet_site }}'"}
     - {key: SNMP_SWITCH_LEASE_RELEASE, value: "True"}
+    - {key: SNMP_SWITCH_OWED_ON_FINISHER, value: "{{ site_snmp_switch_owed_on_finisher | ternary('True', 'False') }}"}
   loop_control:
     label: "{{ item.key }}"
   when: switches is defined and (fleet_broker | default(false))
   notify:
     - Restart django services
     - Restart switch-poller
+    - Restart fleet-consumer
 
 # The zone the site's pages give clock times in (site PR #74's management
 # dashboards). Without it they fall back to the gateway's own zone, UTC, which
@@ -192,16 +278,49 @@
   notify:
     - Restart django services
 
-# Welland runs ahead of the stable ps1 site, so its pages carry a banner
-# pointing visitors there. Written on EVERY host rather than only the ones that
-# want it, so a host that is switched back gets an explicit False rather than
-# keeping a stale True that nothing would ever remove.
+# Welland is where new work lands first, so its pages carry a banner that says
+# so. Written on EVERY host rather than only the ones that want it, so a host
+# that is switched back gets an explicit False rather than keeping a stale True
+# that nothing would ever remove.
 - name: Under-construction banner
   ansible.builtin.lineinfile:
     path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
     state: present
     regexp: '^UNDER_CONSTRUCTION = '
     line: "UNDER_CONSTRUCTION = {{ 'True' if site_under_construction | bool else 'False' }}"
+  notify:
+    - Restart django services
+
+# The words for where the site is and whom to write to (roles/site/defaults).
+# Written on EVERY host, as the banner above: a host that names none gets an
+# explicit empty setting, not a stale line from an earlier converge. A string
+# where a list belongs would reach the page as one address a letter, so the
+# form is checked first.
+- name: Assert the site's place and contact addresses are of the form the pages need
+  vars:
+    site_email_form: '^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+  ansible.builtin.assert:
+    that:
+      - site_place is string
+      - site_place_short is string
+      - site_contact_emails is sequence and site_contact_emails is not string and site_contact_emails is not mapping
+      - site_contact_emails | reject('match', site_email_form) | length == 0
+    fail_msg: >-
+      site_place and site_place_short must be strings and site_contact_emails a
+      list of e-mail addresses (roles/site/defaults/main.yml).
+
+- name: The site's place and contact addresses
+  ansible.builtin.lineinfile:
+    path: "{{ django_dir }}/{{ django_project_name }}/local_settings.py"
+    state: present
+    regexp: "^{{ item.key }} = "
+    line: "{{ item.key }} = {{ item.value | to_json }}"
+  loop:
+    - {key: SITE_PLACE, value: "{{ site_place }}"}
+    - {key: SITE_PLACE_SHORT, value: "{{ site_place_short }}"}
+    - {key: SITE_CONTACT_EMAILS, value: "{{ site_contact_emails }}"}
+  loop_control:
+    label: "{{ item.key }}"
   notify:
     - Restart django services
 
@@ -248,6 +367,8 @@
     state: present
     regexp: '^STATIC_ROOT = '
     line: "STATIC_ROOT = '{{ static_dir }}'"
+  notify:
+    - Restart django services
 
 - name: Manage.py
   ansible.builtin.copy:

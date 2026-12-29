@@ -1,0 +1,11 @@
+---
+# Runs last of the gateway's roles (site.yml). What it needs is there by then:
+# the switches' file (switch_vlans), the ports' interfaces (vlan_ports), the
+# lease release script (pxe) and the boards' console lines (netconsole).
+- name: Install the gateway's service
+  ansible.builtin.include_tasks: on.yml
+  when: gateway_api_enabled | bool
+
+- name: Remove the gateway's service
+  ansible.builtin.include_tasks: off.yml
+  when: not gateway_api_enabled | bool

@@ -60,3 +60,18 @@ def test_verify_server_checks_the_loaded_ipv6_dnat_rules():
     text = VERIFY_SERVER.read_text()
     assert "nft list chain ip6 nat prerouting" in text
     assert "Assert the IPv6 per-board DNAT rules are there and limited to the uplink interface" in text
+
+
+def _legacy_half() -> str:
+    text = TEMPLATE.read_text()
+    start = text.index("{% else %}", text.index("{% if switches is defined %}"))
+    return text[start:]
+
+
+def test_the_legacy_form_forwards_only_to_the_boards():
+    # Every DNAT rule of the legacy (no switches) half goes to a board's address, one per entry of switch.nos;
+    # nothing on the boards' network is forwarded from the uplink but the boards' own ports.
+    rules = [line.strip() for line in _legacy_half().splitlines() if " dnat to " in line and not line.lstrip().startswith("#")]
+    assert rules, "the legacy half of the firewall template has no DNAT rules: has the template moved?"
+    for rule in rules:
+        assert "dnat to {{ pib_network }}.{{ 100+pi.port}}:" in rule, f"DNAT rule to something other than a board: {rule}"

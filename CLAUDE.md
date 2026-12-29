@@ -25,7 +25,10 @@ the provisioned root as a public OCI image at `ghcr.io/fpgas-online/nfsroot`
 pulls is moved only by `vm-test.yml`'s promote job, on main, after the
 virtual Pi has netbooted that image and registered). The server
 runs dnsmasq (DHCP/TFTP), NFS, and a Django web app; its `img` role pulls the
-image (podman, digest-stamped) and extracts it to `/srv/nfs/rpi/<dist>`, and
+image (podman, digest-stamped) and extracts it to `/srv/nfs/rpi/<dist>` (the
+single root, at every site today; the versioned layout,
+`/srv/nfs/rpi/versions/<id>` with `current` naming the one the Pis boot, is on
+only in the CI VM: `ansible/roles/nfsroot_versions/README.md`), and
 `fixpi` applies the site layer (pi password, ssh host keys, controller
 authorized_keys, the Tiny Tapeout bridge's enablement, per-site config) on top. The image build
 keeps the site layer out with `fixpi_image_build` (true only in
@@ -44,7 +47,7 @@ the pre-provisioned NFS root.
 
 The infra repo does NOT embed application source code. Instead, roles install packages
 from other repos:
-- `site` role: `pip install fpgas-online-site fpgas-online-poe[cli]`
+- `site` role: `fpgas-online-site`, and the packages in its `gateway-requirements.txt`, `fpgas-online-poe` among them (role `site_venv`)
 - `onpi` role: `apt install fpgas-online-setup-pi` (baked into the CI image)
 - `cam_pi` role: `apt install fpgas-online-cam` (baked into the CI image)
 - `fpgas_apt` role: Adds the fpgas.online apt repository (baked into the CI image)
@@ -57,13 +60,13 @@ from other repos:
    The schedule asks for hourly but GitHub starts it about every 4-6 hours;
    the first scheduled run once the base stage is a day old rebuilds from
    the RasPiOS download
-2. `site.yml` runs `nbp`/`uhubctl`/`pig` plays against the server via SSH;
+2. `site.yml` runs the `nbp` and `pig` plays against the server via SSH;
    the `img` role pulls+extracts the image and `fixpi` applies the site layer
 3. `verify-server.yml` checks the x86 setup (TFTP, NFS, dnsmasq, NFS root packages/config)
 4. Pis PXE boot from the fully-provisioned server
 5. `verify-pi.yml` checks running Pis (NFS mount, overlayfs, services, packages)
 
-**Deploys run whole playbooks** (issue #157):
+**Deploys run whole playbooks**:
 
 - A deploy or a verification runs the whole playbook -- `site.yml` (or
   `web.yml`), `verify-server.yml`, `verify-pi.yml` -- never with `--tags`
@@ -81,7 +84,7 @@ from other repos:
 
 ### Key Files
 
-- `ansible/site.yml` -- Main playbook with host groups: nbp (server), uhubctl, pig (web), pi
+- `ansible/site.yml` -- Main playbook with host groups: nbp (server), uhubctl (no host), pig (web)
 - `ansible/web.yml` -- Web tier play (site, wssh, stream_server, ttsite); imported by site.yml, runnable alone
 - `ansible/verify-server.yml` -- Server-side verification (TFTP, NFS, packages, config)
 - `ansible/verify-pi.yml` -- Pi-side verification (boot, overlayfs, services) — same for test and production
@@ -96,10 +99,18 @@ from other repos:
 
 - **`welland.fpgas.online`** (`tweed.welland.mithis.com`) -- Welland, South Australia.
   Two network interfaces: eth-local (10.21.0.1, FPGA network) and eth-uplink (upstream).
-  PoE switch: Netgear S3300. FPGA boards: Arty, NeTV2, Fomu, TT FPGA, Acorn CLE-215+.
-- **`ps1.fpgas.online`** (`val2`) -- Pumping Station: One hackerspace, Chicago, IL.
+  PoE switches: a Netgear GSM7252PS, the head switch that tweed's eth-local
+  trunks to, and a Netgear S3300 downstream of it; `switches:` in
+  `ansible/inventory/host_vars/fpgas.online.yml` is the source.
+  FPGA boards: Arty, NeTV2, Fomu, TT FPGA, Acorn CLE-215+.
+- **`ps1.fpgas.online`** -- Pumping Station: One hackerspace, Chicago, IL.
+  A read on 6 October 2026 found the gateway calling itself `kas1`, on Debian
+  13; the site notes call it `val2` (fpgas.online-test-designs issue 294).
+  docs.fpgas.online's `docs/sites/ps1-gateway.md` has that read.
   Two network interfaces: eth-local (10.21.0.1/24, RPi network) and eth-uplink (76.227.131.147/25).
-  PoE switch: Netgear FS728TPv2. FPGA boards: Arty A7, LiteFury.
+  PoE switch: Netgear FS728TPv2. Which boards are on which host: the site notes,
+  `docs/hardware/site-ps1.md` in fpgas.online-test-designs, which differ from
+  that read (the same issue 294).
 
 ### Testing
 

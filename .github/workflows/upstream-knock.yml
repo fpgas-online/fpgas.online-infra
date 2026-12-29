@@ -1,0 +1,59 @@
+name: Upstream knock
+
+# Started by hand only, in a slot agreed with whoever holds the site's
+# gateway, who captures its uplink at the same time (docs/upstream-gateway/
+# check.md). A GitHub runner is outside every site's network. It sends only
+# the check page's IPv4 lines; see tests/ci/upstream_knock.py.
+
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: "Site name, e.g. welland.fpgas.online"
+        required: true
+        default: welland.fpgas.online
+      board_port:
+        description: "ssh port of one idle board, <switch><pp>22, e.g. 20722"
+        required: true
+      setup_ports:
+        description: "ssh ports of the setup port on each switch, comma separated; must be closed"
+        required: true
+        default: "10122,20122"
+      marker_seconds:
+        description: "Seconds of marker packets before the knocks (0 to 600)"
+        required: true
+        default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-knock
+  cancel-in-progress: false
+
+jobs:
+  knock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install uv
+        # The same pin as lint.yml.
+        uses: astral-sh/setup-uv@v8.1.0
+
+      - name: Install the tools the check page names
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends netcat-openbsd bind9-dnsutils curl openssh-client
+
+      - name: Knock
+        env:
+          KNOCK_HOST: ${{ inputs.host }}
+          KNOCK_BOARD_PORT: ${{ inputs.board_port }}
+          KNOCK_SETUP_PORTS: ${{ inputs.setup_ports }}
+          KNOCK_MARKER_SECONDS: ${{ inputs.marker_seconds }}
+        run: >-
+          uv run --no-project tests/ci/upstream_knock.py
+          --host "$KNOCK_HOST"
+          --board-port "$KNOCK_BOARD_PORT"
+          --setup-ports "$KNOCK_SETUP_PORTS"
+          --marker-seconds "$KNOCK_MARKER_SECONDS"

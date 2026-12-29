@@ -1,0 +1,26 @@
+---
+# Make nginx load each certificate certbot renews (issue #304).
+#
+# Certificates come from `certbot certonly --webroot`, which only writes the
+# new files: nothing in that method tells nginx. On 2026-11-24 both public
+# names on tweed served certificates that had expired, a month after certbot
+# had renewed them. Every role that requests a certificate (site, ttsite,
+# apt_cache) includes this one.
+#
+# A file in renewal-hooks/deploy/ rather than a deploy_hook line per lineage:
+# it covers every certificate on the host, those requested by hand too, and
+# certbot rewrites the per-lineage files itself.
+- name: Create certbot's deploy hook directory
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    mode: "0755"
+
+- name: Install the deploy hook that reloads nginx
+  ansible.builtin.copy:
+    src: reload-nginx
+    dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
+    mode: "0755"
+  # Until now nothing reloaded nginx: it may hold a certificate certbot has
+  # already replaced.
+  notify: Reload nginx (certbot_reload)

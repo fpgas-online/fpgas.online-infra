@@ -4,6 +4,27 @@
     name: apt-cacher-ng
     state: present
 
+# acng adds up every Remap- line it reads, and no later line or file can
+# take one away (acng 3.7.5 src/acfg.cc "Remap-", src/remotedb.cc
+# AddRemapInfo). So the package's acng.conf, which names remaps not used
+# here, is diverted (dpkg installs the package's versions of it under the
+# diverted name, which acng does not read: it is not *.conf), and the role
+# installs its own: the package's settings with Debian's two remaps only.
+- name: Divert the package's acng.conf
+  community.general.dpkg_divert:
+    path: "{{ apt_cache_conf_dir }}/acng.conf"
+    divert: "{{ apt_cache_package_conf_diverted }}"
+    rename: true
+
+- name: Install the role's acng.conf
+  ansible.builtin.template:
+    src: acng.conf.j2
+    dest: "{{ apt_cache_conf_dir }}/acng.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart apt-cacher-ng (apt-cache)
+
 - name: Configure apt-cacher-ng (port, upstream proxy, remaps)
   ansible.builtin.template:
     src: zzz_override.conf.j2
@@ -25,12 +46,88 @@
     label: "{{ item.name }}"
   notify: Restart apt-cacher-ng (apt-cache)
 
+- name: Backend of the stock Debian remap
+  ansible.builtin.copy:
+    content: "{{ apt_cache_debian_backend }}\n"
+    dest: /etc/apt-cacher-ng/backends_debian
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart apt-cacher-ng (apt-cache)
+
 - name: Remove the backends of retired remaps
   ansible.builtin.file:
     path: "/etc/apt-cacher-ng/backends_{{ item }}"
     state: absent
   loop: "{{ apt_cache_retired_remaps }}"
   notify: Restart apt-cacher-ng (apt-cache)
+
+# The package's daily cron job runs expiration through the report page,
+# with the credentials below.
+- name: Keep the daily maintenance cron job on
+  ansible.builtin.lineinfile:
+    path: /etc/default/apt-cacher-ng
+    regexp: '^\s*NO_CRON_RUN='
+    state: absent
+
+# The report page's credentials (defaults/main.yml): made once, here, from
+# the kernel's random source. Written to a root-only temporary file in the
+# same directory (its name does not end in .conf, so acng never reads it),
+# given acng's group and moved into place in one rename. The password is in
+# no argument list: printf is a shell builtin. A temporary file left by an
+# interrupted run is root-only and removed by the next one.
+- name: Find leftover temporary credential files
+  ansible.builtin.find:
+    paths: "{{ apt_cache_admin_auth_file | dirname }}"
+    patterns: ".{{ apt_cache_admin_auth_file | basename }}.*"
+    hidden: true
+  register: apt_cache_admin_tmp
+
+- name: Remove leftover temporary credential files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ apt_cache_admin_tmp.files | map(attribute='path') | list }}"
+
+- name: Make the report page's credentials
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    tmp=$(mktemp "{{ apt_cache_admin_auth_file | dirname }}/.{{ apt_cache_admin_auth_file | basename }}.XXXXXXXX")
+    pw=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 40 || true)
+    [[ "$pw" =~ ^[A-Za-z0-9]{40}$ ]]
+    printf 'AdminAuth: %s:%s\n' '{{ apt_cache_admin_user }}' "$pw" > "$tmp"
+    chgrp {{ apt_cache_group }} "$tmp"
+    chmod 0640 "$tmp"
+    mv -T "$tmp" "{{ apt_cache_admin_auth_file }}"
+  args:
+    executable: /bin/bash
+    creates: "{{ apt_cache_admin_auth_file }}"
+  no_log: true
+  notify: Restart apt-cacher-ng (apt-cache)
+
+- name: The credentials file is root's, readable by acng's group only
+  ansible.builtin.file:
+    path: "{{ apt_cache_admin_auth_file }}"
+    owner: root
+    group: "{{ apt_cache_group }}"
+    mode: "0640"
+  notify: Restart apt-cacher-ng (apt-cache)
+
+- name: Find the cache's top-level entries
+  ansible.builtin.find:
+    paths: "{{ apt_cache_dir }}"
+    file_type: any
+    hidden: true
+  register: apt_cache_top
+
+- name: Remove cache entries that are not under a kept remap
+  ansible.builtin.file:
+    path: "{{ apt_cache_dir }}/{{ item }}"
+    state: absent
+  loop: >-
+    {{ apt_cache_top.files | map(attribute='path') | map('basename')
+       | reject('match', '_') | difference(apt_cache_kept_entries) | sort }}
 
 - name: Enable and start apt-cacher-ng
   ansible.builtin.systemd_service:

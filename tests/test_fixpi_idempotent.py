@@ -63,7 +63,7 @@ def _script(tmp_path: Path) -> tuple[str, Path, Path]:
     subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(pkg / DTB), str(dts)], check=True)
     template = _task("sunxi.yml", PUBLISH)["ansible.builtin.shell"]
     script = jinja2.Template(template).render(
-        nfs_root=nfs_root, tftp_root=tftp_root, fixpi_sunxi_kver=KVER, item=DTB,
+        nfs_root=nfs_root, nfsroot_boot_build_dir=tftp_root, fixpi_sunxi_kver=KVER, item=DTB,
         fixpi_sunxi_i2c_nodes=DEFAULTS["fixpi_sunxi_i2c_nodes"],
         fixpi_sunxi_uart_nodes=DEFAULTS["fixpi_sunxi_uart_nodes"],
     )
@@ -111,7 +111,7 @@ def test_the_copy_then_patch_in_place_tasks_are_gone():
     assert "Enable the header I2C controllers in the published sunxi DTBs" not in text
     script = _task("sunxi.yml", PUBLISH)["ansible.builtin.shell"]
     assert re.search(r'mv -f "\$staged" "\$dst"', script)
-    assert "{{ tftp_root }}/sunxi/dtbs/{{ item }}" in script
+    assert "{{ nfsroot_boot_build_dir }}/sunxi/dtbs/{{ item }}" in script
 
 
 def test_enable_sshd_keeps_the_markers_times():

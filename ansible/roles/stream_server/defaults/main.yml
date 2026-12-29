@@ -1,0 +1,4 @@
+---
+# The port of the RTMP server (nginx-rtmp.service): the Pis publish to it and
+# mediamtx (roles/webrtc, webrtc_rtmp_source_port) pulls from it.
+stream_server_rtmp_port: 1935

@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# The gateway's HTTP service (fpgas.online-gw). Its README gives StartLimitIntervalSec, KillMode, TimeoutStopSec,
+# Restart and RestartSec, with the reason for each.
+[Unit]
+Description=gives web servers the boards' ports, power and console lines
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User={{ gateway_api_user }}
+EnvironmentFile=/etc/fpgas-online/gw.env
+StateDirectory=fpgas-gw
+ExecStart={{ gateway_api_venv }}/bin/fpgas-gw serve --config /etc/fpgas-online/gw.yaml
+KillMode=mixed
+TimeoutStopSec=240
+Restart=on-failure
+RestartSec=10
+# No NoNewPrivileges: the service calls sudo for the one script that releases a port's leases. That script keeps a
+# lock in /run, so ProtectSystem is `full` and not `strict`.
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

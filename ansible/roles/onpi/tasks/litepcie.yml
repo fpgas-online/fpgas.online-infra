@@ -2,20 +2,22 @@
 # litepcie.ko for the Acorn PCIe SoC, prebuilt for the root's kernels, from fpgas.online-test-designs
 # (packaging/acorn-litepcie; its docs/plans/2026-09-25-acorn-litepcie-packages-design.md).
 #
-# fpgas-verify's Acorn `dma` test moves blocks between the Pi's RAM and the board's DDR3 through this driver.
-# Without it the test is not run. The root cannot build the module for itself: it is 32-bit, the kernel a
+# It is for a person at the board: litepcie_util (the -utils package below) talks to the SoC through it, for
+# example its DMA test between the Pi's RAM and the board's DDR3. fpgas-verify does not use it: its Acorn check
+# reads BAR0 itself, and unbinds the driver for the check if an operator has loaded it, then binds it again.
+# The root cannot build the module for itself: it is 32-bit, the kernel a
 # Pi 5 boots is 64-bit, and what DKMS built on a board would be gone at the next boot (the root is read-only
 # under a tmpfs overlay). So the modules come as packages, one per kernel:
 #
 #   fpgas-online-acorn-litepcie-modules-<kernel>   litepcie.ko and liteuart.ko for that kernel
-#   fpgas-online-acorn-litepcie-common             `blacklist litepcie`: nothing loads it at boot; the
-#                                                  boot check loads it for its test and removes it again
+#   fpgas-online-acorn-litepcie-common             `blacklist litepcie`: nothing loads it at boot, and
+#                                                  the boot check does not load it
 #   fpgas-online-acorn-litepcie-utils              litepcie_util, for a person at the board
 #
 # Which kernels: every installed one a Pi 5 or CM5 can boot, from kernel 6.12 on (files/litepcie_modules.py).
 # Such a kernel with no module package fails the build here: a root whose Pi 5 kernel has no driver would
-# boot and quietly leave the test out. The packages for a new Raspberry Pi kernel appear within a day of the
-# kernel.
+# boot, and litepcie_util would quietly have nothing to talk through. The packages for a new Raspberry Pi
+# kernel appear within a day of the kernel.
 #
 # Module packages exist only from 6.12 on (fpgas.online-test-designs packaging/acorn-litepcie/kernels.toml,
 # min_kernel). A root built from scratch still carries the base image's linux-image-6.6.31+rpt-rpi-v8 beside
@@ -66,7 +68,8 @@
     name: "{{ ['fpgas-online-acorn-litepcie-common', 'fpgas-online-acorn-litepcie-utils'] + onpi_litepcie_packages.stdout_lines }}"
     state: latest
 
-# The packages run depmod themselves. This is what the boot check's `modprobe litepcie` needs to be true.
+# The packages run depmod themselves. This is what `modprobe litepcie`, by a person at the board, needs to be
+# true.
 - name: Find litepcie.ko for each of those kernels
   ansible.builtin.command: "/sbin/modinfo -k {{ item | regex_replace('^.*-modules-(.*):[^:]+$', '\\1') }} -F filename litepcie"
   register: onpi_litepcie_modinfo

@@ -214,7 +214,7 @@ asserts `switches is defined` when `nfsroot_versioned` is on.
 | `nfsroot_mount_dir` (the path a board mounts) | `deploy.yml`'s include `vars:`; `inventory-ci-nfsroot` | `{{ nfs_root }}` | `<base>/versions/<id>`; **undefined** outside the deploy |
 | `nfsroot_legacy_dir` | inventory (`srv.yml`), a literal | unused | `<base>/bookworm`; used only after a `stat` shows it exists |
 | `vault_nfsroot_*`, `nfsroot_*_pub` (the keys) | host_vars | unused | see "Keys" |
-| `nfsroot_versions_min_free_gb`, `nfsroot_versions_legacy_name`, `nfsroot_versions_publish`, `nfsroot_versions_root_uid`, `nfsroot_versions_pi_uid` | role defaults | unused | `12`, `legacy-bookworm`, `true`, `0`, `1000` |
+| `nfsroot_versions_min_free_gb`, `nfsroot_versions_legacy_name`, `nfsroot_versions_publish`, `nfsroot_versions_root_uid`, `nfsroot_versions_pi_uid`, `nfsroot_versions_root_gid`, `nfsroot_versions_pi_gid` | role defaults | unused | `12`, `legacy-bookworm`, `true`, `0`, `1000`, `0`, `1000` |
 
 The 188 uses of `nfs_root` under `ansible/` are not edited: `nfs_root` means
 "the tree this run works on", and `deploy.yml` sets it and `nfsroot_mount_dir`
@@ -325,8 +325,9 @@ state on the gateway.
 Every task that handles private key material has `no_log: true` and
 `diff: false`, because the deploy runbooks use `--diff`, which would print a
 `copy content:` in full, on failure too. The owners come from
-`nfsroot_versions_root_uid` and `nfsroot_versions_pi_uid`, which the pytest
-job sets to its own uid. On a versioned site the role fails before building if
+`nfsroot_versions_root_uid` and `nfsroot_versions_pi_uid`, and the groups from
+`nfsroot_versions_root_gid` and `nfsroot_versions_pi_gid`, which the pytest
+job sets to its own uid and gid (a CI runner's gid is not its uid). On a versioned site the role fails before building if
 any key variable is undefined. The CI VM gets throwaway test keys in plain
 text in `tests/inventory/host_vars/test-vm.yml`. While `nfsroot_legacy_dir`
 exists, the role also fails if `nfsroot_ssh_host_ed25519_key_pub` differs from
@@ -406,6 +407,46 @@ On the old root it reboots by the version rule (C2). A mixed kernel and
 all (no watchdog runs; `verify-pi.yml` sees the board unreachable) or run on
 the current version with missing modules, which `verify-pi.yml` finds by
 checking `/lib/modules/$(uname -r)`. Either needs a power-cycle.
+
+## The setup port's boot tree (amendment, 23 Dec 2026)
+
+Added after this spec was written (infra 6edc49e, 18 Oct 2026, "the setup /
+config port"): on a site with `setup_port` (welland has port 1; the VM test
+port 2), fixpi's `setup-port.yml` runs `setup_port_tree.py <tftp_root>
+<setup_port_tftp_root>`, which builds `<nfs_root>/boot-setup` from the
+fleet's `boot/`: hard links file by file, except `config.txt` and the two
+cmdline files, which it rewrites. `pxe` creates that directory
+(`pxe/tasks/main.yml`, "Create the setup port's TFTP root"), `ports.conf.j2`
+gives it to each switch's setup-port VLAN as its `tftp-root`, and
+`verify-server.yml` compares it with the fleet's tree. Today
+`setup_port_tftp_root` is `{{ nfs_root }}/boot-setup`, one path for building
+and serving.
+
+On a versioned site it is part of each version:
+
+- **Built inside the deploy:** fixpi builds `work/<id>/boot-setup` from
+  `work/<id>/boot` (the deploy's `nfs_root`), after `tweeks.yml` has written
+  that version's `config.txt`. Its cmdline files are derived from the
+  version's own, so they name `versions/<id>/root` like the fleet's. The
+  script's hard links stay inside the one version; the link-dest rsync (`-H`)
+  keeps them.
+- **Served through `current`:** dnsmasq's per-VLAN `tftp-root`, `pxe`'s
+  directory task and `verify-server.yml` use the served path,
+  `{{ nfsroot_served_dir }}/boot-setup`. So the variable splits like
+  `tftp_root` and `nfsroot_boot_build_dir`: `setup_port_tftp_root` (served)
+  is `{{ nfsroot_served_dir }}/boot-setup`, and the script's second argument
+  becomes a build variable, `{{ nfs_root }}/boot-setup`. On a single-root site
+  both are today's path.
+- **Never created through `current`:** `pxe`'s "Create the setup port's TFTP
+  root" would otherwise write into the legacy tree or a published version. On
+  a versioned site it is skipped; the layout step creates `empty/boot-setup`
+  beside `empty/boot` on a site with `setup_port`, and the legacy tree already
+  has its own.
+- **Checked:** step 7 of the deploy ("Check the tree") also checks that
+  `boot-setup/cmdline.txt` and `cmdline-pi5.txt` name `versions/<id>`.
+
+This belongs to steps 3 (the build, the split variable, the check) and 5 (the
+served path, `pxe`, `empty/boot-setup`) of "Implementation order".
 
 ## CI publishing (part of this series)
 
@@ -665,6 +706,7 @@ Before:
 | `ansible/roles/apt_cache/tasks/nfsroot.yml` | none |
 | `ansible/roles/fixpi/templates/boot/cmdline.txt.j2:1`, `cmdline-pi5.txt.j2:1`, `default-arm-sunxi.j2:18`, `templates/etc/fstab.j2:2-3` | `nfs_root` becomes `nfsroot_mount_dir` |
 | `ansible/roles/fixpi/tasks/userconf.yml:52-56,107-112,121` | the shadow warning skipped on a versioned site; `regenerate: never`; hardcoded `/srv/nfs/rpi/{{ dist }}` becomes `{{ nfs_root }}` (it would chown the legacy root and leave the new `.ssh` owned by root) |
+| `ansible/roles/fixpi/tasks/setup-port.yml`, `ansible/roles/pxe/tasks/main.yml` ("Create the setup port's TFTP root"), `pxe/templates/ports.conf.j2`, `verify-server.yml` (the setup tree's checks) | "The setup port's boot tree": built in `work/<id>/boot-setup`, served through `current`, never created through it |
 | `ansible/roles/fixpi/tasks/sunxi.yml:27,36,47,66,67,80` | `tftp_root` becomes `nfsroot_boot_build_dir` |
 | `ansible/roles/fixpi/tasks/netboot.yml:8-22` | the `/srv/tftp` links name `{{ nfsroot_served_dir }}/boot`, with `force: true` (the target is absent while `current -> empty`) |
 | `ansible/roles/fixpi/tasks/verify/main.yml:94` | expect the resolved version path in the sunxi PXE config |
@@ -782,7 +824,12 @@ passes `verify-pi.yml`. Added:
    does not read `/etc/nfsroot-watchdog/generation` through the overlay:
    `publish` replaced A's marker, so that one file can answer ESTALE there,
    which is expected and harmless. The timer only runs every 60 s, hence the
-   explicit check.
+   explicit check. Then, still before any restart, two **new** SSH logins to
+   the Pi, which is still running A: one by the pi password (the way a
+   visitor logs in) and one by key (the gateway's, as `verify-pi.yml` does).
+   Each runs a command and must succeed. This is the promise the whole
+   change exists for: publishing B must not break a new login on a board
+   that has not rebooted yet (amendment, 23 Dec 2026).
 3. Power-cycle the Pi. The harness has none (`-monitor none`,
    `tests/vm/vm_manager.py:416`), so it kills QEMU and runs `start_pi` again.
    The kernel prints `Kernel command line: ... nfsroot=.../versions/<B>/root`
@@ -811,7 +858,10 @@ to 7 are exercised only by the pytest job until step 8.
 2. The variables (including the versioned `tftp_root`), the guard, the layout
    step, and the nfsroot-watchdog checkout in the pytest job.
 3. The deploy: `deploy.yml`, the img split, the template and writer edits, the
-   build lock, the keys, the link-dest rsync and rename.
+   build lock, the keys, the link-dest rsync and rename. In two PRs: 3a the
+   img split and the build and mount paths, 3b the role's deploy files.
+   `deploy.yml` is included nowhere until step 6, which makes it the "Update
+   the Pi NFS root" play of a versioned site together with `publish`.
 4. Exports.
 5. TFTP: the `/srv/tftp` links and the `pxe`/`fixpi` verify tasks.
 6. Publish wiring. **Needs `publish` (nfsroot-watchdog #9) and #10.**
