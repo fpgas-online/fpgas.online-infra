@@ -69,6 +69,31 @@
     verify_pi_server: >-
       {{ verify_pi_via if (verify_pi_via | default('') | length) > 0
          else ((groups['nbp'] | default([]))[0] if (groups['nbp'] | default([]) | length) == 1 else '') }}
+    # When systemd-networkd last acquired the uplink's lease this boot, from
+    # its journal (journalctl -b -u systemd-networkd -o json): the last
+    # "DHCPv4 address ... acquired from" line's monotonic time, which the
+    # clock's jump at the first NTP sync does not move, as a wall-clock epoch.
+    # A Pi's journal is size-limited, so on a Pi up long enough that line is
+    # gone (#391): then there is no time, and a reason that says what the
+    # journal still holds, never a 0 that a later check reads as a time. A
+    # time before this boot or after now is refused the same way. No `{{`/`{%`
+    # in here: it is templated.
+    verify_pi_networkd_acquired: |
+      def networkd_acquired(lines, uptime, now):
+          entries = [json.loads(l) for l in lines if l.strip()]
+          last = next((e for e in reversed(entries)
+                       if "DHCPv4 address" in e.get("MESSAGE", "") and "acquired from" in e.get("MESSAGE", "")), None)
+          if last is None:
+              held = ("; the earliest is from " + str(int(min(int(e["__MONOTONIC_TIMESTAMP"]) for e in entries) / 1e6))
+                      + " s after boot" if entries else "")
+              return {"epoch": None, "reason": "no \"DHCPv4 address ... acquired from\" line among the "
+                      + str(len(entries)) + " networkd journal lines of this boot" + held
+                      + " (a size-limited journal loses old lines on a Pi up long enough)"}
+          epoch = int(now - uptime + int(last["__MONOTONIC_TIMESTAMP"]) / 1e6)
+          if not now - uptime - 1 <= epoch <= now + 1:
+              return {"epoch": None, "reason": "networkd's last acquisition reads as " + str(epoch)
+                      + ", outside this boot (" + str(int(now - uptime)) + " to " + str(int(now)) + ")"}
+          return {"epoch": epoch, "reason": ""}
     # The camera fpgas-cam would use, found the way it finds one
     # (find_camera() in fpgas.online-cam's gst-libcam.sh): a CSI sensor the
     # kernel bound (a v4l-subdev named "<driver> <i2c bus>-<addr>", e.g.
@@ -255,6 +280,7 @@
         verify_pi_collector: |
           import base64, configparser, json, os, subprocess, time
           {{ verify_pi_camera_probe }}
+          {{ verify_pi_networkd_acquired }}
           def run(*argv, timeout=60):
               try:
                   r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
@@ -326,12 +352,10 @@
               if acquired["rc"] != 0:  # the read itself failed (sudo, journald): say so, not "networkd never took it"
                   raise SystemExit("reading networkd's journal failed (rc " + str(acquired["rc"]) + "): "
                                    + acquired["stderr"][:400])
-              last = next((json.loads(l) for l in reversed(acquired["stdout_lines"])
-                            if "DHCPv4 address" in l and "acquired from" in l), None)
               with open("/proc/uptime") as f:
                   uptime = float(f.read().split()[0])
-              acquired_epoch = (int(time.time() - uptime + int(last["__MONOTONIC_TIMESTAMP"]) / 1e6)
-                                if last else 0)
+              now = time.time()
+              acquisition = networkd_acquired(acquired["stdout_lines"], uptime, now)
               ifindex = (read("/sys/class/net/" + uplink + "/ifindex") or b"").decode().strip() if uplink else ""
               lease_path = "/run/systemd/netif/leases/" + ifindex
               lease = {}
@@ -352,7 +376,9 @@
                   "initramfs_records": sorted(f for f in os.listdir("/run") if f.startswith("net-") and f.endswith(".conf")),
                   "carrier_before_networkd": before,
                   "carrier_now": now,
-                  "acquired_epoch": acquired_epoch,
+                  "acquired_epoch": acquisition["epoch"],
+                  "acquired_reason": acquisition["reason"],
+                  "now_epoch": int(now),
                   "units": run("systemctl", "is-active", "systemd-networkd.service", "fpgas-uplink-network.service",
                                "networkd-dispatcher.service"),
                   "packages": run("dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n",
@@ -676,6 +702,17 @@
       vars:
         verify_pi_gateway: "{{ hostvars[verify_pi_server].eth_local_address | default('10.21.0.1') }}"
 
+    # The renewal check below needs that time. Without it the gateway's
+    # journal would be read from the epoch's start, the whole of it, 24 times
+    # per Pi (#391): fail here instead, saying what the Pi's journal holds.
+    - name: Assert networkd's journal on the Pi says when it took the lease
+      ansible.builtin.assert:
+        that:
+          - verify_pi_network.acquired_epoch is not none
+        fail_msg: >-
+          {{ ansible_hostname }}: the renewal check cannot run: read with journalctl -b -u systemd-networkd
+          on the Pi, {{ verify_pi_network.acquired_reason }}.
+
     # The gateway's half of the heartbeat: dnsmasq logs (log-dhcp) a DHCPACK
     # at every renewal. A renewal is an ACK for this board's address and MAC
     # at least 30 s after networkd last acquired the lease this boot: the
@@ -684,13 +721,20 @@
     # renewal is still due, so the check waits for it (the retries cover T1 on
     # the 5 minute lease). Compared on the gateway's clock; the Pi's is synced
     # to it (the timesyncd check above).
+    # The read starts no earlier than one lease lifetime (and a minute for
+    # the two clocks) before the Pi's now: a Pi that renews has an ACK in
+    # that window, since networkd rewrites the lease file at every ACK and
+    # the lease check above wants that file younger than one lifetime. Even
+    # a good acquisition time from days ago then reads minutes of log, not
+    # days (#391). Each read is limited too.
     - name: Wait for the gateway to acknowledge a renewal by this Pi
       ansible.builtin.command:
-        argv: [journalctl, -u, dnsmasq, --no-pager, -o, cat,
-               "--since=@{{ verify_pi_network.acquired_epoch | int + 30 }}"]
+        argv: [journalctl, -u, dnsmasq, --no-pager, -o, cat, "--since=@{{ verify_pi_ack_since }}"]
       delegate_to: "{{ verify_pi_server }}"
       become: true
       changed_when: false
+      timeout: 60
+      when: verify_pi_network.acquired_epoch is not none
       register: verify_pi_dhcpacks
       until: >-
         verify_pi_dhcpacks.stdout_lines
@@ -699,22 +743,24 @@
       retries: 24
       delay: 10
       failed_when: false
+      vars:
+        verify_pi_ack_since: >-
+          {{ [verify_pi_network.acquired_epoch | int + 30,
+              verify_pi_network.now_epoch | int - (verify_pi_network.lease.lifetime_s | default(0) | int) - 60] | max }}
 
     - name: Assert the gateway acknowledged a renewal by this Pi
       ansible.builtin.assert:
         that:
-          - verify_pi_network.acquired_epoch | int > 0
           - verify_pi_dhcpacks.rc == 0
           - >-
             verify_pi_dhcpacks.stdout_lines
             | select('search', 'DHCPACK\\(\\S+\\) ' ~ (verify_pi_expected_ip | regex_escape) ~ ' ' ~ verify_pi_network.mac ~ '( |$)')
             | list | length > 0
         fail_msg: >-
-          {% if verify_pi_network.acquired_epoch | int == 0 %}networkd's journal on the Pi has no "DHCPv4 address ...
-          acquired from" this boot: networkd never took the lease.{% else %}No DHCPACK for {{ verify_pi_expected_ip }}
-          {{ verify_pi_network.mac }} in {{ verify_pi_server }}'s dnsmasq journal after networkd's acquisition
-          ({{ verify_pi_network.acquired_epoch }} + 30 s), waited 4 min: the Pi is not renewing. Its DHCP lines:
-          {{ verify_pi_dhcpacks.stdout_lines | select('search', verify_pi_network.mac) | list }}{% endif %}
+          No DHCPACK for {{ verify_pi_expected_ip }} {{ verify_pi_network.mac }} in {{ verify_pi_server }}'s
+          dnsmasq journal (rc {{ verify_pi_dhcpacks.rc }}) after networkd's acquisition
+          ({{ verify_pi_network.acquired_epoch }} + 30 s) and within one lease lifetime, waited 4 min: the Pi
+          is not renewing. Its DHCP lines: {{ verify_pi_dhcpacks.stdout_lines | select('search', verify_pi_network.mac) | list }}
 
     # IPv6 (decided 2026-10-07, PR #251): systemd-networkd gives the
     # board's interface (whatever its name) the port's address, <pib_network6_base><switch, two digits>::<port>, and a
