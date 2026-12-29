@@ -405,8 +405,9 @@ def test_verify_pi_checks_networkd_the_renewals_ntp_and_the_sites_record():
     # the gateway half runs on the gateway
     ack = text.split("- name: Wait for the gateway to acknowledge a renewal by this Pi")[1].split("- name:")[0]
     assert 'delegate_to: "{{ verify_pi_server }}"' in ack
-    # a renewal, not the boot's own exchanges: only ACKs from 30 s after networkd's first acquisition count
-    assert '"--since=@{{ verify_pi_network.acquired_epoch | int + 30 }}"' in ack
+    # a renewal, not the boot's own exchanges: only ACKs from 30 s after networkd's acquisition count, and
+    # none older than one lease lifetime before now (#391: the read is bounded; test below)
+    assert '"--since=@{{ verify_pi_ack_since }}"' in ack
     record = text.split("- name: Assert the site holds a network-state record from this boot")[1].split("- name:")[0]
     assert "== 'routable'" in record
 
@@ -844,3 +845,120 @@ def test_keep_configuration_says_why_it_must_be_explicit(network):
     generator = GENERATOR.read_text()
     assert "/ is the tmpfs overlay (overlayroot=tmpfs), not NFS" in generator
     assert "KeepConfiguration=yes" in network["Network"]
+
+
+# --- #391: no acquisition time means no renewal check, and the gateway read is bounded ----------------------------
+
+def _verify_pi_play() -> dict:
+    (play,) = [p for p in yaml.safe_load(VERIFY_PI.read_text()) if p["name"] == "Verify running Pi"]
+    return play
+
+
+def _networkd_acquired():
+    namespace: dict = {"json": json}
+    exec(_verify_pi_play()["vars"]["verify_pi_networkd_acquired"], namespace)  # noqa: S102 -- the playbook's own code
+    return namespace["networkd_acquired"]
+
+
+def _journal_line(message: str, monotonic_s: float) -> str:
+    return json.dumps({"MESSAGE": message, "__MONOTONIC_TIMESTAMP": str(int(monotonic_s * 1e6))})
+
+
+NOW, UPTIME = 1_800_000_000.0, 3600.0
+
+
+def test_networkd_acquired_reads_the_last_acquisition_as_wall_clock():
+    lines = [_journal_line("eth-uplink: DHCPv4 address 10.21.2.14/16, gateway 10.21.0.1 acquired from 10.21.0.1", 20),
+             _journal_line("eth-uplink: Gained IPv6LL", 21),
+             _journal_line("eth-uplink: DHCPv4 address 10.21.2.14/16, gateway 10.21.0.1 acquired from 10.21.0.1", 900)]
+    assert _networkd_acquired()(lines, UPTIME, NOW) == {"epoch": int(NOW - UPTIME + 900), "reason": ""}
+
+
+def test_networkd_acquired_without_the_line_gives_no_time_and_says_what_the_journal_holds():
+    """#391: the line lost from a size-limited journal was read as 0, and the gateway's whole journal with it."""
+    lines = [_journal_line("eth-uplink: Gained IPv6LL", 54_000), _journal_line("eth-uplink: Link UP", 60_000)]
+    got = _networkd_acquired()(lines, 90_000.0, NOW)
+    assert got["epoch"] is None
+    assert "among the 2 networkd journal lines of this boot; the earliest is from 54000 s after boot" in got["reason"]
+    empty = _networkd_acquired()([], UPTIME, NOW)
+    assert empty["epoch"] is None and "among the 0 networkd journal lines" in empty["reason"]
+
+
+def test_networkd_acquired_refuses_a_time_outside_this_boot():
+    line = _journal_line("eth-uplink: DHCPv4 address 10.21.2.14/16 acquired from 10.21.0.1", UPTIME + 600)
+    got = _networkd_acquired()([line], UPTIME, NOW)
+    assert got["epoch"] is None and "outside this boot" in got["reason"]
+
+
+def test_verify_pi_fails_before_the_gateway_read_when_there_is_no_acquisition_time():
+    names = [t.get("name") for t in _verify_pi_play()["tasks"]]
+    check = names.index("Assert networkd's journal on the Pi says when it took the lease")
+    wait = names.index("Wait for the gateway to acknowledge a renewal by this Pi")
+    assert check < wait
+    tasks = _verify_pi_play()["tasks"]
+    assert tasks[check]["ansible.builtin.assert"]["that"] == ["verify_pi_network.acquired_epoch is not none"]
+    assert "acquired_reason" in tasks[check]["ansible.builtin.assert"]["fail_msg"]
+    assert tasks[wait]["when"] == "verify_pi_network.acquired_epoch is not none"
+    assert tasks[wait]["timeout"] == 60
+    text = VERIFY_PI.read_text()
+    assert '"acquired_epoch": acquisition["epoch"]' in text and "if last else 0" not in text
+
+
+@pytest.mark.parametrize(("acquired_ago", "want_ago"), [(100, 70), (5 * 86400, 300 + 60)])
+def test_the_gateway_read_starts_at_the_later_of_acquisition_and_one_lifetime_ago(acquired_ago, want_ago):
+    """A recent acquisition: from it + 30 s. One from days ago: from one 300 s lifetime (and a minute) ago."""
+    import jinja2
+
+    wait = next(t for t in _verify_pi_play()["tasks"]
+                if t.get("name") == "Wait for the gateway to acknowledge a renewal by this Pi")
+    now = 1_800_000_000
+    network = {"acquired_epoch": now - acquired_ago, "now_epoch": now, "lease": {"lifetime_s": 300}}
+    since = jinja2.Environment().from_string(wait["vars"]["verify_pi_ack_since"]).render(verify_pi_network=network)
+    assert int(since) == now - want_ago
+
+
+def test_network_state_runs_and_reports_the_acquisition(tmp_path):
+    """The collector's own network_state(), templated as verify-pi templates it and run against stand-ins for the
+    Pi's files and commands (the review of #391's fix found a name it reused, which only a run shows)."""
+    import ast
+    import types
+
+    play = _verify_pi_play()
+    collect = next(t for t in play["tasks"] if t.get("name") == "Collect the Pi's state")
+    source = collect["vars"]["verify_pi_collector"]
+    for name in ("verify_pi_camera_probe", "verify_pi_networkd_acquired"):
+        source = source.replace("{{ " + name + " }}", play["vars"][name])
+    assert "{{" not in source and "{%" not in source
+    tree = ast.parse(source)
+    tree.body = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom, ast.FunctionDef))]
+    namespace: dict = {}
+    exec(compile(tree, "verify_pi_collector", "exec"), namespace)  # noqa: S102 -- the playbook's own code
+
+    uptime, now, mac = 3600.0, 1_800_000_000.0, "88:a2:9e:45:dd:be"
+    acquired = _journal_line("eth-uplink: DHCPv4 address 10.21.2.14/16 acquired from 10.21.0.1", 20)
+    files = {"/run/systemd/network/10-fpgas-uplink.network": f"[Match]\nMACAddress={mac}\n[Network]\n",
+             "/sys/class/net/eth-uplink/address": mac + "\n", "/sys/class/net/eth-uplink/ifindex": "2\n",
+             "/run/systemd/netif/leases/2": "ADDRESS=10.21.2.14\nSERVER_ADDRESS=10.21.0.1\nLIFETIME=300\n",
+             "/run/fpgas-uplink-network.carrier": "interface=eth-uplink\ncarrier_down_count=0\n"}
+
+    def read(path):
+        return files[path].encode() if path in files else None
+
+    def run(*argv, timeout=60):
+        out = acquired if "systemd-networkd" in argv and "journalctl" in argv else ""
+        return {"rc": 0, "stdout": out, "stderr": "", "stdout_lines": out.splitlines()}
+
+    real_os = namespace["os"]
+    fake_path = types.SimpleNamespace(exists=lambda p: p in files, isdir=lambda p: False, join=real_os.path.join)
+    namespace.update(
+        read=read, run=run,
+        os=types.SimpleNamespace(listdir=lambda d: ["eth-uplink", "lo"] if d == "/sys/class/net" else [],
+                                 path=fake_path, stat=lambda p: types.SimpleNamespace(st_mtime=now - 40)),
+        time=types.SimpleNamespace(time=lambda: now),
+        open=lambda path, *a, **k: __import__("io").StringIO(f"{uptime} 1.0\n") if path == "/proc/uptime"
+        else open(path, *a, **k))
+    state = namespace["network_state"]()
+    assert state["acquired_epoch"] == int(now - uptime + 20) and state["acquired_reason"] == ""
+    assert state["now_epoch"] == int(now)
+    assert state["lease"] == {"address": "10.21.2.14", "server": "10.21.0.1", "lifetime_s": 300, "age_s": 40}
+    assert state["carrier_now"]["carrier_down_count"] == ""  # read() has no counters here: still the dict
