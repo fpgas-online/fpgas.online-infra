@@ -915,3 +915,50 @@ def test_the_gateway_read_starts_at_the_later_of_acquisition_and_one_lifetime_ag
     network = {"acquired_epoch": now - acquired_ago, "now_epoch": now, "lease": {"lifetime_s": 300}}
     since = jinja2.Environment().from_string(wait["vars"]["verify_pi_ack_since"]).render(verify_pi_network=network)
     assert int(since) == now - want_ago
+
+
+def test_network_state_runs_and_reports_the_acquisition(tmp_path):
+    """The collector's own network_state(), templated as verify-pi templates it and run against stand-ins for the
+    Pi's files and commands (the review of #391's fix found a name it reused, which only a run shows)."""
+    import ast
+    import types
+
+    play = _verify_pi_play()
+    collect = next(t for t in play["tasks"] if t.get("name") == "Collect the Pi's state")
+    source = collect["vars"]["verify_pi_collector"]
+    for name in ("verify_pi_camera_probe", "verify_pi_networkd_acquired"):
+        source = source.replace("{{ " + name + " }}", play["vars"][name])
+    assert "{{" not in source and "{%" not in source
+    tree = ast.parse(source)
+    tree.body = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom, ast.FunctionDef))]
+    namespace: dict = {}
+    exec(compile(tree, "verify_pi_collector", "exec"), namespace)  # noqa: S102 -- the playbook's own code
+
+    uptime, now, mac = 3600.0, 1_800_000_000.0, "88:a2:9e:45:dd:be"
+    acquired = _journal_line("eth-uplink: DHCPv4 address 10.21.2.14/16 acquired from 10.21.0.1", 20)
+    files = {"/run/systemd/network/10-fpgas-uplink.network": f"[Match]\nMACAddress={mac}\n[Network]\n",
+             "/sys/class/net/eth-uplink/address": mac + "\n", "/sys/class/net/eth-uplink/ifindex": "2\n",
+             "/run/systemd/netif/leases/2": "ADDRESS=10.21.2.14\nSERVER_ADDRESS=10.21.0.1\nLIFETIME=300\n",
+             "/run/fpgas-uplink-network.carrier": "interface=eth-uplink\ncarrier_down_count=0\n"}
+
+    def read(path):
+        return files[path].encode() if path in files else None
+
+    def run(*argv, timeout=60):
+        out = acquired if "systemd-networkd" in argv and "journalctl" in argv else ""
+        return {"rc": 0, "stdout": out, "stderr": "", "stdout_lines": out.splitlines()}
+
+    real_os = namespace["os"]
+    fake_path = types.SimpleNamespace(exists=lambda p: p in files, isdir=lambda p: False, join=real_os.path.join)
+    namespace.update(
+        read=read, run=run,
+        os=types.SimpleNamespace(listdir=lambda d: ["eth-uplink", "lo"] if d == "/sys/class/net" else [],
+                                 path=fake_path, stat=lambda p: types.SimpleNamespace(st_mtime=now - 40)),
+        time=types.SimpleNamespace(time=lambda: now),
+        open=lambda path, *a, **k: __import__("io").StringIO(f"{uptime} 1.0\n") if path == "/proc/uptime"
+        else open(path, *a, **k))
+    state = namespace["network_state"]()
+    assert state["acquired_epoch"] == int(now - uptime + 20) and state["acquired_reason"] == ""
+    assert state["now_epoch"] == int(now)
+    assert state["lease"] == {"address": "10.21.2.14", "server": "10.21.0.1", "lifetime_s": 300, "age_s": 40}
+    assert state["carrier_now"]["carrier_down_count"] == ""  # read() has no counters here: still the dict

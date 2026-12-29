@@ -354,8 +354,8 @@
                                    + acquired["stderr"][:400])
               with open("/proc/uptime") as f:
                   uptime = float(f.read().split()[0])
-              now = time.time()
-              acquisition = networkd_acquired(acquired["stdout_lines"], uptime, now)
+              now_s = time.time()  # not `now`: that name holds the carrier counters below
+              acquisition = networkd_acquired(acquired["stdout_lines"], uptime, now_s)
               ifindex = (read("/sys/class/net/" + uplink + "/ifindex") or b"").decode().strip() if uplink else ""
               lease_path = "/run/systemd/netif/leases/" + ifindex
               lease = {}
@@ -378,7 +378,7 @@
                   "carrier_now": now,
                   "acquired_epoch": acquisition["epoch"],
                   "acquired_reason": acquisition["reason"],
-                  "now_epoch": int(now),
+                  "now_epoch": int(now_s),
                   "units": run("systemctl", "is-active", "systemd-networkd.service", "fpgas-uplink-network.service",
                                "networkd-dispatcher.service"),
                   "packages": run("dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n",
