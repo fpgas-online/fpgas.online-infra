@@ -567,6 +567,28 @@ def test_camera_verdict_with_the_lens_notes(tmp_path, collected, second_look, pa
     looked = "skipping: [localhost]" not in output.split("TASK [Wait")[1].split("TASK [")[0]
     assert looked == (second_look is not None), output
     assert ("No camera on pi-sw1-p1" in output) == says_no_camera, output
-    assert ("An unbound sensor names no v4l-subdev, so this" in output) == held, output
+    assert (("stuck in the kernel" in output or "noted the camera drivers unbound" in output
+             or "has been stopping (deactivating)" in output) == held), output
     if collected is GAVE_UP_STUCK:
         assert "stuck in the kernel" in output and STUCK_TEXT in output, output
+
+
+def test_a_camera_seen_first_is_waited_for_even_if_unseen_for_a_moment(tmp_path):
+    """The review of #485's fix: a Pi that saw a camera keeps looking for its stream for the whole minute, as
+    before, even when a later look sees no camera and no lens notes (the old until was the stream alone)."""
+    tasks = [_task(n) for n in CAMERA_TASKS]
+    wait = tasks[0]
+    wait["ansible.builtin.command"] = {"argv": ["echo", json.dumps(_camera(lens=NO_LENS))]}
+    wait.update(retries=2, delay=0)
+    rc, output = _run(tmp_path, tasks, {"verify_pi_camera_collected": CSI_UP_NOT_CONNECTED})
+    assert output.count("FAILED - RETRYING: [localhost]: Wait for the camera found on this Pi to stream") == 2, output
+
+
+def test_a_pi_without_a_camera_ends_the_look_once_the_lens_step_is_over(tmp_path):
+    tasks = [_task(n) for n in CAMERA_TASKS]
+    wait = tasks[0]
+    wait["ansible.builtin.command"] = {"argv": ["echo", json.dumps(_camera(active="failed", sub="failed", status="78",
+                                                                            lens=NO_LENS))]}
+    wait.update(retries=2, delay=0)
+    rc, output = _run(tmp_path, tasks, {"verify_pi_camera_collected": LENS_STEP})
+    assert "FAILED - RETRYING" not in output and rc == 0 and "No camera on pi-sw1-p1" in output, output
