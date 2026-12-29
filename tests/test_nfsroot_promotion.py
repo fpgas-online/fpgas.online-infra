@@ -202,3 +202,38 @@ def test_an_api_failure_fails_the_step_without_an_output_and_says_what_to_do(mon
     text = summary.read_text()
     assert "NOT promoted: the guard could not read the GitHub API" in text and "HTTP 500" in text
     assert "Re-running this Promote job tries again" in text
+
+
+def test_an_api_failure_in_the_middle_of_the_walk_also_fails_without_an_output(monkeypatch, tmp_path):
+    """The run's own record reads, then a jobs read fails: the same loud failure, no promote output."""
+    summary, output = tmp_path / "summary", tmp_path / "output"
+    for key, value in {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "5", "GITHUB_STEP_SUMMARY": str(summary),
+                       "GITHUB_OUTPUT": str(output)}.items():
+        monkeypatch.setenv(key, value)
+
+    def api(path):
+        if path == "repos/o/r/actions/runs/5":
+            return {"workflow_id": 7, "head_sha": "b" * 40, "created_at": "2026-12-30T05:00:00Z"}
+        if "/runs?" in path:
+            return {"workflow_runs": [_run(4, "2026-12-30T04:00:00Z")]}
+        raise nfsroot_promote_guard.GhError("`gh api repos/o/r/actions/runs/4/jobs` failed 4 times; the last: exit 1")
+
+    monkeypatch.setattr(nfsroot_promote_guard, "gh", api)
+    assert nfsroot_promote_guard.main() == 1
+    assert not output.exists()
+    assert "runs/4/jobs` failed 4 times" in summary.read_text()
+
+
+def test_a_promotion_in_the_window_is_judged_and_the_output_written(monkeypatch, tmp_path):
+    output = tmp_path / "output"
+    for key, value in {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "5", "GITHUB_OUTPUT": str(output)}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    sha = "b" * 40
+    later = _run(6, "2026-12-30T06:00:00Z", sha=sha)
+    api = FakeApi([later], promoted={6})
+    monkeypatch.setattr(nfsroot_promote_guard, "gh",
+                        lambda path: {"workflow_id": 7, "head_sha": sha, "created_at": "2026-12-30T05:00:00Z"}
+                        if path == "repos/o/r/actions/runs/5" else api(path))
+    assert nfsroot_promote_guard.main() == 0
+    assert output.read_text() == "promote=false\n"  # a later run of the same commit already promoted

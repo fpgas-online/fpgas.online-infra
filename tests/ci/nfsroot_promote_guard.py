@@ -74,8 +74,9 @@ def window_start(created_at: str) -> str:
     return (created - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def runs_since(repo: str, workflow: int | str, since: str, api=gh) -> list[dict]:
+def runs_since(repo: str, workflow: int | str, since: str, api=None) -> list[dict]:
     """Every run of the workflow on main created at or after `since`, newest first."""
+    api = api or gh  # looked up at the call, so a test that replaces gh replaces it here too
     runs, page = [], 1
     created = urllib.parse.quote(">=" + since)
     while True:
@@ -88,9 +89,10 @@ def runs_since(repo: str, workflow: int | str, since: str, api=gh) -> list[dict]
 
 
 def last_promotion(repo: str, workflow: int | str, this_run: int, since: str,
-                   api=gh) -> tuple[str, str, int] | None:
+                   api=None) -> tuple[str, str, int] | None:
     """(head_sha, created_at, run id) of the newest successful promotion by a run created at or after `since`,
     other than this one; None if there is none. Prints every run it visits."""
+    api = api or gh
     for run in runs_since(repo, workflow, since, api):
         if run["id"] == this_run or run["event"] == "pull_request":
             continue
