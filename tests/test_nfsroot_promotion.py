@@ -103,3 +103,102 @@ def test_promotions_run_one_at_a_time_behind_the_guard():
     # commits with git, so it needs the Actions API and full history.
     assert promote["permissions"]["actions"] == "read"
     assert steps[0]["with"]["fetch-depth"] == 0
+
+
+# --- #252: the guard's walk is bounded and logged, and a failed API call says why ---------------------------------
+
+PROMOTED_JOBS = {"jobs": [{"steps": [{"name": nfsroot_promote_guard.PROMOTE_STEP, "conclusion": "success"}]}]}
+NOT_PROMOTED_JOBS = {"jobs": [{"steps": [{"name": nfsroot_promote_guard.PROMOTE_STEP, "conclusion": "skipped"}]}]}
+
+
+def _run(run_id: int, created: str, event: str = "push", sha: str = "a" * 40) -> dict:
+    return {"id": run_id, "created_at": created, "event": event, "head_sha": sha}
+
+
+class FakeApi:
+    def __init__(self, runs: list[dict], promoted: set[int], per_page: int = 100):
+        self.runs, self.promoted, self.per_page, self.calls = runs, promoted, per_page, []
+
+    def __call__(self, path: str) -> dict:
+        self.calls.append(path)
+        if "/runs?" in path:
+            page = int(path.rsplit("page=", 1)[1])
+            return {"workflow_runs": self.runs[(page - 1) * self.per_page:page * self.per_page]}
+        run_id = int(path.split("/runs/")[1].split("/")[0])
+        return PROMOTED_JOBS if run_id in self.promoted else NOT_PROMOTED_JOBS
+
+
+def test_the_window_is_seven_days_before_this_run():
+    assert nfsroot_promote_guard.window_start("2026-12-30T05:00:00Z") == "2026-12-23T05:00:00Z"
+
+
+def test_the_walk_asks_only_for_runs_inside_the_window_and_follows_pages(monkeypatch):
+    monkeypatch.setattr(nfsroot_promote_guard, "PER_PAGE", 2)
+    runs = [_run(i, f"2026-12-29T0{i}:00:00Z") for i in range(5, 0, -1)]
+    api = FakeApi(runs, promoted={1}, per_page=2)
+    got = nfsroot_promote_guard.last_promotion("o/r", 7, 99, "2026-12-22T05:00:00Z", api=api)
+    assert got == ("a" * 40, "2026-12-29T01:00:00Z", 1)
+    listing = [c for c in api.calls if "/runs?" in c]
+    assert listing == [f"repos/o/r/actions/workflows/7/runs?branch=main&created=%3E%3D2026-12-22T05%3A00%3A00Z"
+                       f"&per_page=2&page={n}" for n in (1, 2, 3)]
+
+
+def test_the_walk_stops_at_the_newest_promotion_and_prints_every_run_it_visits(capsys):
+    runs = [_run(3, "2026-12-29T03:00:00Z"), _run(2, "2026-12-29T02:00:00Z", event="pull_request"),
+            _run(1, "2026-12-29T01:00:00Z"), _run(0, "2026-12-29T00:00:00Z")]
+    api = FakeApi(runs, promoted={1, 0})
+    got = nfsroot_promote_guard.last_promotion("o/r", 7, 3, "2026-12-22T00:00:00Z", api=api)
+    assert got[2] == 1
+    out = capsys.readouterr().out
+    assert "run 1 (push, aaaaaaa, created 2026-12-29T01:00:00Z): promoted" in out
+    assert "run 0" not in out and "run 3" not in out  # this run is skipped; the walk stops at the first promotion
+    assert not any("/runs/2/" in c for c in api.calls)  # pull requests are not read
+
+
+def test_no_promotion_in_the_window_promotes_and_says_why():
+    """The case that happens without any error: main red, or no runs, for over a week. Today's guard also
+    promoted then ("no earlier promotion found", after one page of 50 runs); now it says the bound."""
+    go, why = nfsroot_promote_guard.should_promote(("b" * 40, "2026-12-30T05:00:00Z"), None,
+                                                   since="2026-12-23T05:00:00Z")
+    assert go
+    assert why == ("no successful promotion by a run created since 2026-12-23T05:00:00Z (7 days before this run): "
+                   "an older one cannot be of a newer build")
+
+
+class Proc:
+    def __init__(self, rc: int, out: str = "", err: str = ""):
+        self.returncode, self.stdout, self.stderr = rc, out, err
+
+
+def test_gh_tries_again_and_then_succeeds(capsys):
+    answers = iter([Proc(1, err="HTTP 502: Bad Gateway"), Proc(0, out='{"ok": 1}')])
+    pauses = []
+    got = nfsroot_promote_guard.gh("repos/o/r/x", run=lambda *a, **k: next(answers), sleep=pauses.append)
+    assert got == {"ok": 1} and pauses == [nfsroot_promote_guard.PAUSE]
+    assert "gh api repos/o/r/x: exit 1 (try 1 of 4): HTTP 502: Bad Gateway" in capsys.readouterr().out
+
+
+def test_gh_that_keeps_failing_raises_with_its_own_error():
+    import pytest
+
+    with pytest.raises(nfsroot_promote_guard.GhError, match=r"failed 4 times; the last: exit 1: HTTP 404: Not Found"):
+        nfsroot_promote_guard.gh("repos/o/r/x", run=lambda *a, **k: Proc(1, err="HTTP 404: Not Found"),
+                                 sleep=lambda s: None)
+
+
+def test_an_api_failure_fails_the_step_without_an_output_and_says_what_to_do(monkeypatch, tmp_path, capsys):
+    summary, output = tmp_path / "summary", tmp_path / "output"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_RUN_ID", "5")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    def failing(path):
+        raise nfsroot_promote_guard.GhError("`gh api x` failed 4 times; the last: exit 1: HTTP 500")
+
+    monkeypatch.setattr(nfsroot_promote_guard, "gh", failing)
+    assert nfsroot_promote_guard.main() == 1
+    assert not output.exists()  # no promote=... output: the promote step's `if` is false, the tag stays
+    text = summary.read_text()
+    assert "NOT promoted: the guard could not read the GitHub API" in text and "HTTP 500" in text
+    assert "Re-running this Promote job tries again" in text
