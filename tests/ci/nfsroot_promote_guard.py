@@ -41,8 +41,21 @@ CALL_TIMEOUT = 60
 PER_PAGE = 100
 
 
+# What a person does after a failure, unless the failure says otherwise.
+RERUN = ("A re-run of this Promote job tries again, and a re-run that passes moves the tag, "
+         "so it is a deploy decision for whoever holds the converge slot.")
+
+
 class GuardError(Exception):
     """The guard cannot tell what was promoted last, so nothing may be promoted."""
+
+    def __init__(self, message: str, next_step: str = RERUN):
+        super().__init__(message)
+        self.next_step = next_step
+
+
+class RateLimited(GuardError):
+    """GitHub's API limit for this token is used up: trying again within the hour cannot help."""
 
 
 def call(path: str) -> dict:
@@ -51,7 +64,8 @@ def call(path: str) -> dict:
     except subprocess.TimeoutExpired:
         raise GuardError(f"gh api {path}: no answer in {CALL_TIMEOUT} s") from None
     if done.returncode != 0:
-        raise GuardError(f"gh api {path}: exit status {done.returncode}: {done.stderr.strip()}")
+        error = RateLimited if "rate limit" in done.stderr.lower() else GuardError
+        raise error(f"gh api {path}: exit status {done.returncode}: {done.stderr.strip()}")
     try:
         return json.loads(done.stdout)
     except ValueError:
@@ -62,6 +76,8 @@ def gh(path: str) -> dict:
     for pause in RETRY_PAUSES:
         try:
             return call(path)
+        except RateLimited:
+            raise
         except GuardError as e:
             print(f"{e}; trying again in {pause} s", flush=True)
             time.sleep(pause)
@@ -74,15 +90,18 @@ def is_ancestor(a: str, b: str) -> bool:
 
 
 def promoted(repo: str, run: dict) -> bool:
-    jobs = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-    job = next((j for j in jobs if j["name"] == PROMOTE_JOB), None)
-    if job is None:
+    # filter=all: the jobs of every attempt of the run. A run can promote in
+    # one attempt and be partly re-run, and fail, in a later one.
+    jobs = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=all")["jobs"]
+    promote = [j for j in jobs if j["name"] == PROMOTE_JOB]
+    if not promote:
         if run["conclusion"] == "success":
             raise GuardError(f"run {run['id']} succeeded, but GitHub lists no job {PROMOTE_JOB!r} for it")
         return False
-    if any(step["name"] == PROMOTE_STEP and step["conclusion"] == "success" for step in job.get("steps") or []):
+    if any(step["name"] == PROMOTE_STEP and step["conclusion"] == "success"
+           for job in promote for step in job.get("steps") or []):
         return True
-    if job["status"] == "in_progress":
+    if any(job["status"] == "in_progress" for job in promote):
         # Promote jobs run one at a time, and this one is running.
         raise GuardError(f"GitHub says the promote job of run {run['id']} is still running: its answer is out of date")
     return False
@@ -94,14 +113,21 @@ def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, 
     Every run's jobs are read, whatever its conclusion: a run can promote and
     then fail or be cancelled, or not show a conclusion yet.
     """
-    page = 0
+    page, seen = 0, 0
     while True:
         page += 1
-        runs = gh(f"repos/{repo}/actions/workflows/{workflow}/runs"
-                  f"?branch=main&per_page={PER_PAGE}&page={page}")["workflow_runs"]
+        answer = gh(f"repos/{repo}/actions/workflows/{workflow}/runs"
+                    f"?branch=main&per_page={PER_PAGE}&page={page}")
+        runs, total = answer["workflow_runs"], answer.get("total_count")
+        seen += len(runs)
         if page == 1 and this_run not in [run["id"] for run in runs]:
-            raise GuardError(f"GitHub does not list this run ({this_run}) among the {len(runs)} newest on main: "
-                             "the list is out of date, or this is a re-run of an old run")
+            raise GuardError(
+                f"GitHub does not list this run ({this_run}) among the {len(runs)} newest on main: "
+                "the list is out of date, or this is a re-run of an old run",
+                "If GitHub's list was only out of date, a re-run of this Promote job may pass and move the tag "
+                "(a deploy decision for whoever holds the converge slot). If this is a re-run of an old run, "
+                "no re-run of it can pass: the tag moves with the next run on main that passes "
+                "(a push or the schedule).")
         for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
             if run["id"] == this_run or run["event"] == "pull_request":
                 continue
@@ -111,6 +137,15 @@ def last_promotion(repo: str, workflow: int | str, this_run: int) -> tuple[str, 
             if found:
                 return run["head_sha"], run["created_at"], run["id"]
         if len(runs) < PER_PAGE:
+            # The end of the list is "no promotion yet" only if it is the
+            # whole list: GitHub lists at most 1,000 runs for a branch.
+            if total is None or seen < total:
+                raise GuardError(
+                    f"GitHub listed {seen} of the {total} runs on main and none of them promoted: "
+                    "the last promotion is further back than GitHub lists",
+                    "No re-run can pass while that is so. A person finds the last promotion "
+                    "(the Promote jobs' summaries) and decides whether to move the tag by hand: "
+                    "a deploy decision for whoever holds the converge slot.")
             return None
 
 
@@ -136,13 +171,32 @@ def summary(text: str) -> None:
             f.write(text + "\n")
 
 
+def rate_limit_reset() -> str:
+    """When GitHub's core API limit for this token resets, as HH:MM UTC, or "" if it does not say.
+
+    GET rate_limit does not count against the limit.
+    """
+    try:
+        done = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"],
+                              capture_output=True, text=True, timeout=CALL_TIMEOUT)
+        return time.strftime("%H:%M UTC", time.gmtime(int(done.stdout.strip())))
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return ""
+
+
 def main() -> int:
     try:
         return decide()
     except GuardError as e:
+        next_step = e.next_step
+        if isinstance(e, RateLimited):
+            when = rate_limit_reset()
+            next_step = (f"GitHub's API limit for this repository's token is used up until "
+                         f"{when or 'the end of its hour'}. Re-run this Promote job after that; "
+                         "a re-run that passes moves the tag, so it is a deploy decision for whoever "
+                         "holds the converge slot.")
         summary(f"## bookworm-armhf: cannot tell what was promoted last\n\n- {e}\n"
-                "- bookworm-armhf has not moved. A re-run of this Promote job tries again, and a re-run "
-                "that passes moves the tag, so it is a deploy decision for whoever holds the converge slot.")
+                f"- bookworm-armhf has not moved.\n- {next_step}")
         return 1
 
 

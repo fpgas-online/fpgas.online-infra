@@ -68,14 +68,19 @@ def promote_job(conclusion: str | None = "success", status: str = "completed") -
                       "steps": [{"name": guard.PROMOTE_STEP, "conclusion": conclusion}]}]}
 
 
-def github(monkeypatch, pages: list[list[dict]], jobs: dict[int, dict]) -> list[int]:
-    """Answer the guard's calls from pages and jobs; the returned list gets every run whose jobs it reads."""
+def github(monkeypatch, pages: list[list[dict]], jobs: dict[int, dict], total: int | None = None) -> list[int]:
+    """Answer the guard's calls from pages and jobs; the returned list gets every run whose jobs it reads.
+
+    total is GitHub's total_count: by default, every run on the pages.
+    """
     asked = []
+    total = sum(len(page) for page in pages) if total is None else total
 
     def gh(path: str) -> dict:
         if "/workflows/" in path:
             number = int(path.split("&page=")[1])
-            return {"workflow_runs": pages[number - 1] if number <= len(pages) else []}
+            return {"workflow_runs": pages[number - 1] if number <= len(pages) else [], "total_count": total}
+        assert "filter=all" in path  # the jobs of every attempt
         asked.append(int(path.split("/runs/")[1].split("/")[0]))
         return jobs.get(asked[-1], {"jobs": []})
 
@@ -114,8 +119,29 @@ def test_no_run_has_promoted_yet(monkeypatch):
 def test_a_list_without_this_run_is_refused(monkeypatch):
     # An old list would lead to an old promotion, and the tag could go back.
     github(monkeypatch, [[a_run(7), a_run(6)]], {7: promote_job()})
-    with pytest.raises(guard.GuardError, match="does not list this run"):
+    with pytest.raises(guard.GuardError, match="does not list this run") as refused:
         guard.last_promotion("o/r", 1, 9)
+    # A re-run of an old run can never pass: say so, and when the tag moves.
+    assert "no re-run of it can pass" in refused.value.next_step
+    assert "next run on main that passes" in refused.value.next_step
+
+
+def test_the_end_of_a_shortened_list_is_not_no_promotion(monkeypatch):
+    # GitHub lists at most 1,000 runs for a branch: past that, an older
+    # promotion may exist, and promoting could move the tag backwards.
+    github(monkeypatch, [[a_run(9, None), a_run(8, "failure")]], {}, total=1500)
+    with pytest.raises(guard.GuardError, match="listed 2 of the 1500 runs") as refused:
+        guard.last_promotion("o/r", 1, 9)
+    assert "No re-run can pass" in refused.value.next_step
+
+
+def test_a_promotion_in_an_earlier_attempt_counts(monkeypatch):
+    # Attempt 2 re-ran a failed job and failed before its promote job ran;
+    # attempt 1 had promoted.
+    attempts = {"jobs": [{"name": guard.PROMOTE_JOB, "status": "completed", "steps": []},
+                         *promote_job()["jobs"]]}
+    github(monkeypatch, [[a_run(9, None), a_run(8, "failure"), a_run(7)]], {8: attempts, 7: promote_job()})
+    assert guard.last_promotion("o/r", 1, 9)[2] == 8
 
 
 def test_a_successful_run_without_a_promote_job_is_refused(monkeypatch):
@@ -181,6 +207,37 @@ def test_a_failed_call_is_tried_again(monkeypatch, capsys, result, reason):
     assert guard.gh("some/path") == {"a": 1}
     assert len(pauses) == 1
     assert reason in capsys.readouterr().out
+
+
+RATE_LIMITED = (1, "", "gh: API rate limit exceeded for installation ID 1. (HTTP 403)")
+
+
+def guard_env(monkeypatch, tmp_path) -> None:
+    for name, value in {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9",
+                        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+                        "GITHUB_OUTPUT": str(tmp_path / "output")}.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_a_used_up_api_limit_is_not_tried_again_and_says_when_to(monkeypatch, tmp_path):
+    reset = 1767052800  # 2025-12-30T00:00:00Z
+    pauses = gh_results(monkeypatch, RATE_LIMITED, (0, f"{reset}\n", ""))
+    guard_env(monkeypatch, tmp_path)
+    assert guard.main() == 1
+    assert pauses == []  # the limit lasts to the end of its hour: no tries in between
+    text = (tmp_path / "summary").read_text()
+    assert "rate limit exceeded" in text
+    assert "bookworm-armhf has not moved" in text
+    assert "used up until 00:00 UTC. Re-run this Promote job after that" in text
+    assert not (tmp_path / "output").exists()
+
+
+def test_a_used_up_api_limit_without_its_reset_time_still_says_what_to_do(monkeypatch, tmp_path):
+    gh_results(monkeypatch, RATE_LIMITED, (1, "", "gh: HTTP 500"))
+    guard_env(monkeypatch, tmp_path)
+    assert guard.main() == 1
+    assert "used up until the end of its hour" in (tmp_path / "summary").read_text()
+    assert not (tmp_path / "output").exists()
 
 
 def test_a_call_that_keeps_failing_gives_githubs_reason(monkeypatch):
