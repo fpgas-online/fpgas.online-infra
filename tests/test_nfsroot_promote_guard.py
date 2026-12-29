@@ -202,6 +202,11 @@ def test_a_guard_that_cannot_decide_fails_and_says_so_in_the_summary(monkeypatch
     assert guard.main() == 1
     assert "HTTP 502" in (tmp_path / "summary").read_text()
     assert not (tmp_path / "output").exists()
+    # It says what a person does next (#252).
+    text = (tmp_path / "summary").read_text()
+    assert "bookworm-armhf has not moved" in text
+    assert "re-run of this Promote job tries again" in text
+    assert "converge slot" in text
 
 
 def test_the_job_name_is_the_workflows():

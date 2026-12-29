@@ -140,7 +140,9 @@ def main() -> int:
     try:
         return decide()
     except GuardError as e:
-        summary(f"## bookworm-armhf: cannot tell what was promoted last\n\n- {e}")
+        summary(f"## bookworm-armhf: cannot tell what was promoted last\n\n- {e}\n"
+                "- bookworm-armhf has not moved. A re-run of this Promote job tries again, and a re-run "
+                "that passes moves the tag, so it is a deploy decision for whoever holds the converge slot.")
         return 1
 
 
