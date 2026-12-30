@@ -77,8 +77,10 @@ def check(site, broker, leave=leave):
             end = time.monotonic() + WAIT
             while time.monotonic() < end:
                 if sub.poll() is not None:
-                    return (f"mosquitto_sub on the broker {broker} ended with {sub.returncode}: "
-                            f"{sub.stderr.read().decode().strip()[:200]}: see `systemctl status mosquitto`")
+                    said = sub.stderr.read().decode().strip()[:200]
+                    return (f"mosquitto_sub on the broker {broker} ended with {sub.returncode} "
+                            f"(see `systemctl status mosquitto`); "
+                            + (f'it said: "{said}"' if said else "it said nothing"))
                 try:
                     leave(message)
                     full = ""
