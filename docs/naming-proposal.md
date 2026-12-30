@@ -462,7 +462,7 @@ dead code. The "role" column uses today's names.
 | fixpi | Link bootcode.bin in tftp root because pi netboot not too smart. | Link bootcode.bin into the TFTP root |
 | fixpi | Link pi serial-num to boot dir, cuz that is how it works. | Link each Pi serial number to the boot dir |
 | fixpi | Create tftp root directory | Create the TFTP root |
-| fixpi | Save the original config.txt, cmdline.txt, fstab | Back up the stock config.txt, cmdline.txt and fstab |
+| fixpi | Save the original cmdline.txt and user-data | Back up the stock cmdline.txt and user-data |
 | fixpi | Replace cmdline with netbootie versions | Write the netboot cmdline.txt files |
 | fixpi | Fstab - replace local fs to nfs | Write the NFS fstab |
 | fixpi | Install nfs-common into pi's fs | Install nfs-common in the NFS root |
