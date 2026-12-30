@@ -219,11 +219,17 @@
 # modules) — producing nondeterministic Pi boot failures: panic-hangs,
 # boot loops, half-booted systems with sshd never up (tweed rebuild C1-3,
 # 2026-08-25). Sync the whole payload; cmdline.txt/config.txt stay ours.
+# --omit-dir-times: a directory's time means nothing to TFTP, and boot/ is
+# also tftp_root at a site with switches, so the sunxi tasks below create
+# entries in it after this sync. Without it, the next converge set boot/'s
+# time back and reported changed with only ".d..t...... ./" (#443). A file
+# that changes is still itemized and reported.
 - name: Sync matched kernel+initramfs+DTB payload from root/boot/firmware
   ansible.posix.synchronize:
     src: "{{ nfs_root }}/root/boot/firmware/"
     dest: "{{ nfs_root }}/boot/"
     rsync_opts:
+      - "--omit-dir-times"
       - "--exclude=cmdline.txt"
       - "--exclude=cmdline-pi5.txt"
       - "--exclude=config.txt"
