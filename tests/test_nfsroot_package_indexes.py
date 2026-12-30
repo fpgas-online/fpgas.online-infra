@@ -144,7 +144,12 @@ def test_the_key_step_runs_before_the_reuse_step_in_every_build_job():
         assert key_step < names.index("Reuse an image built from the same inputs")
         assert "if" not in steps[key_step]  # every run, scratch builds too: publish needs the key
         assert steps[key_step]["run"] == "uv run --frozen tests/ci/nfsroot_inputs.py --ci"
-        assert any("setup-uv" in step.get("uses", "") for step in steps[:key_step])
+        setup = [step for step in steps[:key_step] if "setup-uv" in step.get("uses", "")]
+        assert setup
+        # With python-version, setup-uv makes and activates .venv, and nfsroot-setup's setup-uv (later in a real
+        # build) then fails to make it again: run 52820323616, job 163504145275.
+        assert all("python-version" not in (step.get("with") or {}) for step in setup)
+        assert steps[key_step]["env"]["UV_PROJECT_ENVIRONMENT"] == "${{ runner.temp }}/nfsroot-inputs-venv"
 
 
 def test_ci_mode_writes_the_key_for_the_later_steps(monkeypatch, tmp_path, capsys):

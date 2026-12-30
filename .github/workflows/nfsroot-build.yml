@@ -143,12 +143,17 @@ jobs:
       # hour, and our package indexes, which it fetches from the repositories
       # roles/fpgas_apt adds (#210). It prints each index's bytes, seconds
       # and package count. A fetch that fails stops the job: no reuse then.
+      # setup-uv without python-version, and the step's environment outside
+      # the checkout: with python-version setup-uv makes and activates .venv,
+      # and nfsroot-setup's own setup-uv then fails to make it again.
       - uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.12"
           enable-cache: true
 
       - name: Work out the inputs key (image inputs, the hour, our package indexes)
+        env:
+          UV_PYTHON: "3.12"
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/nfsroot-inputs-venv
         run: uv run --frozen tests/ci/nfsroot_inputs.py --ci
 
       # An image built from exactly these inputs (tests/ci/nfsroot_inputs.py:
