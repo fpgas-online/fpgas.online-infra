@@ -24,6 +24,7 @@ RUNNING = job(g.BUILD, "in_progress")
 BUILT = job(g.BUILD, conclusion="success")
 AGAIN_SKIPPED = job(g.BUILD_AGAIN, conclusion="skipped")
 AGAIN_RUNNING = job(g.BUILD_AGAIN, "in_progress")
+AGAIN_HANDED_OVER = job(g.BUILD_AGAIN, conclusion="success")  # or built: the guard cannot tell, and need not
 
 
 @pytest.mark.parametrize("jobs, never", [
@@ -38,13 +39,23 @@ AGAIN_RUNNING = job(g.BUILD_AGAIN, "in_progress")
     ([BUILT, job(g.BUILD_AGAIN, conclusion="success")], False),
     ([BUILT, AGAIN_SKIPPED], False),                          # built (or reused) first time
     ([BUILT], False),                                        # build again not listed yet
+    # the third runner (#420): build again handed over too
+    ([BUILT, AGAIN_HANDED_OVER, job(g.BUILD_AGAIN_2, "in_progress")], False),
+    ([BUILT, AGAIN_HANDED_OVER, job(g.BUILD_AGAIN_2, conclusion="failure")], True),
+    ([BUILT, AGAIN_HANDED_OVER, job(g.BUILD_AGAIN_2, conclusion="cancelled")], True),
+    ([BUILT, AGAIN_HANDED_OVER, job(g.BUILD_AGAIN_2, conclusion="success")], False),
+    ([BUILT, AGAIN_HANDED_OVER, job(g.BUILD_AGAIN_2, conclusion="skipped")], False),
+    ([BUILT, AGAIN_SKIPPED, job(g.BUILD_AGAIN_2, conclusion="skipped")], False),
+    ([BUILT, AGAIN_RUNNING, job(g.BUILD_AGAIN_2, "pending")], False),
+    ([BUILT, job(g.BUILD_AGAIN, conclusion="failure"), job(g.BUILD_AGAIN_2, conclusion="skipped")], True),
 ])
 def test_the_guard_reads_the_build_jobs(jobs, never):
     why = g.image_never_comes(jobs + [job("Server + Pi PXE Boot", "in_progress")])
     assert (why is not None) == never
     if never:
         # the reason names the job that ended without an image, with its link
-        failed = jobs[0] if jobs[0]["conclusion"] != "success" else jobs[1]
+        failed = jobs[0] if jobs[0]["conclusion"] != "success" else next(
+            j for j in jobs[1:] if j["conclusion"] not in ("success", "skipped"))
         assert f'"{failed["name"]}" ended {failed["conclusion"]}: {failed["html_url"]}' == why
 
 
@@ -181,6 +192,7 @@ def test_the_guard_watches_the_jobs_the_build_workflow_has():
     # GitHub names a called job "<caller job id> / <name, else id>"
     assert g.BUILD == f"nfsroot / {jobs['build'].get('name', 'build')}"
     assert g.BUILD_AGAIN == f"nfsroot / {jobs['build_again']['name']}"
+    assert g.BUILD_AGAIN_2 == f"nfsroot / {jobs['build_again_2']['name']}"
 
 
 def test_build_again_is_the_same_build_on_a_fresh_runner_only_when_needed():
@@ -188,12 +200,27 @@ def test_build_again_is_the_same_build_on_a_fresh_runner_only_when_needed():
     build, again = wf["jobs"]["build"], wf["jobs"]["build_again"]
     assert again["steps"] == build["steps"]  # the YAML alias
     assert again["runs-on"] == build["runs-on"]
-    assert set(again["needs"]) == {"stages", "stages_again", "build"}
+    assert set(again["needs"]) == {"stages", "stages_again", "stages_again_2", "build"}
     assert "needs.build.outputs.retry == 'true'" in again["if"]
     assert build["outputs"]["retry"] == "${{ steps.aarch32.outputs.ok == 'false' }}"
     assert again["outputs"]["image"] == build["outputs"]["image"]
     out = (wf.get("on") or wf[True])["workflow_call"]["outputs"]["image"]["value"]
-    assert out == "${{ jobs.build.outputs.image || jobs.build_again.outputs.image }}"
+    assert out == ("${{ jobs.build.outputs.image || jobs.build_again.outputs.image"
+                   " || jobs.build_again_2.outputs.image }}")
+
+
+def test_build_again_2_is_a_third_runner_only_when_build_again_could_not():
+    jobs = build_workflow()["jobs"]
+    build, again, third = jobs["build"], jobs["build_again"], jobs["build_again_2"]
+    assert third["name"] == "build again 2"
+    assert third["steps"] == build["steps"]  # the YAML alias
+    assert third["runs-on"] == build["runs-on"]
+    assert set(third["needs"]) == {"stages", "stages_again", "stages_again_2", "build", "build_again"}
+    # only on the second runner's own report of the fault, never on another failure of it
+    assert third["if"] == "${{ !cancelled() && needs.build_again.outputs.retry == 'true' }}"
+    assert again["outputs"]["retry"] == build["outputs"]["retry"]
+    assert third["outputs"]["image"] == build["outputs"]["image"]
+    assert "retry" not in third["outputs"]  # no fourth
 
 
 def test_stages_again_is_the_same_stage_rebuild_on_a_fresh_runner_only_when_needed():
@@ -205,10 +232,27 @@ def test_stages_again_is_the_same_stage_rebuild_on_a_fresh_runner_only_when_need
     assert "needs.stages.outputs.retry == 'true'" in again["if"]
     assert stages["outputs"]["retry"] == "${{ steps.aarch32.outputs.ok == 'false' }}"
     assert again["outputs"]["scratch"] == stages["outputs"]["scratch"]
-    # build waits for whichever ran, and does not run after either failed
-    assert set(build["needs"]) == {"stages", "stages_again"}
-    for job in ("stages", "stages_again"):
+    # build waits for whichever ran, and does not run after any of them failed
+    assert set(build["needs"]) == {"stages", "stages_again", "stages_again_2"}
+    for job in ("stages", "stages_again", "stages_again_2"):
         assert f"needs.{job}.result != 'failure'" in build["if"]
+
+
+def test_stages_again_2_is_a_third_runner_only_when_stages_again_could_not():
+    jobs = build_workflow()["jobs"]
+    stages, again, third = jobs["stages"], jobs["stages_again"], jobs["stages_again_2"]
+    assert third["name"] == "stages again 2"
+    assert third["steps"] == stages["steps"]  # the YAML alias
+    assert third["runs-on"] == stages["runs-on"]
+    assert set(third["needs"]) == {"stages", "stages_again"}
+    assert third["if"] == "${{ !cancelled() && needs.stages_again.outputs.retry == 'true' }}"
+    assert again["outputs"]["retry"] == stages["outputs"]["retry"]
+    assert third["outputs"] == {"scratch": stages["outputs"]["scratch"]}  # no retry: no fourth
+    # every build step that reads the stages' scratch output reads all three
+    for job in ("build", "build_again", "build_again_2"):
+        for step in jobs[job]["steps"]:
+            if "outputs.scratch" in step.get("if", ""):
+                assert all(f"needs.{j}.outputs.scratch" in step["if"] for j in ("stages", "stages_again", "stages_again_2"))
 
 
 def test_the_stage_and_build_jobs_run_the_same_check():
@@ -233,14 +277,18 @@ def test_no_step_runs_on_a_runner_without_32_bit_arm(job):
 @pytest.mark.parametrize("setarch_exit, job_id, code, ok", [
     (0, "build", 0, "true"),
     (0, "build_again", 0, "true"),
+    (0, "build_again_2", 0, "true"),
     (1, "build", 0, "false"),          # hands over, does not fail
-    (1, "build_again", 1, None),       # the fresh runner cannot either: fail loud
+    (1, "build_again", 0, "false"),    # the second runner cannot either: hands over to a third (#420)
+    (1, "build_again_2", 1, None),     # the third cannot either: fail loud
     (0, "stages", 0, "true"),
     (0, "stages_again", 0, "true"),
+    (0, "stages_again_2", 0, "true"),
     (1, "stages", 0, "false"),
-    (1, "stages_again", 1, None),
+    (1, "stages_again", 0, "false"),
+    (1, "stages_again_2", 1, None),
 ])
-def test_the_check_hands_over_once_then_fails(tmp_path, setarch_exit, job_id, code, ok):
+def test_the_check_hands_over_twice_then_fails(tmp_path, setarch_exit, job_id, code, ok):
     step = next(s for s in build_workflow()["jobs"]["build"]["steps"] if s.get("id") == "aarch32")
     for name, body in (("lscpu", "echo the CPU"), ("setarch", f'[ "$*" = "linux32 true" ] || exit 9; exit {setarch_exit}')):
         stub = tmp_path / name
@@ -254,9 +302,12 @@ def test_the_check_hands_over_once_then_fails(tmp_path, setarch_exit, job_id, co
     assert p.returncode == code
     assert output.read_text() == (f"ok={ok}\n" if ok else "")
     if code:
-        assert "::error::This runner cannot run 32-bit ARM programs either" in p.stdout
+        assert "::error::This runner cannot run 32-bit ARM programs either (the two runners before it" in p.stdout
     elif ok == "false":
-        assert "::warning::" in p.stdout and f"'{job_id} again'" in p.stdout
+        # names the job that takes over, as GitHub shows it
+        nxt = build_workflow()["jobs"][{"build": "build_again", "stages": "stages_again", "build_again": "build_again_2",
+                                         "stages_again": "stages_again_2"}[job_id]]["name"]
+        assert "::warning::" in p.stdout and f"'{nxt}'" in p.stdout
 
 
 def test_the_vm_test_runs_under_the_guard_with_the_token_it_needs():

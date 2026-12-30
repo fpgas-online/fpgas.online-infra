@@ -14,17 +14,19 @@ jobs from the Actions API. Once the build jobs show that no image can come
 names the build job and its result. It keeps looking until the child
 ends: a build that succeeded cannot turn into a failure, so the cost is
 one API call every POLL_SECONDS, and there is no "built" state to get
-wrong (a cancelled hand-over also leaves build_again skipped).
+wrong (a cancelled hand-over also leaves the next job skipped).
 
 A SIGTERM or SIGINT to the guard (the runner cancelling the job) is passed
 on to the child's whole process group, so the test can clean up.
 
-The build jobs are nfsroot-build.yml's `build` and `build_again` (which
+The build jobs are nfsroot-build.yml's `build`, `build_again` (which
 runs the same steps on a fresh runner when `build` landed on one that
-cannot run 32-bit ARM programs), called from vm-test.yml's `nfsroot` job,
-so GitHub names them "nfsroot / <name>". When the stage rebuild fails
-(`stages`, or `stages again` after a hand-over), `build` is skipped, and
-the guard stops the test on that.
+cannot run 32-bit ARM programs) and `build_again_2` (a third runner, when
+`build_again` landed on such a runner too, #420), called from vm-test.yml's
+`nfsroot` job, so GitHub names them "nfsroot / <name>". A job that hands
+over ends success. When the stage rebuild fails (`stages`, or a stages job
+it handed over to), `build` is skipped, and the guard stops the test on
+that.
 
 An API error does not stop the test: it is reported as a warning and the
 guard looks again on the next round. The child's own exit status is the
@@ -44,10 +46,11 @@ import urllib.request
 
 BUILD = "nfsroot / build"
 BUILD_AGAIN = "nfsroot / build again"
+BUILD_AGAIN_2 = "nfsroot / build again 2"
 POLL_SECONDS = 30
 STOP_GRACE_SECONDS = 30
 # A job that ended without an image for the test: anything but success, and
-# for build_again also anything but skipped (skipped is its normal state).
+# for the two hand-over jobs also anything but skipped (their normal state).
 OK = {"success"}
 
 
@@ -58,15 +61,14 @@ def image_never_comes(jobs: list[dict]) -> str | None:
     each): dicts with "name", "status", "conclusion" and "html_url".
     """
     by_name = {j["name"]: j for j in jobs}
-    build, again = by_name.get(BUILD), by_name.get(BUILD_AGAIN)
-    if build is None or build["status"] != "completed":
-        return None
-    if build["conclusion"] not in OK:
-        return f'"{BUILD}" ended {build["conclusion"]}: {build["html_url"]}'
-    if again is None or again["status"] != "completed":
-        return None
-    if again["conclusion"] not in OK | {"skipped"}:
-        return f'"{BUILD_AGAIN}" ended {again["conclusion"]}: {again["html_url"]}'
+    # Each job runs only after the one before it has ended, so read them in
+    # order and stop at the first that has not ended.
+    for name, ok in ((BUILD, OK), (BUILD_AGAIN, OK | {"skipped"}), (BUILD_AGAIN_2, OK | {"skipped"})):
+        job = by_name.get(name)
+        if job is None or job["status"] != "completed":
+            return None
+        if job["conclusion"] not in ok:
+            return f'"{name}" ended {job["conclusion"]}: {job["html_url"]}'
     return None
 
 
