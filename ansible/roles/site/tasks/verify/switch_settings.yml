@@ -1,0 +1,53 @@
+---
+# Every service that speaks to the switches runs with their settings (/etc/fpgas/poe.env, written in gunicorn.yml).
+# Without them a service stays active and only logs an error when it is asked to switch a port. Read from the running
+# processes, not from the file or the unit: a service nobody restarted goes on with what it started with.
+# The communities are secrets: what is printed is names, and the task that reads the values is no_log.
+- name: Read which switch settings the running services have
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value {{ item }})/environ \
+        | sed -n 's/^\(FPGAS_SWITCH[A-Z0-9_]*\)=.*/\1/p'
+    executable: /bin/bash
+  changed_when: false
+  register: site_v_switch_names
+  loop: "{{ site_v_switch_services }}"
+
+- name: Assert no running service lacks a switch setting
+  ansible.builtin.assert:
+    that: site_v_missing | length == 0
+    fail_msg: "{{ item.item }} runs without {{ site_v_missing | join(', ') }} (from /etc/fpgas/poe.env)"
+  vars:
+    site_v_missing: "{{ (['FPGAS_SWITCHES_CONFIG'] + site_v_communities) | difference(item.stdout_lines) | sort }}"
+    site_v_communities: >-
+      {{ switches | selectattr('snmp_rw_community', 'defined') | map(attribute='index')
+         | map('regex_replace', '^', 'FPGAS_SWITCH_COMMUNITY_') | list }}
+  loop: "{{ site_v_switch_names.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Read the switch settings of the running services
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      tr '\0' '\n' < /proc/$(systemctl show -p MainPID --value {{ item }})/environ | grep '^FPGAS_SWITCH'
+    executable: /bin/bash
+  changed_when: false
+  register: site_v_switch_values
+  loop: "{{ site_v_switch_services }}"
+  no_log: true
+
+# Not a loop and not no_log: assert prints its expression and message, never the values it compared.
+- name: Assert the running services have the current communities
+  ansible.builtin.assert:
+    that: site_v_stale | trim == ''
+    fail_msg: "an old value, not restarted since a change: {{ site_v_stale | trim }}"
+  vars:
+    site_v_stale: >-
+      {% for service in site_v_switch_values.results %}
+      {% for switch in switches if switch.snmp_rw_community is defined
+         and ('FPGAS_SWITCH_COMMUNITY_' ~ switch.index ~ '=' ~ switch.snmp_rw_community) not in service.stdout_lines %}
+      {{ service.item }} (FPGAS_SWITCH_COMMUNITY_{{ switch.index }})
+      {% endfor %}
+      {% endfor %}
