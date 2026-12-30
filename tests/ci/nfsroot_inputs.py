@@ -14,17 +14,34 @@ least hourly and picks up new debs; the later runs of that hour reuse the
 image. (vm-test.yml's schedule asks for hourly; GitHub starts it about
 every 4-6 hours.)
 
+It also includes our package indexes (#210): the Package, Version and
+SHA256 of every deb in each repository roles/fpgas_apt adds, fetched from
+the URL and suite the CI image build renders for it. A new version on one
+of them therefore means a new key and a build, never a reuse of an image
+that lacks it. A fetch that fails stops the run: it never falls back to a
+reuse. In CI the key is worked out once per job (--ci, before the reuse
+step) and handed to nfsroot_publish.py in NFSROOT_INPUTS_KEY, so the image
+is tagged with the indexes read before it was built.
+
 tests/test_nfsroot_inputs.py fails if ci-nfsroot.yml starts using a role,
 or a role starts reading another role's files, that INPUTS does not cover.
 
 usage: nfsroot_inputs.py            print the key
        nfsroot_inputs.py --list     print the files that feed it
+       nfsroot_inputs.py --ci       print, per package index, its bytes,
+                                    seconds and package count, then the key;
+                                    and write NFSROOT_INPUTS_KEY to
+                                    $GITHUB_ENV
 """
 import hashlib
+import http.client
+import os
 import re
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -171,9 +188,138 @@ def period() -> str:
     return time.strftime("%Y-%m-%dT%H", time.gmtime())
 
 
-def key(period_: str | None = None) -> str:
+# Our apt repositories: the ones roles/fpgas_apt adds (each an include of its tasks/repo.yml), with the URL and
+# suite the CI image build gives them: the role's defaults and the CI inventory's group_vars, rendered with that
+# inventory's hosts and groups. Nothing about them is copied here.
+APT_ROLE = "ansible/roles/fpgas_apt"
+CI_INVENTORY = "ansible/inventory-ci-nfsroot"
+INDEX_TIMEOUT = 30  # seconds for each index
+
+
+class InputsError(Exception):
+    pass
+
+
+def _ci_hosts() -> tuple[dict[str, list[str]], dict[str, dict[str, str]]]:
+    """groups and hostvars of the CI inventory's INI hosts file."""
+    groups: dict[str, list[str]] = {}
+    hostvars: dict[str, dict[str, str]] = {}
+    section = "ungrouped"
+    for line in (REPO / CI_INVENTORY / "hosts").read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("["):
+            section = line.strip("[]")
+            groups.setdefault(section, [])
+            continue
+        host, *pairs = line.split()
+        groups.setdefault(section, []).append(host)
+        hostvars.setdefault(host, {}).update(pair.split("=", 1) for pair in pairs if "=" in pair)
+    return groups, hostvars
+
+
+def apt_sources() -> list[tuple[str, str, str]]:
+    """(repo_name, URL, suite) of each repository roles/fpgas_apt adds, as the CI image build renders them."""
+    # Imported here: the other functions run under the runner's bare python3 (base_vars), this one under uv.
+    import jinja2
+    import yaml
+
+    raw: dict = dict(yaml.safe_load((REPO / APT_ROLE / "defaults/main.yml").read_text()) or {})
+    for path in sorted((REPO / CI_INVENTORY / "group_vars/all").iterdir()):
+        raw.update(yaml.safe_load(path.read_text()) or {})
+    groups, inline = _ci_hosts()
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    values = dict(raw)
+    # As Ansible gives them: each host sees the group_vars (every host is in `all`) and its own inline variables.
+    group_vars: dict = {}
+    for path in sorted((REPO / CI_INVENTORY / "group_vars/all").iterdir()):
+        group_vars.update(yaml.safe_load(path.read_text()) or {})
+    hostvars = {host: {**group_vars, **own} for host, own in inline.items()}
+    # Render to a fixed point: a variable that refers to another sees its rendered value from the pass before.
+    for _ in range(20):
+        changed = False
+        for name, value in raw.items():
+            if isinstance(value, str) and "{{" in value:
+                try:
+                    rendered = env.from_string(value).render({**values, "groups": groups, "hostvars": hostvars})
+                except jinja2.TemplateError:
+                    continue  # a variable the build does not render here (it needs facts): not one of ours
+                if rendered != values[name]:
+                    values[name], changed = rendered, True
+        if not changed:
+            break
+
+    def render(expr: str, what: str) -> str:
+        try:
+            out = env.from_string(str(expr)).render({**values, "groups": groups, "hostvars": hostvars}).strip()
+        except jinja2.TemplateError as exc:
+            raise InputsError(f"{APT_ROLE}: cannot render {what} {expr!r}: {exc}") from exc
+        if not out or "{{" in out:
+            raise InputsError(f"{APT_ROLE}: {what} {expr!r} renders to {out!r}")
+        return out
+
+    sources = []
+    for path in sorted((REPO / APT_ROLE / "tasks").glob("*.yml")):
+        for task in yaml.safe_load(path.read_text()) or []:
+            if (task.get("ansible.builtin.include_tasks") or task.get("include_tasks")) != "repo.yml":
+                continue
+            v = task.get("vars") or {}
+            where = f"{path.relative_to(REPO)} ({task.get('name')})"
+            sources.append((render(v.get("repo_name", ""), f"repo_name in {where}"),
+                            render(v.get("repo_url", ""), f"repo_url in {where}").rstrip("/"),
+                            render(v.get("repo_suite", ""), f"repo_suite in {where}").strip("/")))
+    if not sources:
+        raise InputsError(f"{APT_ROLE}/tasks includes repo.yml nowhere")
+    return sources
+
+
+def index_lines(text: str) -> list[str]:
+    """Package, Version and SHA256 of each deb in a Packages index, one line each, sorted: a new or replaced deb
+    changes them, the index's other fields do not."""
+    lines = []
+    for block in re.split(r"\n\s*\n", text):
+        fields = dict(line.split(":", 1) for line in block.splitlines() if line[:1] not in (" ", "\t") and ":" in line)
+        fields = {k: v.strip() for k, v in fields.items()}
+        if "Package" in fields:
+            lines.append(f"{fields['Package']} {fields.get('Version', '')} {fields.get('SHA256', '')}")
+    return sorted(lines)
+
+
+def fetch_index(name: str, url: str, suite: str) -> tuple[bytes, float]:
+    """The flat repository's Packages index and the seconds it took. Any failure stops the run."""
+    index = f"{url}/{suite}/Packages"
+    start = time.monotonic()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(index, headers={"User-Agent": "fpgas.online-infra CI"}),
+                                    timeout=INDEX_TIMEOUT) as answer:
+            data = answer.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read()[:200]
+        raise InputsError(f"package index of {name}: {index} answered HTTP {exc.code}: {body!r}") from exc
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:  # a cut-off answer too
+        raise InputsError(f"package index of {name}: {index}: {type(exc).__name__}: {exc}") from exc
+    return data, time.monotonic() - start
+
+
+def package_indexes(fetch=fetch_index, log=print) -> str:
+    """Digest of our package indexes (#210), logging each index's bytes, seconds and package count."""
+    h = hashlib.sha256()
+    for name, url, suite in apt_sources():
+        data, seconds = fetch(name, url, suite)
+        lines = index_lines(data.decode(errors="replace"))
+        if not lines:
+            raise InputsError(f"package index of {name}: {url}/{suite}/Packages has no package in it "
+                              f"({len(data)} bytes: {data[:200]!r})")
+        log(f"{name}: {len(data)} bytes, {seconds:.2f} s, {len(lines)} packages")
+        h.update(name.encode() + b"\0" + "\n".join(lines).encode() + b"\0")
+    return h.hexdigest()
+
+
+def key(period_: str | None = None, indexes: str | None = None) -> str:
     h = hashlib.sha256()
     h.update((period_ or period()).encode() + b"\0")
+    h.update((indexes if indexes is not None else package_indexes()).encode() + b"\0")
     _hash_files(h, INPUTS)
     return h.hexdigest()[:20]
 
@@ -181,6 +327,12 @@ def key(period_: str | None = None) -> str:
 def main() -> int:
     if "--list" in sys.argv[1:]:
         print("\n".join(input_files()))
+    elif "--ci" in sys.argv[1:]:
+        k = key()
+        print(f"key: {k}")
+        if out := os.environ.get("GITHUB_ENV"):
+            with open(out, "a") as f:
+                f.write(f"NFSROOT_INPUTS_KEY={k}\n")
     else:
         print(key())
     return 0

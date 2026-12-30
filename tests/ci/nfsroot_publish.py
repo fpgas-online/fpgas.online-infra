@@ -59,7 +59,14 @@ def tags() -> tuple[str, str, list[str]]:
     """(dated tag, inputs tag, the other tags this run publishes)."""
     sha = os.environ.get("GITHUB_SHA", "0000000")[:7]
     dated = f"{IMAGE}:{DIST}-armhf-{time.strftime('%Y%m%d')}-{sha}"
-    inputs = f"{IMAGE}:inputs-{nfsroot_inputs.key()}"
+    # Worked out once per job, before the reuse step (nfsroot_inputs.py --ci): the tag names the package indexes
+    # read before the build, not those of the moment it is pushed.
+    inputs_key = os.environ.get("NFSROOT_INPUTS_KEY")
+    if not inputs_key:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise SystemExit("NFSROOT_INPUTS_KEY is not set: the step that works out the inputs key did not run")
+        inputs_key = nfsroot_inputs.key()
+    inputs = f"{IMAGE}:inputs-{inputs_key}"
     others = []
     if extra := os.environ.get("NFSROOT_EXTRA_TAG"):
         others.append(f"{IMAGE}:{extra}")

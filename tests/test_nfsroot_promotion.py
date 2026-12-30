@@ -32,6 +32,7 @@ def test_no_build_publishes_the_rolling_tag(monkeypatch):
     for ref in ("main", "some-pr-branch"):
         monkeypatch.setenv("GITHUB_REF_NAME", ref)
         monkeypatch.setenv("NFSROOT_EXTRA_TAG", "ci-1")
+        monkeypatch.setenv("NFSROOT_INPUTS_KEY", "0123456789abcdef0123")  # the key step's (#210)
         dated, inputs, others = nfsroot_publish.tags()
         assert ROLLING not in [dated, inputs] + others
 
