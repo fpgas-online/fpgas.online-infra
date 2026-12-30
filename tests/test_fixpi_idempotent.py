@@ -13,11 +13,15 @@ These tests fail if:
   - the copy-then-patch-in-place tasks come back,
   - `Enable sshd` stops preserving the marker's times,
   - the payload sync stops printing its itemized lines when it reports a
-    change, or gains a changed_when that could hide one.
+    change, or gains a changed_when that could hide one,
+  - the payload sync reports a change for a directory's time only (#443):
+    rsync itself is run, as synchronize runs it, on a boot/ whose top
+    directory got a new entry after the last sync.
 The DTB test runs the role's own shell script on a DTB compiled with dtc
 (device-tree-compiler; CI's pytest job installs it).
 """
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -127,3 +131,33 @@ def test_the_payload_sync_shows_what_it_changed_and_hides_nothing():
     show = _task("netboot.yml", "Show what the payload sync changed")
     assert show["when"] == "fixpi_payload_sync is changed"
     assert "fixpi_payload_sync.stdout_lines" in show["ansible.builtin.debug"]["msg"]
+
+
+# synchronize runs rsync with --archive and itemizes each change (ansible.posix's synchronize module).
+SYNC_RSYNC = ["rsync", "--archive", "--out-format=<<CHANGED>>%i %n%L"]
+
+
+def _sync(src: Path, dest: Path, opts: list[str]) -> list[str]:
+    done = subprocess.run([*SYNC_RSYNC, *opts, f"{src}/", f"{dest}/"], capture_output=True, text=True, check=True)
+    return [line for line in done.stdout.splitlines() if line.startswith("<<CHANGED>>")]
+
+
+def test_the_payload_sync_does_not_report_boots_own_time(tmp_path):
+    """#443: after a root update the sunxi tasks create sunxi/ in boot/ (tftp_root at a site with switches),
+    which sets boot/'s time; the next converge's sync must not report that as a change. A changed file still is."""
+    opts = _task("netboot.yml", "Sync matched kernel+initramfs+DTB payload from root/boot/firmware")[
+        "ansible.posix.synchronize"]["rsync_opts"]
+    assert "--omit-dir-times" in opts
+    firmware, boot = tmp_path / "root/boot/firmware", tmp_path / "boot"
+    firmware.mkdir(parents=True)
+    boot.mkdir()
+    (firmware / "kernel8.img").write_bytes(b"kernel")
+    os.utime(firmware, (1767225600, 1767225600))  # the image's boot/firmware/: an old time (1 Jan 2026)
+    before = [o for o in opts if o != "--omit-dir-times"]  # the sync as it was before #443
+    _sync(firmware, boot, before)  # the converge that replaced the root: boot/ takes firmware/'s time
+    (boot / "sunxi").mkdir()  # the sunxi tasks, later in the same converge: boot/'s time is now
+    assert _sync(firmware, boot, before) == ["<<CHANGED>>.d..t...... ./"]  # what #443 saw
+    (boot / "pxelinux.cfg").mkdir()  # again: boot/'s time is now
+    assert _sync(firmware, boot, opts) == []
+    (firmware / "kernel8.img").write_bytes(b"kernel, newer")
+    assert any(line.endswith(" kernel8.img") for line in _sync(firmware, boot, opts))
