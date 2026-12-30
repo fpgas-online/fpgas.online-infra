@@ -138,8 +138,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The key of this build's inputs, worked out once (the reuse step and
+      # the publish both read NFSROOT_INPUTS_KEY): the image inputs, the UTC
+      # hour, and our package indexes, which it fetches from the repositories
+      # roles/fpgas_apt adds (#210). It prints each index's bytes, seconds
+      # and package count. A fetch that fails stops the job: no reuse then.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Work out the inputs key (image inputs, the hour, our package indexes)
+        run: uv run --frozen tests/ci/nfsroot_inputs.py --ci
+
       # An image built from exactly these inputs (tests/ci/nfsroot_inputs.py:
-      # the build roles, playbooks, inventory and tooling, plus the UTC hour)
+      # the build roles, playbooks, inventory and tooling, the UTC hour, and
+      # our package indexes)
       # is retagged instead of rebuilt; the steps below then skip. Every
       # change to an image input gets a fresh build of this checkout. Not
       # after the stages were rebuilt from the download: that run exists to
