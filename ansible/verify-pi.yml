@@ -69,6 +69,13 @@
     verify_pi_server: >-
       {{ verify_pi_via if (verify_pi_via | default('') | length) > 0
          else ((groups['nbp'] | default([]))[0] if (groups['nbp'] | default([]) | length) == 1 else '') }}
+    # How long before the site made its fleet registry a Pi may last have
+    # spoken and still count as registered now (#297). The fleet agent
+    # speaks every beat (BEAT_SECONDS in fpgas.online-setup-pi's
+    # fleet-scripts/fleet_agent.py), and the broker sends a silent Pi's will,
+    # which the site shows as offline, once its keepalive runs out (the same
+    # file). This allows somewhat more than that: a little over two beats.
+    verify_pi_registry_fresh_s: 150
     # When systemd-networkd last acquired the uplink's lease this boot, from
     # its journal (journalctl -b -u systemd-networkd -o json): the last
     # "DHCPv4 address ... acquired from" line's monotonic time, which the
@@ -1751,28 +1758,73 @@
       when: verify_pi_fleet | default(false)
 
     # Ask the server's Django app (gunicorn's socket, as site verify does)
-    # for this board's fleet page: it must exist, show the board online and
-    # carry the boot id of the boot running now -- i.e. this boot registered.
-    # follow_redirects: none, like curl without -L; uri's default
-    # status_code (200) fails an attempt as curl --fail did, and the until
-    # retries it. content can be absent on a failed attempt, hence default.
-    - name: Server has registered this Pi in the fleet
+    # for the site's registry contract, /fleet/registry.json, once for every
+    # Pi of this run (they all boot from verify_pi_server), not for a page's
+    # markup (#297). Each Pi must be listed once, registered from the boot it
+    # is running, and have spoken just before the registry was made
+    # (filter_plugins/fleet_registry.py). That last compares two times of the
+    # same document, last_seen and generated_at, so no clock of the
+    # controller or of a Pi enters. The read is tried again until every Pi
+    # passes or the tries run out; each Pi is judged on the last answer
+    # below. follow_redirects: none, like curl without -L; a read that does
+    # not answer in timeout seconds is a failed try, never a hang.
+    - name: Read the site's fleet registry for every Pi of this run
       ansible.builtin.uri:
-        url: http://localhost/fleet/{{ verify_pi_identity.stdout_lines[0] }}/
+        url: http://localhost/fleet/registry.json
         unix_socket: /run/gunicorn.sock
         headers:
           Host: "{{ hostvars[verify_pi_server].domain_name }}"
         follow_redirects: none
         return_content: true
+        timeout: 30
       delegate_to: "{{ verify_pi_server }}"
       become: true
-      register: verify_pi_fleet_page
+      # One read for every Pi of the run. No play here uses the free strategy,
+      # which is what the rule warns about.
+      run_once: true  # noqa: run-once[task]
+      register: verify_pi_registry
+      vars:
+        verify_pi_registry_pis: >-
+          {{ ansible_play_batch | map('extract', hostvars, 'verify_pi_identity')
+             | map(attribute='stdout_lines') | list }}
       until: >-
-        verify_pi_fleet_page.status == 200
-        and 'badge online' in (verify_pi_fleet_page.content | default('', true))
-        and verify_pi_identity.stdout_lines[1] in (verify_pi_fleet_page.content | default('', true))
+        verify_pi_registry | fleet_registry_faults(verify_pi_registry_pis, verify_pi_registry_fresh_s)
+        | select | list | length == 0
       retries: 24
       delay: 5
+      failed_when: false
+      when: verify_pi_fleet | default(false)
+
+    - name: Assert the site's fleet registry has this Pi registered from this boot
+      ansible.builtin.assert:
+        # An empty template is None to ansible-core, not "".
+        that: verify_pi_registry_fault | default('', true) | length == 0
+        fail_msg: "{{ verify_pi_registry_fault }}"
+      vars:
+        verify_pi_registry_fault: >-
+          {{ (verify_pi_registry | fleet_registry_faults([verify_pi_identity.stdout_lines],
+                                                         verify_pi_registry_fresh_s))[0] }}
+      when: verify_pi_fleet | default(false)
+
+    # The registry has no "online": a Pi whose agent stopped (and sent its
+    # shutdown notice) after the collection still counts as heard from just
+    # now. So, after the read, the agent must still be active on the Pi,
+    # as the collection found it: an agent that stopped in between fails
+    # here.
+    - name: Read the fleet agent's state again, after the registry read
+      ansible.builtin.command:
+        argv: [systemctl, is-active, fpgas-fleet-agent.service]
+      changed_when: false
+      failed_when: false
+      register: verify_pi_fleet_agent_after
+      when: verify_pi_fleet | default(false)
+
+    - name: Assert the fleet agent is still active after the registry read
+      ansible.builtin.assert:
+        that: verify_pi_fleet_agent_after.stdout == "active"
+        fail_msg: >-
+          the fleet agent stopped between the collection and the registry read
+          (systemctl is-active: {{ verify_pi_fleet_agent_after.stdout }})
       when: verify_pi_fleet | default(false)
 
     # Every networkd state change of the uplink reaches the site
