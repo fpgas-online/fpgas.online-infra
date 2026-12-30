@@ -1806,6 +1806,27 @@
                                                          verify_pi_registry_fresh_s))[0] }}
       when: verify_pi_fleet | default(false)
 
+    # The registry has no "online": a Pi whose agent stopped (and sent its
+    # shutdown notice) after the collection still counts as heard from just
+    # now. So, after the read, the agent must still be active on the Pi,
+    # as the collection found it: an agent that stopped in between fails
+    # here.
+    - name: Read the fleet agent's state again, after the registry read
+      ansible.builtin.command:
+        argv: [systemctl, is-active, fpgas-fleet-agent.service]
+      changed_when: false
+      failed_when: false
+      register: verify_pi_fleet_agent_after
+      when: verify_pi_fleet | default(false)
+
+    - name: Assert the fleet agent is still active after the registry read
+      ansible.builtin.assert:
+        that: verify_pi_fleet_agent_after.stdout == "active"
+        fail_msg: >-
+          the fleet agent stopped between the collection and the registry read
+          (systemctl is-active: {{ verify_pi_fleet_agent_after.stdout }})
+      when: verify_pi_fleet | default(false)
+
     # Every networkd state change of the uplink reaches the site
     # (fpgas-network-state, run by networkd-dispatcher, on the fleet event
     # topic): the site must hold a network-state record of the boot running

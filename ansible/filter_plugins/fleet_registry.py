@@ -7,8 +7,8 @@ of the boot the Pi is running and is of the boot the site has it registered from
 "generated_at": two times of the same document, so neither the controller's clock nor the Pi's enters).
 
 The registry has no "online": a Pi that has just sent its shutdown notice still counts as heard from just now.
-verify-pi asserts before this, on the Pi itself, that the fleet agent (which sends that notice when it stops) is
-active.
+verify-pi asserts on the Pi itself, at the collection before the read and again after it, that the fleet agent
+(which sends that notice when it stops) is active.
 
 Text from the answer is a web answer: it reaches a failure message only as printable ASCII, cut short, and no
 failure message carries a Jinja opener ("{{", "{%", "{#"), whichever ansible-core renders it.

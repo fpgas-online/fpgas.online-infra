@@ -241,5 +241,36 @@ def test_one_read_judges_every_pi_of_the_run(tmp_path):
     assert f"registered from boot {'2' * 32}, not this boot ({'1' * 32})" in output, output
 
 
+AFTER = ["Read the fleet agent's state again, after the registry read",
+         "Assert the fleet agent is still active after the registry read"]
+
+
+def test_the_agent_is_asked_again_on_the_pi_after_the_registry_read():
+    names = [t.get("name") for t in PLAY["tasks"]]
+    read, check = (names.index(n) for n in TASKS)
+    again, still = (names.index(n) for n in AFTER)
+    assert names.index("Assert the fleet agent is active") < read < check < again < still
+    task = _task(AFTER[0])
+    assert task["ansible.builtin.command"]["argv"] == ["systemctl", "is-active", "fpgas-fleet-agent.service"]
+    assert "delegate_to" not in task and "run_once" not in task  # on each Pi, not on the server
+
+
+@pytest.mark.parametrize("state, fails", [("active", False), ("inactive", True), ("failed", True), ("", True)])
+def test_an_agent_that_stopped_after_the_collection_fails_with_its_own_text(tmp_path, state, fails):
+    (tmp_path / "play.yml").write_text(yaml.safe_dump([{
+        "hosts": "localhost", "connection": "local", "gather_facts": False,
+        "vars": {"verify_pi_fleet": True, "verify_pi_fleet_agent_after": {"stdout": state}},
+        "tasks": [_task(AFTER[1])],
+    }]))
+    result = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "play.yml")],
+                            env=dict(os.environ, ANSIBLE_NOCOLOR="1"), cwd=tmp_path, stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=300)
+    output = result.stdout + result.stderr
+    assert (result.returncode != 0) == fails, output
+    if fails:
+        assert ("the fleet agent stopped between the collection and the registry read"
+                f" (systemctl is-active: {state})") in output, output
+
+
 def test_no_task_reads_the_page_markup_any_more():
     assert "badge online" not in VERIFY_PI.read_text()
