@@ -180,6 +180,9 @@ def pi_password_login_works(host: str, password: str, key_path: Path, proxy_jump
         _in, out, _err = client.exec_command("id -un", timeout=30)
         who = out.read().decode(errors="replace").strip()
         fault = shared_session_fault(client, SHARED_SESSION_STEP_TIMEOUT) if who == "pi" else None
+    except (paramiko.SSHException, OSError, EOFError) as exc:  # TimeoutError (run_command) is an OSError (#405)
+        print(f"[pi] password login as pi FAILED after the login: {type(exc).__name__}: {exc}")
+        return False
     finally:
         client.close()
     print(f"[pi] password login as pi OK (id -un: {who}); interactive logins "

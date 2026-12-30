@@ -42,6 +42,10 @@ def shared_session_fault(ssh: paramiko.SSHClient, timeout: float, poll: float = 
                          lambda out: out.split().count("default") >= login)
         if fault:
             return fault
+    # A file left by an earlier check on the same Pi would answer for this one (#405).
+    rc, out, err = run_command(ssh, f"rm -f {REPLY}", timeout)
+    if rc:
+        return f"`rm -f {REPLY}` gave rc={rc} {(out + err).strip()!r}"
     terminals[-1].send(f'echo "$BASH_VERSION $PATH" > {REPLY}\r')
     return wait_for("the login's window has no bash with /sbin on its PATH", f"cat {REPLY}",
                     lambda out: bool(out.split()) and out.split()[0][0].isdigit() and "/sbin" in out.split()[-1].split(":"))

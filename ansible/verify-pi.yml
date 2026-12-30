@@ -885,8 +885,9 @@
           - sh
           - -c
           - >-
-            getent passwd pi; getent passwd pi | grep -q ':/bin/bash$' || exit 1;
-            for f in .bash_profile .zprofile .zshrc .tmux.conf; do sudo -n cmp "/etc/skel/$f" "/home/pi/$f" || exit 1; done
+            getent passwd {{ user | default('pi') }}; getent passwd {{ user | default('pi') }} | grep -q ':/bin/bash$' || exit 1;
+            for f in .bash_profile .zprofile .zshrc .tmux.conf;
+            do sudo -n cmp "/etc/skel/$f" "/home/{{ user | default('pi') }}/$f" || exit 1; done
       changed_when: false
       failed_when: false
       check_mode: false  # read-only
