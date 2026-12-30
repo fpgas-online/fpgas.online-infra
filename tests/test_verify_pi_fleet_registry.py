@@ -113,6 +113,12 @@ def test_a_bad_answer_is_shown_as_printable_ascii_only():
     assert why.endswith("x" * 10) and len(why) < 400
 
 
+def test_no_failure_text_carries_a_jinja_opener():
+    why = fault(answer(content="{{ 7*7 }} {% if 1 %}x{% endif %} {# c #} {\"a\": {\"b\": 1}}"))
+    assert "{{" not in why and "{%" not in why and "{#" not in why
+    assert "{ { 7*7 }}" in why and '{"a": {"b": 1}}' in why  # JSON stays as it was
+
+
 def test_the_comment_names_its_sources_and_copies_no_value_of_theirs():
     text = VERIFY_PI.read_text()
     comment = text.split("    verify_pi_registry_fresh_s:")[0].rsplit("\n\n", 1)[-1].split("verify_pi_server: >-")[-1]
@@ -175,13 +181,13 @@ def test_the_read_asks_for_the_contract_once_per_run_with_a_timeout():
 OTHER = ["10000000ffffffff", "1" * 32, "active"]
 
 
-def test_one_read_judges_every_pi_of_the_run(tmp_path):
+def _read_for_two_pis(tmp_path: Path, body: str) -> tuple[str, str]:
     """The read as verify-pi.yml writes it (only the socket, the gateway and sudo left out), against a local web
-    server, for two Pis: one registered, one registered from a previous boot. The read runs once, tries until its
-    retries run out because one Pi never passes, and each Pi gets its own verdict."""
+    server serving body as /fleet/registry.json, for the Pis PI and OTHER, with one retry: (ansible's output, the
+    server's log)."""
     site = tmp_path / "site" / "fleet"
     site.mkdir(parents=True)
-    (site / "registry.json").write_text(answer(machine(), machine(serial=OTHER[0], boot_id="2" * 32))["content"])
+    (site / "registry.json").write_text(body)
     server = subprocess.Popen([sys.executable, "-u", "-m", "http.server", "--bind", "127.0.0.1", "0"],
                               cwd=tmp_path / "site", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -211,7 +217,22 @@ def test_one_read_judges_every_pi_of_the_run(tmp_path):
     finally:
         server.terminate()
         log = server.communicate()[0]
-    output = result.stdout + result.stderr
+    return result.stdout + result.stderr, log
+
+
+def test_a_web_answer_that_looks_like_a_template_is_not_rendered(tmp_path):
+    output, _ = _read_for_two_pis(tmp_path, "{{ 7*7 }} {{ lookup('env', 'HOME') }}")
+    assert "is not the registry contract" in output, output
+    (shown,) = {line for line in output.splitlines() if '"msg": "the site' in line}  # both Pis: the same text
+    assert shown.endswith(""": { { 7*7 }} { { lookup('env', 'HOME') }}\""""), output
+
+
+def test_one_read_judges_every_pi_of_the_run(tmp_path):
+    """The read as verify-pi.yml writes it (only the socket, the gateway and sudo left out), against a local web
+    server, for two Pis: one registered, one registered from a previous boot. The read runs once, tries until its
+    retries run out because one Pi never passes, and each Pi gets its own verdict."""
+    output, log = _read_for_two_pis(
+        tmp_path, answer(machine(), machine(serial=OTHER[0], boot_id="2" * 32))["content"])
     assert log.count("GET /fleet/registry.json") == 2, log  # once per try (1 retry), not once per Pi
     assert "FAILED - RETRYING" in output, output
     recap = output.split("PLAY RECAP")[1]

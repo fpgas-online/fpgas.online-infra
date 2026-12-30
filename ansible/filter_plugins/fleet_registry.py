@@ -6,7 +6,12 @@ of the boot the Pi is running and is of the boot the site has it registered from
 "current_boot"), and which spoke no more than fresh_s seconds before the registry was made ("last_seen" against
 "generated_at": two times of the same document, so neither the controller's clock nor the Pi's enters).
 
-Text from the answer is a web answer: it reaches a failure message only as printable ASCII, cut short.
+The registry has no "online": a Pi that has just sent its shutdown notice still counts as heard from just now.
+verify-pi asserts before this, on the Pi itself, that the fleet agent (which sends that notice when it stops) is
+active.
+
+Text from the answer is a web answer: it reaches a failure message only as printable ASCII, cut short, and no
+failure message carries a Jinja opener ("{{", "{%", "{#"), whichever ansible-core renders it.
 """
 
 import json
@@ -19,6 +24,11 @@ SHOWN = 200  # characters of a bad answer shown in a failure message
 def _printable(value, limit=SHOWN):
     """value as text, printable ASCII only, at most limit characters."""
     return re.sub(r"[^\x20-\x7e]", "?", str(value))[:limit]
+
+
+def _inert(message):
+    """message with each Jinja opener broken up ("{{" to "{ {"), so it cannot be rendered as a template."""
+    return re.sub(r"\{(?=[{%#])", "{ ", message)
 
 
 def _time(value):
@@ -87,8 +97,8 @@ def fleet_registry_faults(answer, pis, fresh_s):
     does). answer is ansible.builtin.uri's result for /fleet/registry.json."""
     document, why = _document(answer)
     if document is None:
-        return [why for _ in pis]
-    return [_fault(document, pi[0], pi[1], int(fresh_s)) for pi in pis]
+        return [_inert(why) for _ in pis]
+    return [_inert(_fault(document, pi[0], pi[1], int(fresh_s))) for pi in pis]
 
 
 class FilterModule:
