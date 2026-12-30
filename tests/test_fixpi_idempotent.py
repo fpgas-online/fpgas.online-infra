@@ -16,7 +16,9 @@ These tests fail if:
     change, or gains a changed_when that could hide one,
   - the payload sync reports a change for a directory's time only (#443):
     rsync itself is run, as synchronize runs it, on a boot/ whose top
-    directory got a new entry after the last sync.
+    directory got a new entry after the last sync,
+  - the save of the stock boot files names a path the root does not have
+    (#474: `root/fstab`, while the root's fstab is `root/etc/fstab`).
 The DTB test runs the role's own shell script on a DTB compiled with dtc
 (device-tree-compiler; CI's pytest job installs it).
 """
@@ -161,3 +163,11 @@ def test_the_payload_sync_does_not_report_boots_own_time(tmp_path):
     assert _sync(firmware, boot, opts) == []
     (firmware / "kernel8.img").write_bytes(b"kernel, newer")
     assert any(line.endswith(" kernel8.img") for line in _sync(firmware, boot, opts))
+
+
+def test_the_save_of_the_stock_files_names_only_files_the_root_has():
+    # #474: `root/fstab` never existed (the root's is `etc/fstab`, which the next task writes), so
+    # its item was always skipped by `removes:`. The save is of the boot files only.
+    save = _task("netboot.yml", "Save the original cmdline.txt and user-data")
+    assert save["with_items"] == ["boot/cmdline.txt", "boot/user-data"]
+    assert save["args"]["removes"] == "{{ nfs_root }}/{{ item }}"

@@ -28,7 +28,9 @@
   with_items:
     "{{ switch.nos | default([]) }}"
 
-- name: Save the original config.txt, cmdline.txt, fstab
+# The root's fstab is etc/fstab, which the "Fstab - replace local fs to nfs"
+# template below writes; nothing saves a copy of the stock one (#474).
+- name: Save the original cmdline.txt and user-data
   ansible.builtin.command: mv "{{ nfs_root }}/{{ item }}" "{{ nfs_root }}/{{ item }}.org"
   args:
     removes: "{{ nfs_root }}/{{ item }}"
@@ -37,7 +39,6 @@
     # - "boot/config.txt"
     - "boot/cmdline.txt"
     - "boot/user-data"
-    - "root/fstab"
 
 # cmdline-pi5.txt is selected only by the `[pi5] cmdline=` line that
 # roles/fixpi/tasks/tweeks.yml adds to config.txt; every other model keeps
