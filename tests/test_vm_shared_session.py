@@ -9,7 +9,7 @@ class Pi:
     """`groups`: the session groups tmux lists after each login. `reply`: what the typed line wrote."""
 
     def __init__(self, groups, reply):
-        self.groups, self.reply, self.logins, self.typed = groups, reply, 0, []
+        self.groups, self.reply, self.logins, self.typed, self.commands = groups, reply, 0, [], []
 
     def invoke_shell(self, **_):
         self.logins += 1
@@ -22,10 +22,14 @@ class Pi:
         pass
 
 
-def fault(monkeypatch, groups=(["default"], ["default", "default"]), reply="5.2.15(1)-release /usr/sbin:/usr/bin:/sbin"):
-    pi = Pi(groups, reply)
+def fault(monkeypatch, groups=(["default"], ["default", "default"]), reply="5.2.15(1)-release /usr/sbin:/usr/bin:/sbin",
+          rm_rc=0, pi=None):
+    pi = pi or Pi(groups, reply)
 
     def run_command(ssh, command, timeout):
+        ssh.commands.append((command, len(ssh.typed)))
+        if command.startswith("rm -f "):
+            return rm_rc, "", "rm: cannot remove" if rm_rc else ""
         if command == shared_session.CLIENTS:
             return 0, "\n".join(ssh.groups[ssh.logins - 1]), ""
         return 0, ssh.reply if ssh.typed else "", ""
@@ -54,3 +58,16 @@ def test_a_login_outside_the_session_is_a_fault(monkeypatch, groups, says):
 ])
 def test_a_window_without_a_useful_bash_is_a_fault(monkeypatch, reply):
     assert "no bash with /sbin" in fault(monkeypatch, reply=reply)
+
+
+def test_the_reply_file_is_removed_before_the_line_is_typed(monkeypatch):
+    # #405: a file left by an earlier check on the same Pi must not answer for this one.
+    pi = Pi((["default"], ["default", "default"]), "5.2.15(1)-release /usr/sbin:/usr/bin:/sbin")
+    assert fault(monkeypatch, pi=pi) is None
+    (removed_before,) = [typed for command, typed in pi.commands if command == f"rm -f {shared_session.REPLY}"]
+    assert removed_before == 0 and len(pi.typed) == 1
+
+
+def test_a_reply_file_that_cannot_be_removed_is_a_fault(monkeypatch):
+    says = fault(monkeypatch, rm_rc=1)
+    assert f"rm -f {shared_session.REPLY}" in says and "rc=1" in says
