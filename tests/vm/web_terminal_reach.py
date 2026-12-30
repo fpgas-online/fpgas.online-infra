@@ -50,6 +50,16 @@ REFUSED_WITHIN = 1.0
 # Less than webssh's own connect timeout (3 s): a refusal ends well inside it, a timeout cannot.
 WEB_REFUSED_WITHIN = 2.0
 REACHED = ("connected", "answered")
+# A reply from the server that is not a full answer: it still reached the server, so for the web terminal's user it
+# is not a refusal (#390). Only an error at once (the rule's refusal) or no packet at all is not reached.
+REPLIED = ("no-answer", "not-a-reply")
+
+
+def replied(outcome: str) -> bool:
+    """Whether the probe got any packet back from the server: a full answer, an rcode, an empty or foreign reply."""
+    return outcome in (*REACHED, *REPLIED) or outcome.startswith("rcode")
+
+
 OTHER_USER = "nobody"
 WEB_USER = "wssh"
 HEREDOC_END = "CONNECT_PROBE_END"
@@ -90,7 +100,7 @@ def judge_sockets(other: dict[str, tuple[str, float]], web: dict[str, tuple[str,
         problems.append(f"as {WEB_USER}, the Pi's ssh {PI} did not connect: {web.get(PI)}")
     for target, what in refused.items():
         outcome, seconds = web.get(target, ("missing", 0.0))
-        if outcome in (*REACHED, "timeout", "missing") or seconds >= REFUSED_WITHIN:
+        if replied(outcome) or outcome in ("timeout", "missing") or seconds >= REFUSED_WITHIN:
             problems.append(f"as {WEB_USER}, {target} ({what}) was not refused within {REFUSED_WITHIN} s: "
                             f"{outcome} after {seconds:.3f} s")
     return problems
