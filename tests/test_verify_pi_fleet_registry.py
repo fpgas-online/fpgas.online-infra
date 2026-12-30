@@ -218,3 +218,7 @@ def test_one_read_judges_every_pi_of_the_run(tmp_path):
     assert "pi-a" in recap and "failed=0" in recap.split("pi-a")[1].split("\n")[0], output
     assert "failed=1" in recap.split("pi-b")[1].split("\n")[0], output
     assert f"registered from boot {'2' * 32}, not this boot ({'1' * 32})" in output, output
+
+
+def test_no_task_reads_the_page_markup_any_more():
+    assert "badge online" not in VERIFY_PI.read_text()

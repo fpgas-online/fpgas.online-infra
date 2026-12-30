@@ -1806,33 +1806,6 @@
                                                          verify_pi_registry_fresh_s))[0] }}
       when: verify_pi_fleet | default(false)
 
-    # Kept for one CI run only, beside the registry check, so both judge the
-    # same boot (#297); removed in the next commit.
-    # Ask the server's Django app (gunicorn's socket, as site verify does)
-    # for this board's fleet page: it must exist, show the board online and
-    # carry the boot id of the boot running now -- i.e. this boot registered.
-    # follow_redirects: none, like curl without -L; uri's default
-    # status_code (200) fails an attempt as curl --fail did, and the until
-    # retries it. content can be absent on a failed attempt, hence default.
-    - name: Server has registered this Pi in the fleet
-      ansible.builtin.uri:
-        url: http://localhost/fleet/{{ verify_pi_identity.stdout_lines[0] }}/
-        unix_socket: /run/gunicorn.sock
-        headers:
-          Host: "{{ hostvars[verify_pi_server].domain_name }}"
-        follow_redirects: none
-        return_content: true
-      delegate_to: "{{ verify_pi_server }}"
-      become: true
-      register: verify_pi_fleet_page
-      until: >-
-        verify_pi_fleet_page.status == 200
-        and 'badge online' in (verify_pi_fleet_page.content | default('', true))
-        and verify_pi_identity.stdout_lines[1] in (verify_pi_fleet_page.content | default('', true))
-      retries: 24
-      delay: 5
-      when: verify_pi_fleet | default(false)
-
     # Every networkd state change of the uplink reaches the site
     # (fpgas-network-state, run by networkd-dispatcher, on the fleet event
     # topic): the site must hold a network-state record of the boot running

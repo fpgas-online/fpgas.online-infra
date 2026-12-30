@@ -149,7 +149,7 @@ CI job does, and what to do when one fails.
 | Pi PXE chain | DHCP lease, TFTP (bootcode, kernel, DTB, initramfs), kernel handoff |
 | Kernel boot | `root=/dev/nfs`, overlayroot `tmpfs` overlay, NFS client, systemd → `multi-user.target` |
 | SSH reachability | `sshd` running on the Pi, reachable from the server via ProxyCommand |
-| `verify-pi.yml` | Mounts, per-port address, services, packages, JTAG tools, camera/TT services, nfsroot-watchdog, and fleet registration with the server (`/fleet/<serial>/` online with the current boot id) |
+| `verify-pi.yml` | Mounts, per-port address, services, packages, JTAG tools, camera/TT services, nfsroot-watchdog, and fleet registration with the server (the site's `/fleet/registry.json` lists the Pi registered from the current boot, heard from just now) |
 
 **Run locally:**
 
