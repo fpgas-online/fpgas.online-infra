@@ -84,6 +84,7 @@ def _urlopen_raising(exc):
     (urllib.error.HTTPError("u", 404, "Not Found", {}, io.BytesIO(b"<html>gone</html>")), "answered HTTP 404: b'<html>gone</html>'"),
     (urllib.error.URLError("timed out"), "timed out"),
     (TimeoutError("read timed out"), "read timed out"),
+    (nfsroot_inputs.http.client.IncompleteRead(b"Package: x", 900), "IncompleteRead"),
 ])
 def test_a_failed_fetch_stops_the_run_and_names_the_source(monkeypatch, exc, says):
     monkeypatch.setattr(nfsroot_inputs.urllib.request, "urlopen", _urlopen_raising(exc))
@@ -155,3 +156,19 @@ def test_ci_mode_writes_the_key_for_the_later_steps(monkeypatch, tmp_path, capsy
     k = nfsroot_inputs.key(indexes="digest")
     assert env.read_text() == f"NFSROOT_INPUTS_KEY={k}\n"
     assert capsys.readouterr().out == f"key: {k}\n"
+
+
+def test_the_hosts_see_the_inventory_s_group_vars_as_ansible_gives_them(monkeypatch):
+    # An apt cache set in the CI inventory's group_vars would reach the build through hostvars: the key must
+    # then fetch through it too.
+    real_load = yaml.safe_load
+
+    def load(text):
+        data = real_load(text)
+        if isinstance(data, dict) and "img_path" in data:  # the CI overrides file
+            data = {**data, "apt_cache_url": "http://cache.example:3142"}
+        return data
+
+    monkeypatch.setattr(yaml, "safe_load", load)
+    urls = [url for _, url, _ in nfsroot_inputs.apt_sources()]
+    assert urls and all(url.startswith("http://cache.example:3142/") for url in urls), urls

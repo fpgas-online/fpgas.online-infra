@@ -34,6 +34,7 @@ usage: nfsroot_inputs.py            print the key
                                     $GITHUB_ENV
 """
 import hashlib
+import http.client
 import os
 import re
 import subprocess
@@ -227,9 +228,14 @@ def apt_sources() -> list[tuple[str, str, str]]:
     raw: dict = dict(yaml.safe_load((REPO / APT_ROLE / "defaults/main.yml").read_text()) or {})
     for path in sorted((REPO / CI_INVENTORY / "group_vars/all").iterdir()):
         raw.update(yaml.safe_load(path.read_text()) or {})
-    groups, hostvars = _ci_hosts()
+    groups, inline = _ci_hosts()
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     values = dict(raw)
+    # As Ansible gives them: each host sees the group_vars (every host is in `all`) and its own inline variables.
+    group_vars: dict = {}
+    for path in sorted((REPO / CI_INVENTORY / "group_vars/all").iterdir()):
+        group_vars.update(yaml.safe_load(path.read_text()) or {})
+    hostvars = {host: {**group_vars, **own} for host, own in inline.items()}
     # Render to a fixed point: a variable that refers to another sees its rendered value from the pass before.
     for _ in range(20):
         changed = False
@@ -291,8 +297,8 @@ def fetch_index(name: str, url: str, suite: str) -> tuple[bytes, float]:
     except urllib.error.HTTPError as exc:
         body = exc.read()[:200]
         raise InputsError(f"package index of {name}: {index} answered HTTP {exc.code}: {body!r}") from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise InputsError(f"package index of {name}: {index}: {exc}") from exc
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:  # a cut-off answer too
+        raise InputsError(f"package index of {name}: {index}: {type(exc).__name__}: {exc}") from exc
     return data, time.monotonic() - start
 
 
