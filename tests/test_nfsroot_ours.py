@@ -8,16 +8,12 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests" / "ci"))
+import nfsroot_inputs  # noqa: E402
 import nfsroot_ours  # noqa: E402
 import nfsroot_publish  # noqa: E402
 
-# Each source as roles/fpgas_apt/tasks/repo.yml writes it; one through a cache, as the CI build's are.
-SOURCES = {
-    "apt": "https://apt.fpgas.online/bookworm/",
-    "fpgas.online-fpga-tools": "http://10.0.2.2:3142/fpgas-online-fpga-tools/bookworm/",
-    "nfsroot-watchdog": "https://fpgas.online/nfsroot-watchdog/bookworm/",
-    "rpi-hwid": "https://mith.ro/rpi-hwid/bookworm/",
-}
+# Each source as roles/fpgas_apt/tasks/repo.yml writes it, from the role itself (nfsroot_inputs.apt_sources()).
+SOURCES = {name: f"{url}/{suite}/" for name, url, suite in nfsroot_inputs.apt_sources()}
 INDEXES = {
     "apt": [("fpgas-online-verify", "0.0.post2306"), ("fpgas-online-verify", "0.0.post2280"),
             ("fpgas-online-cam", "0.0.post90"), ("fpgas-online-tt", "0.0.post12")],
@@ -76,7 +72,8 @@ def test_apt_s_list_file_names(tmp_path):
 
 @pytest.mark.parametrize("break_it, says", [
     (lambda root: (root / "etc/apt/sources.list.d/rpi-hwid.list").unlink(), "rpi-hwid.list"),
-    (lambda root: [p.unlink() for p in (root / "var/lib/apt/lists").glob("fpgas.online_nfsroot-watchdog_*")],
+    (lambda root: [p.unlink() for p in (root / "var/lib/apt/lists").glob(
+        nfsroot_ours.list_prefix(SOURCES["nfsroot-watchdog"]) + "*")],
      "no package index for sources.list.d/nfsroot-watchdog.list"),
     (lambda root: (root / "etc/apt/sources.list.d/apt.list").write_text(
         "deb https://apt.fpgas.online/debian bookworm main\n"), "not a flat repository"),
@@ -119,6 +116,7 @@ def test_the_build_pushes_the_label(tmp_path, monkeypatch):
     make_root(tmp_path / "root")
     monkeypatch.setattr(nfsroot_publish, "NFSROOT", str(tmp_path))
     monkeypatch.setenv("GITHUB_SHA", "14934402f0c0ffee14934402f0c0ffee14934402")
+    monkeypatch.setenv("NFSROOT_INPUTS_KEY", "0123456789abcdef0123")  # the key step's (#210)
     monkeypatch.setattr(nfsroot_publish, "write_build_file", lambda dated: None)
     monkeypatch.setattr(nfsroot_publish, "write_outputs", lambda **values: None)
     pushed = []

@@ -27,6 +27,7 @@ def root(tmp_path, monkeypatch):
     (tmp_path / "root" / "etc").mkdir(parents=True)
     monkeypatch.setattr(nfsroot_publish, "NFSROOT", str(tmp_path))
     monkeypatch.setenv("GITHUB_SHA", "14934402f0c0ffee14934402f0c0ffee14934402")
+    monkeypatch.setenv("NFSROOT_INPUTS_KEY", "0123456789abcdef0123")  # the key step's (#210)
     real = nfsroot_publish.run
     monkeypatch.setattr(nfsroot_publish, "run", lambda cmd, **kw: real(cmd[1:] if cmd[0] == "sudo" else cmd, **kw))
     # This root has no apt sources or dpkg status: the package label is test_nfsroot_ours.py's.

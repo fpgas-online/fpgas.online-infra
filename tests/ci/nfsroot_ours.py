@@ -1,7 +1,8 @@
 """Our packages in a Pi root, and their versions (#492).
 
 "Ours" is a package that one of our apt repositories offers, installed at a version that repository offers: the
-repositories roles/fpgas_apt adds, by their repo_name (each is /etc/apt/sources.list.d/<name>.list in the root).
+repositories roles/fpgas_apt adds, by their repo_name (nfsroot_inputs.apt_sources(); each is
+/etc/apt/sources.list.d/<name>.list in the root).
 A package that Debian or Raspberry Pi OS ships too (openocd, say) counts only when the installed version is one of
 ours.
 
@@ -16,8 +17,8 @@ Nothing here falls back: a source file, a package index or the dpkg status that 
 import re
 from pathlib import Path
 
-# roles/fpgas_apt/tasks: the repo_name of each repository it adds.
-SOURCES = ("apt", "fpgas.online-fpga-tools", "nfsroot-watchdog", "rpi-hwid")
+import nfsroot_inputs
+
 LABEL = "online.fpgas.nfsroot.packages"
 
 
@@ -64,7 +65,7 @@ def offered(root: Path) -> dict[str, set[str]]:
     """Package -> the versions our repositories offer, from the root's own apt indexes."""
     lists = root / "var/lib/apt/lists"
     versions: dict[str, set[str]] = {}
-    for name in SOURCES:
+    for name in [name for name, _url, _suite in nfsroot_inputs.apt_sources()]:
         source = root / "etc/apt/sources.list.d" / f"{name}.list"
         if not source.is_file():
             raise OursError(f"the root has no {source.relative_to(root)}")

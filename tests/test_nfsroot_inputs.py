@@ -108,9 +108,10 @@ def test_inputs_exist():
 
 
 def test_key_is_stable_and_changes_with_content(tmp_path, monkeypatch):
-    a = nfsroot_inputs.key("2026-09-25T01")
-    assert a == nfsroot_inputs.key("2026-09-25T01")
-    assert a != nfsroot_inputs.key("2026-09-25T02")
+    a = nfsroot_inputs.key("2026-09-25T01", indexes="i")
+    assert a == nfsroot_inputs.key("2026-09-25T01", indexes="i")
+    assert a != nfsroot_inputs.key("2026-09-25T02", indexes="i")
+    assert a != nfsroot_inputs.key("2026-09-25T01", indexes="j")  # our package indexes (#210)
 
 
 def test_period_is_the_utc_hour():
