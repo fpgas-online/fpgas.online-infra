@@ -6,12 +6,15 @@
 #
 # The pi user and its home are older than that package (fixpi/netboot.yml creates them, and a warm build starts
 # from a whole root), so /etc/skel alone never reached them. A package without one of the files stops the build.
+#
+# The user is `user` (inventory group_vars/all/srv.yml, shared with the image build's inventory), the one
+# fixpi/netboot.yml creates; verify-pi.yml checks the same (#405).
 - name: Put the shared session's files in the pi user's home
   ansible.builtin.copy:
     src: "/etc/skel/{{ item }}"
     remote_src: true
-    dest: "/home/pi/{{ item }}"
-    owner: pi
-    group: pi
+    dest: "/home/{{ user }}/{{ item }}"
+    owner: "{{ user }}"
+    group: "{{ user }}"
     mode: "0644"
   loop: "{{ onpi_shared_session_files }}"
