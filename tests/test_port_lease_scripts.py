@@ -722,9 +722,22 @@ def test_verify_fails_without_the_socket_or_the_broker(fake_broker, monkeypatch)
     assert "the record was not taken at gone.sock" in checker.check("welland", "10.21.0.1")
     monkeypatch.setattr(checker, "SOCKET", "gw.sock")
     monkeypatch.setattr(checker, "MOSQUITTO_SUB", "/usr/bin/false")
-    assert "mosquitto_sub on the broker 10.21.0.1 ended with 1" in checker.check("welland", "10.21.0.1")
+    assert checker.check("welland", "10.21.0.1") == (
+        "mosquitto_sub on the broker 10.21.0.1 ended with 1 (see `systemctl status mosquitto`); it said nothing")
     monkeypatch.setattr(checker, "MOSQUITTO_SUB", "/usr/bin/not-installed")
     assert checker.check("welland", "10.21.0.1").startswith("/usr/bin/not-installed is not there")
+
+
+def test_mosquitto_subs_own_words_come_last_after_the_advice(fake_broker, monkeypatch, tmp_path):
+    # #384: the advice first, mosquitto_sub's stderr quoted at the end.
+    sub = tmp_path / "mosquitto_sub"
+    sub.write_text("#!/bin/sh\necho 'Error: Connection refused' >&2\nexit 14\n")
+    sub.chmod(0o755)
+    monkeypatch.setattr(checker, "SOCKET", "gw.sock")
+    monkeypatch.setattr(checker, "MOSQUITTO_SUB", str(sub))
+    assert checker.check("welland", "10.21.0.1") == (
+        "mosquitto_sub on the broker 10.21.0.1 ended with 14 (see `systemctl status mosquitto`); "
+        'it said: "Error: Connection refused"')
 
 
 def test_the_journal_names_a_verify_record_without_empty_fields(monkeypatch, capsys):
