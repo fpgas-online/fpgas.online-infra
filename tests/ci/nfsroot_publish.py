@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import nfsroot_inputs
+import nfsroot_ours
 
 DIST = "bookworm"
 NFSROOT = f"/srv/nfs/rpi/{DIST}"
@@ -308,7 +309,7 @@ def push_tree(tags_: list[str], labels: dict[str, str], heading: str) -> list[st
     summary([f"## {heading}", "",
              f"- size: {raw_size / 1e9:.2f} GB uncompressed, "
              f"{layer_size / 1e9:.2f} GB zstd in {len(layers)} layers"]
-            + [f"- `{tag}`" for tag in pushed])
+            + [f"- `{tag}`" for tag in pushed] + [""] + nfsroot_ours.summary_lines(labels))
     return pushed
 
 
@@ -339,8 +340,11 @@ def build() -> int:
     # (nfsroot_warm.py converges only an image with this checkout's base
     # key). inputs-<key> goes last: a later run that finds it (and reuses
     # the image) never sees a half-published set of tags.
+    # nfsroot_ours.LABEL: our packages in the root, by name and version, so the promote job (and anyone with
+    # the image's name) can read them from the registry without pulling a layer (#492).
     push_tree([dated] + others + [inputs],
-              {nfsroot_inputs.BASE_LABEL: nfsroot_inputs.base_key()},
+              {nfsroot_inputs.BASE_LABEL: nfsroot_inputs.base_key(),
+               nfsroot_ours.LABEL: nfsroot_ours.label_value(nfsroot_ours.ours(Path(NFSROOT) / "root"))},
               "nfsroot published")
     # The dated tag is this build's identity: downstream jobs (the VM test)
     # consume it via the workflow_call output.
@@ -354,10 +358,11 @@ def promote(source: str) -> int:
     run(["skopeo", "copy", "--preserve-digests", f"docker://{source}", f"docker://{rolling}"],
         check=True)
     assert_plain_manifest(rolling)
-    digest = run(["skopeo", "inspect", "--format", "{{.Digest}}", f"docker://{rolling}"],
-                 capture_output=True, text=True, check=True).stdout.strip()
+    inspected = json.loads(run(["skopeo", "inspect", f"docker://{rolling}"],
+                               capture_output=True, text=True, check=True).stdout)
     summary(["## nfsroot promoted (the VM test passed)", "",
-             f"- `{rolling}` is now `{source}`", f"- digest `{digest}`"])
+             f"- `{rolling}` is now `{source}`", f"- digest `{inspected['Digest']}`", ""]
+            + nfsroot_ours.summary_lines(inspected.get("Labels")))
     return 0
 
 

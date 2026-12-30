@@ -29,6 +29,8 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_SHA", "14934402f0c0ffee14934402f0c0ffee14934402")
     real = nfsroot_publish.run
     monkeypatch.setattr(nfsroot_publish, "run", lambda cmd, **kw: real(cmd[1:] if cmd[0] == "sudo" else cmd, **kw))
+    # This root has no apt sources or dpkg status: the package label is test_nfsroot_ours.py's.
+    monkeypatch.setattr(nfsroot_publish.nfsroot_ours, "ours", lambda _root: [])
     yield tmp_path
     os.umask(umask)
 
