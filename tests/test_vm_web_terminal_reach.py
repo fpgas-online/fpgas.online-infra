@@ -2,7 +2,8 @@
 
 Only the VM job runs the check itself, on the virtual gateway. These tests run its parts here: the probe against
 a port that listens and one that does not, the shell it sends being valid, the judging of every way an answer
-can be wrong, and phase_pi calling the check.
+can be wrong (for the web terminal's user, any reply from the DNS server counts as reached: #390), and phase_pi
+calling the check.
 """
 
 import inspect
@@ -129,6 +130,28 @@ def test_the_socket_check_fails_on_any_address_not_refused_at_once(target, outco
     web = _web_user_as_wanted() | {target: (outcome, seconds)}
     (problem,) = reach.judge_sockets(_all("connected"), web, REFUSED)
     assert target in problem
+
+
+UDP_TARGET = f"udp:{reach.PI_NAME}@127.0.0.1:53"
+
+
+@pytest.mark.parametrize("outcome,refused", [
+    ("answered", False),     # a full answer
+    ("no-answer", False),    # rcode 0, no answer: the server replied (#390)
+    ("rcode3", False),       # NXDOMAIN: the server replied (#390)
+    ("rcode5", False),       # REFUSED from dnsmasq itself is still a reply from it (#390)
+    ("not-a-reply", False),  # a packet came back, though not our reply (#390)
+    ("timeout", False),      # no packet at all, but not refused at once
+    ("ECONNREFUSED", True),  # the firewall rule's refusal
+    ("EPERM", True),         # refused by the output chain before sending
+])
+def test_for_the_web_user_every_reply_from_the_dns_server_counts_as_reached(outcome, refused):
+    web = _web_user_as_wanted() | {UDP_TARGET: (outcome, 0.002)}
+    problems = reach.judge_sockets(_all("connected"), web, REFUSED)
+    assert (problems == []) == refused, problems
+    if not refused:
+        (problem,) = problems
+        assert UDP_TARGET in problem and outcome in problem
 
 
 def test_the_socket_check_fails_when_the_pi_does_not_connect():
