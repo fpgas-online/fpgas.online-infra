@@ -239,6 +239,6 @@ def test_the_web_check_fails_when_the_requests_fail(output):
 def test_the_vm_test_runs_the_check_once_the_pi_is_up():
     source = inspect.getsource(run_tests.phase_pi)
     call = source.index("web_terminal_reach.check(")
-    assert source.index("pi.wait_for_ssh(") < call
+    assert source.index("wait_for_pi_ssh(") < call  # the ssh wait that also reads the console
     assert "SSH_PORT" in source[call:call + 300]
 
