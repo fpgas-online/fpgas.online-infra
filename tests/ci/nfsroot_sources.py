@@ -19,6 +19,7 @@ and as a warning annotation, and the summary then never says "all"; the script a
 
 import base64
 import datetime
+import http.client
 import json
 import os
 import re
@@ -43,7 +44,7 @@ LINK_NEXT = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 # A package built for each Debian release carries it in its version, `0.0.post776~deb12` (bookworm) or `~deb13`
 # (trixie), and GitHub stores a release asset's `~` as `.`: apt's tools/suite_debs.py, which reads the same marks.
 SUITE_MARK = re.compile(r"~deb(\d+)(?=~|$)")
-ASSET_SUITE_MARK = re.compile(r"\.deb(\d+)(?=[.~]|$)")
+ASSET_SUITE_MARK = re.compile(r"\.deb(\d+)$")  # a trailing mark only: what SUITE_MARK reads back
 
 
 class SourcesError(Exception):
@@ -76,7 +77,9 @@ def fetch(url: str, token: str | None) -> tuple[object, str | None]:
             return body, (match.group(1) if match else None)
     except urllib.error.HTTPError as e:
         raise SourcesError(f"{url}: HTTP {e.code}") from None
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
+        # URLError and TimeoutError are OSErrors; a connection that drops while the body is read is an OSError or
+        # an HTTPException (IncompleteRead, RemoteDisconnected)
         raise SourcesError(f"{url}: {e}") from None
 
 
@@ -125,11 +128,11 @@ def last_pull(commits: list) -> tuple[str, str] | None:
     return None
 
 
-def released(repo: str, wanted: dict[str, str], get, newer) -> tuple[dict[str, str], set[str], int]:
+def released(repo: str, wanted: dict[str, str], get, newer) -> tuple[dict[str, str], set[str], bool]:
     """The newest released version of each wanted package (name -> the image's version) in repo's releases, drafts
     skipped and pre-releases kept, counting only builds for the image's own Debian release (or, for a version that
     names none, builds that name none), reading pages newest first until all are seen or PAGE_CAP pages are read:
-    (found, not found, pages read)."""
+    (found, not found, whether the page cap stopped the reading)."""
     found: dict[str, str] = {}
     url, pages = f"{API}/repos/{repo}/releases?per_page=100", 0
     while url and pages < PAGE_CAP and not wanted.keys() <= found.keys():
@@ -146,15 +149,17 @@ def released(repo: str, wanted: dict[str, str], get, newer) -> tuple[dict[str, s
                         continue
                     if name not in found or newer(version, found[name]):
                         found[name] = version
-    if url and not wanted.keys() <= found.keys():
-        print(f"{repo}: the page cap (PAGE_CAP) was reached with {len(wanted.keys() - found.keys())} package(s) not seen",
-              flush=True)
-    return found, wanted.keys() - found.keys(), pages
+    capped = bool(url) and not wanted.keys() <= found.keys()
+    if capped:
+        print(f"{repo}: the page cap (PAGE_CAP) was reached with {len(wanted.keys() - found.keys())} package(s) "
+              "not seen", flush=True)
+    return found, wanted.keys() - found.keys(), capped
 
 
 def compare(pairs: list[tuple[str, str]], token: str | None, now: str, get_url=fetch,
             newer=nfsroot_ours.dpkg_newer, log=print) -> list[str]:
-    """Markdown for the summary; warnings are printed as annotations. Never raises."""
+    """Markdown for the summary; warnings are printed as annotations. A failed read or comparison is a warning and
+    summary text; only a fault of this code itself can raise, and main() shows that too."""
     calls, warnings = Calls(), []
 
     def get(url: str, kind: str):
@@ -192,18 +197,28 @@ def compare(pairs: list[tuple[str, str]], token: str | None, now: str, get_url=f
     missing: dict[str, str] = {}  # package -> why it has no released version shown
     for repo in sorted(by_repo):
         try:
-            found, unseen, _pages = released(repo, by_repo[repo], get, newer)
-        except (SourcesError, KeyError, TypeError, AttributeError) as e:
+            found, unseen, capped = released(repo, by_repo[repo], get, newer)
+        except (SourcesError, nfsroot_ours.OursError, KeyError, TypeError, AttributeError) as e:
             warn(f"the releases of {repo} could not be read: {e}")
             missing.update({name: f"releases of {repo} not read" for name in by_repo[repo]})
             continue
         newest.update(found)
         if unseen:
-            warn(f"{repo}: no release asset found for {', '.join(sorted(unseen))} within the page cap (PAGE_CAP)")
-            missing.update({name: "not found within the page cap" for name in unseen})
+            where = "within the page cap (PAGE_CAP)" if capped else "in all its releases"
+            warn(f"{repo}: no release asset found for {', '.join(sorted(unseen))} {where}")
+            why = "not found within the page cap" if capped else "not found in the releases read"
+            missing.update({name: why for name in unseen})
 
     named = [(n, v) for n, v in pairs if source_of(n, mapping) is not None]
-    behind = [n for n, v in named if n in newest and newer(newest[n], v)]
+    behind = []
+    for name, version in named:
+        if name in newest:
+            try:
+                if newer(newest[name], version):
+                    behind.append(name)
+            except nfsroot_ours.OursError as e:
+                warn(f"{name}: {newest[name]} and {version} could not be compared: {e}")
+                missing[name] = "not compared (dpkg)"
     what = (f"the newest their source repositories have RELEASED, as of {now} (this read's clock). That compares "
             "with the source repositories' releases, not with what our package repositories offered when the image "
             "was built")

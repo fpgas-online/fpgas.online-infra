@@ -220,3 +220,46 @@ def test_a_version_naming_no_release_ignores_per_release_builds():
                              release(asset("fpgas-online-cam", "0.0.post90", "all"))], None)})
     lines, _, _ = run(served, pairs=[("fpgas-online-cam", "0.0.post90")])
     assert "| `fpgas-online-cam` | `0.0.post90` | `0.0.post90` | `fpgas-online/fpgas.online-cam` |" in lines
+
+
+def test_releases_that_end_before_the_cap_say_so(capsys):
+    served = pages(**{TD: ([release(asset("fpgas-online-verify", "0.0.post2306"))], None)})
+    lines, _, _ = run(served)
+    assert ("| `fpgas-online-acorn-litepcie-modules-6.12.47` | `0.0.post2280` | not found in the releases read | "
+            "`fpgas-online/fpgas.online-test-designs` |") in lines
+    assert "in all its releases" in capsys.readouterr().out
+
+
+def test_a_connection_dropped_mid_read_is_a_warning(monkeypatch, capsys):
+    import http.client
+
+    class Response:
+        headers = {}
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            raise http.client.IncompleteRead(b"")
+    monkeypatch.setattr(nfsroot_sources.urllib.request, "urlopen", lambda *a, **k: Response())
+    with pytest.raises(nfsroot_sources.SourcesError, match="IncompleteRead"):
+        nfsroot_sources.fetch(CAM, None)
+
+
+def test_a_dpkg_failure_is_a_warning_and_the_table_stays(capsys):
+    def refuse(a, b):
+        raise nfsroot_ours.OursError("dpkg --compare-versions ended 2")
+    logged = []
+    served = pages()
+    lines = nfsroot_sources.compare(PAIRS, None, NOW, get_url=lambda url, token: served[url], newer=refuse,
+                                    log=logged.append)
+    assert any(x.startswith("| `fpgas-online-cam` |") for x in lines)
+    assert any(x.startswith("Not every source could be read") for x in lines)
+    assert logged and logged[0].startswith("API calls: 4 ")
+    assert "dpkg --compare-versions ended 2" in capsys.readouterr().out
+
+
+def test_only_a_trailing_asset_mark_names_a_release():
+    assert nfsroot_sources.asset_version("0.0.post776.deb12") == "0.0.post776~deb12"
+    assert nfsroot_sources.asset_version("1.0.deb12.1") == "1.0.deb12.1"
+    assert nfsroot_sources.release_of(nfsroot_sources.asset_version("1.0.deb12.1")) is None
