@@ -26,7 +26,7 @@ on:
     outputs:
       image:
         description: "GHCR ref of the image this run pushed (dated tag)"
-        value: ${{ jobs.build.outputs.image || jobs.build_again.outputs.image }}
+        value: ${{ jobs.build.outputs.image || jobs.build_again.outputs.image || jobs.build_again_2.outputs.image }}
 
 permissions:
   contents: read
@@ -65,10 +65,11 @@ jobs:
 
       # The stages are the Pi's own 32-bit programs too, and not every
       # ubuntu-24.04-arm machine can run them (#345). As `build` does
-      # (#403): `stages` hands over to stages_again, which gets a fresh
-      # runner; only when that one cannot either does the run fail. The same
-      # check, by alias, is `build`'s. Asks the kernel, which refuses the
-      # personality when the CPU cannot; runs no 32-bit program itself.
+      # (#403, #420): `stages` hands over to stages_again, and that to
+      # stages_again_2, each on a fresh runner; only when the third cannot
+      # either does the run fail. The same check, by alias, is `build`'s.
+      # Asks the kernel, which refuses the personality when the CPU cannot;
+      # runs no 32-bit program itself.
       - name: Check that this machine runs 32-bit ARM programs
         id: aarch32
         run: &aarch32_check |
@@ -81,8 +82,12 @@ jobs:
                 echo "::warning::This runner cannot run 32-bit ARM programs, which the Pi root build needs. The job '$GITHUB_JOB again' does this job's work on a fresh runner."
                 echo "ok=false" >> "$GITHUB_OUTPUT"
                 ;;
+              build_again | stages_again)
+                echo "::warning::This runner cannot run 32-bit ARM programs either (nor could the first). The job '${GITHUB_JOB%_again} again 2' does this job's work on a third runner."
+                echo "ok=false" >> "$GITHUB_OUTPUT"
+                ;;
               *)
-                echo "::error::This runner cannot run 32-bit ARM programs either (the first runner for this job could not). Rerun the failed jobs."
+                echo "::error::This runner cannot run 32-bit ARM programs either (the two runners before it for this job could not). Rerun the failed jobs."
                 exit 1
                 ;;
             esac
@@ -109,17 +114,32 @@ jobs:
     timeout-minutes: 60
     outputs:
       scratch: ${{ steps.stages.outputs.scratch }}
+      retry: ${{ steps.aarch32.outputs.ok == 'false' }}
+    steps: *stages_steps
+
+  # A third runner, only when `stages again` landed on one that cannot run
+  # 32-bit ARM programs either (#420).
+  stages_again_2:
+    name: stages again 2
+    needs: [stages, stages_again]
+    if: ${{ !cancelled() && needs.stages_again.outputs.retry == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      scratch: ${{ steps.stages.outputs.scratch }}
     steps: *stages_steps
 
   build:
-    # After `stages` (or `stages again`) when it runs (the schedules), at
-    # once when it is skipped (PR and push builds). A handed-over `stages`
-    # passes with no stages built: `stages again` then has the outputs.
-    needs: [stages, stages_again]
+    # After `stages` (or `stages again`, or `stages again 2`) when it runs
+    # (the schedules), at once when it is skipped (PR and push builds). A
+    # handed-over stages job passes with no stages built: the one it handed
+    # over to then has the outputs.
+    needs: [stages, stages_again, stages_again_2]
     if: >-
       ${{ !cancelled()
       && needs.stages.result != 'failure'
-      && needs.stages_again.result != 'failure' }}
+      && needs.stages_again.result != 'failure'
+      && needs.stages_again_2.result != 'failure' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     outputs:
@@ -164,7 +184,7 @@ jobs:
       # after the stages were rebuilt from the download: that run exists to
       # build on them.
       - name: Reuse an image built from the same inputs
-        if: (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'
+        if: (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch || needs.stages_again_2.outputs.scratch) != 'true'
         id: reuse
         env:
           NFSROOT_EXTRA_TAG: ${{ inputs.extra_tag }}
@@ -173,8 +193,8 @@ jobs:
       # The build runs the Pi's own 32-bit programs in the root, and not
       # every ubuntu-24.04-arm machine can (#345). GitHub gives no way to ask
       # for one that can, so on such a runner `build` hands over to
-      # build_again, which gets a fresh runner; only when that one cannot
-      # either does the build fail (#403). Asks the kernel, which refuses the
+      # build_again, and that to build_again_2, each on a fresh runner; only
+      # when the third cannot either does the build fail (#403, #420). Asks the kernel, which refuses the
       # personality when the CPU cannot; runs no 32-bit program itself.
       - name: Check that this machine runs 32-bit ARM programs
         if: steps.reuse.outputs.reused != 'true'
@@ -196,7 +216,7 @@ jobs:
       - name: Start from main's latest image (warm build)
         if: >-
           steps.aarch32.outputs.ok == 'true'
-          && (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch) != 'true'
+          && (needs.stages.outputs.scratch || needs.stages_again.outputs.scratch || needs.stages_again_2.outputs.scratch) != 'true'
           && !inputs.from_scratch
         id: warm
         run: python3 tests/ci/nfsroot_warm.py ghcr.io/fpgas-online/nfsroot:bookworm-armhf /srv/nfs/rpi/bookworm
@@ -257,12 +277,26 @@ jobs:
           uv run tests/ci/nfsroot_publish.py
 
   # The same build on a fresh runner, when `build` landed on one that cannot
-  # run 32-bit ARM programs (#403). The VM test waits for either
+  # run 32-bit ARM programs (#403). The VM test waits for any of the three
   # (tests/ci/nfsroot_wait_guard.py).
   build_again:
     name: build again
-    needs: [stages, stages_again, build]
+    needs: [stages, stages_again, stages_again_2, build]
     if: ${{ !cancelled() && needs.build.outputs.retry == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      image: ${{ steps.reuse.outputs.image || steps.publish.outputs.image }}
+      retry: ${{ steps.aarch32.outputs.ok == 'false' }}
+    steps: *build_steps
+
+  # A third runner, only when `build again` landed on one that cannot run
+  # 32-bit ARM programs either (#420: 3 of 8 runs on 30 Dec 2026 got two
+  # such runners in a row).
+  build_again_2:
+    name: build again 2
+    needs: [stages, stages_again, stages_again_2, build, build_again]
+    if: ${{ !cancelled() && needs.build_again.outputs.retry == 'true' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     outputs:

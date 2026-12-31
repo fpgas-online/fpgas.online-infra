@@ -29,8 +29,10 @@ rule.
 | [Gateway API](../.github/workflows/gateway-api.yml) | `container` | Turns the role `gateway_api` on and off in a container. Only when the role, or a file that this test reads, changes. |
 | [VM Integration Tests](../.github/workflows/vm-test.yml) | `nfsroot / stages` | Rebuilds the Raspberry Pi OS stages the image starts from. Only on schedules and from-scratch runs; otherwise "skipped", which is right. |
 | | `nfsroot / stages again` | The same stage rebuild on another machine. Only when GitHub gave `stages` a machine that cannot run 32-bit ARM programs: `stages` then passes with a warning and builds nothing, and `build` waits for this job. Otherwise "skipped", which is right. |
+| | `nfsroot / stages again 2` | The same again on a third machine. Only when `stages again` got such a machine too, and passed with a warning. Otherwise "skipped", which is right. |
 | | `nfsroot / build` (this job and the ones above and below are in [nfsroot-build.yml](../.github/workflows/nfsroot-build.yml)) | Makes the Pi's NFS root from your checkout and publishes it as `ghcr.io/fpgas-online/nfsroot:ci-<run id>`. |
 | | `nfsroot / build again` | The same build on another machine. Only when GitHub gave `build` a machine that cannot run 32-bit ARM programs: `build` then passes with a warning and builds nothing. Otherwise "skipped", which is right. |
+| | `nfsroot / build again 2` | The same build on a third machine. Only when `build again` got such a machine too, and passed with a warning. Otherwise "skipped", which is right. |
 | | `Server + Pi PXE Boot` | Runs `site.yml` on a virtual gateway, which fetches that image. A virtual Pi netboots from it. Then both verify playbooks run. |
 | | `Promote to bookworm-armhf` | Only on `main`, and only when the two jobs above it passed: points the tag a deploy uses at this image. If a newer image already has the tag, the job passes and leaves it. |
 
@@ -65,9 +67,9 @@ GitHub starts scheduled runs late and skips many. Do not count on a particular h
 |---|---|
 | `ansible-lint` | The job log names file, line and rule. Run `uv run yamllint -c .yamllint.yml ansible/` in the repository. Then run `uv run ansible-galaxy collection install -r requirements.yml` once, and `uv run ansible-lint` in `ansible/`. Without the collections `ansible-lint` leaves playbooks out and can pass here while CI fails. |
 | `pytest` | Run `uv run pytest -q tests`. A test that says "skipped" on your machine names the tool or the variable it is missing; [lint.yml](../.github/workflows/lint.yml) shows what CI installs and sets. The container test of `gateway_api` is not in this job. In CI a skipped test fails the job. |
-| `nfsroot / stages again` or `nfsroot / build again` at "Check that this machine runs 32-bit ARM programs" | If the log says `This runner cannot run 32-bit ARM programs either`, GitHub gave the job the second machine in a row without 32-bit support: run the failed jobs again. |
+| `nfsroot / stages again 2` or `nfsroot / build again 2` at "Check that this machine runs 32-bit ARM programs" | If the log says `This runner cannot run 32-bit ARM programs either`, GitHub gave the job the third machine in a row without 32-bit support: run the failed jobs again. |
 | `nfsroot / stages` | The job log. It downloads Raspberry Pi OS and its packages: if a server did not answer, run it again. |
-| `nfsroot / build` or `nfsroot / build again` | The failed Ansible task in the job log. |
+| `nfsroot / build`, `nfsroot / build again` or `nfsroot / build again 2` | The failed Ansible task in the job log. |
 | `Server + Pi PXE Boot`, at "Install qemu-rpi packages" | The log names the installed version and the fix it lacks: the package repository of [rpi-qemu](https://github.com/fpgas-online/rpi-qemu) has an older build, or did not answer. |
 | `Server + Pi PXE Boot`, with "The Pi root build failed" | The build job the error names. |
 | `Server + Pi PXE Boot`, while `site.yml` runs | The failed Ansible task in the job log. If it is the image fetch, look at `nfsroot / build` first. |

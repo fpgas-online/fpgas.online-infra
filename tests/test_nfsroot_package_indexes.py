@@ -137,7 +137,9 @@ def test_in_ci_publish_refuses_to_work_out_a_key_of_its_own(monkeypatch):
 
 def test_the_key_step_runs_before_the_reuse_step_in_every_build_job():
     workflow = yaml.safe_load((REPO / ".github/workflows/nfsroot-build.yml").read_text())
-    for job in ("build", "build_again"):
+    jobs = [job for job in workflow["jobs"] if job == "build" or job.startswith("build_again")]
+    assert jobs == ["build", "build_again", "build_again_2"]  # every job that builds, the hand-overs included
+    for job in jobs:
         steps = workflow["jobs"][job]["steps"]
         names = [step.get("name", "") for step in steps]
         key_step = names.index("Work out the inputs key (image inputs, the hour, our package indexes)")
