@@ -110,8 +110,11 @@ def dpkg_newer(a: str, b: str) -> bool:
     if shutil.which("dpkg") is None:
         raise OursError("dpkg is not on this machine: the newest version is ordered by `dpkg --compare-versions`")
     done = subprocess.run(["dpkg", "--compare-versions", a, "gt", b], capture_output=True, text=True)
-    if done.returncode not in (0, 1) or done.stderr.strip():
+    if done.returncode not in (0, 1):
         raise OursError(f"dpkg --compare-versions {a!r} gt {b!r} ended {done.returncode}: {done.stderr.strip()!r}")
+    # dpkg still orders a version it warns about (one apt accepted): its answer stands, and the warning is shown
+    for line in done.stderr.strip().splitlines():
+        print(f"::warning::dpkg --compare-versions {a!r} gt {b!r}: {line}", flush=True)
     return done.returncode == 0
 
 
@@ -161,16 +164,21 @@ def summary_lines(labels: dict[str, str] | None, created: str | None = None) -> 
                 + ["", f"- the image has no `{NEWEST_LABEL}` label (built before it), so it does not say which "
                        "versions our repositories offered"])
     best = dict(parse_label(labels[NEWEST_LABEL]))
+    # Shown, never failing: a package the newest label lacks is said, in the table and as a warning.
     missing = [name for name, _ in pairs if name not in best]
     if missing:
-        raise OursError(f"the {NEWEST_LABEL} label has no entry for {', '.join(missing)}")
-    older = [name for name, version in pairs if best[name] != version]
+        print(f"::warning::the {NEWEST_LABEL} label has no entry for {', '.join(missing)}", flush=True)
+    older = [name for name, version in pairs if name in best and best[name] != version]
     when = created or "an unrecorded time"
     what = (f"the newest our package repositories offered when this image was built ({when}). That compares with "
             "our repositories at build time, not with the newest the source repositories have released")
-    line = (f"All {len(pairs)} of our packages are {what}." if not older else
-            f"{len(older)} of our {len(pairs)} packages are older than {what}: marked below.")
-    return ([f"Our packages in the image ({len(pairs)}):", "", line, "",
-             "| Package | In the image | Newest on our repositories |", "|---|---|---|"]
-            + [f"| `{name}` | `{version}`{' (older)' if best[name] != version else ''} | `{best[name]}` |"
+    line = (f"All {len(pairs)} of our packages are {what}." if not older and not missing else
+            f"{len(older)} of our {len(pairs)} packages are older than {what}: marked below." if older else
+            f"Of our {len(pairs)} packages, those in the label are {what}.")
+    lines = [f"Our packages in the image ({len(pairs)}):", "", line]
+    if missing:
+        lines.append(f"The `{NEWEST_LABEL}` label has no entry for {len(missing)} of them: marked below.")
+    return (lines + ["", "| Package | In the image | Newest on our repositories |", "|---|---|---|"]
+            + [f"| `{name}` | `{version}` | not in the label |" if name not in best else
+               f"| `{name}` | `{version}`{' (older)' if best[name] != version else ''} | `{best[name]}` |"
                for name, version in pairs])

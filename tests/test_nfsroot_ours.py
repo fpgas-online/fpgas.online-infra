@@ -221,6 +221,21 @@ def test_an_image_without_the_newest_label_says_so():
                          "say which versions our repositories offered")
 
 
-def test_a_newest_label_that_misses_a_package_stops():
-    with pytest.raises(nfsroot_ours.OursError, match="no entry for fpgas-online-cam"):
-        summary(NEWEST[1:])
+def test_a_newest_label_that_misses_a_package_is_shown_and_warned_never_failing(capsys):
+    lines = summary(NEWEST[1:])
+    assert "| `fpgas-online-cam` | `0.0.post90` | not in the label |" in lines
+    assert "The `online.fpgas.nfsroot.newest` label has no entry for 1 of them: marked below." in lines
+    assert not any(x.startswith("All ") for x in lines)  # never a quiet "all current"
+    assert "::warning::the online.fpgas.nfsroot.newest label has no entry for fpgas-online-cam" in capsys.readouterr().out
+
+
+def test_missing_only_never_says_all_current():
+    lines = summary(EXPECTED[1:])
+    assert any(x.startswith("Of our 5 packages, those in the label are the newest") for x in lines)
+    assert not any(x.startswith("All ") for x in lines)
+
+
+def test_a_version_dpkg_warns_about_is_ordered_and_warned(capsys):
+    # "a1" has bad syntax for dpkg, which warns and still answers (exit 0 or 1)
+    assert nfsroot_ours.dpkg_newer("a1", "1") in (True, False)
+    assert "::warning::dpkg --compare-versions 'a1' gt '1': dpkg: warning:" in capsys.readouterr().out
