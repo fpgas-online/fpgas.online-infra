@@ -495,9 +495,12 @@ class VMManager:
         timeout: int = 120,
         proxy_jump: str | None = None,
     ) -> paramiko.SSHClient:
-        """Wait for SSH to become available and return a connected client."""
+        """Wait for SSH to become available and return a connected client. A connection that is refused, times out
+        or is closed by the peer during the handshake (EOFError: an sshd that is still starting) is tried again until
+        the deadline; then TimeoutError, naming the last error."""
         print(f"[{self.name}] Waiting for SSH on {host}:{port}...")
         deadline = time.time() + timeout
+        last = None
 
         while time.time() < deadline:
             try:
@@ -522,10 +525,13 @@ class VMManager:
                 socket.timeout,
                 ConnectionRefusedError,
                 OSError,
-            ):
+                EOFError,
+            ) as e:
+                last = e
                 time.sleep(2)
 
-        raise TimeoutError(f"[{self.name}] SSH not ready after {timeout}s")
+        raise TimeoutError(f"[{self.name}] SSH not ready after {timeout}s"
+                           + (f" (last error: {type(last).__name__}: {last})" if last else ""))
 
     def shutdown(self, ssh_client: paramiko.SSHClient | None = None) -> None:
         """Graceful shutdown: SSH -> guest agent -> SIGTERM."""
