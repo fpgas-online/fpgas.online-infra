@@ -247,3 +247,11 @@ jobs:
       - name: Point bookworm-armhf at the tested image
         if: steps.guard.outputs.promote == 'true'
         run: python3 tests/ci/nfsroot_publish.py --promote ghcr.io/fpgas-online/nfsroot:ci-${{ github.run_id }}
+
+      # #492: our packages in the image against what their source repositories have released, and apt's last pull.
+      # Shown, never failing (the tag has moved already): the job's own token, reading public repositories only.
+      - name: Compare our packages with their source repositories' releases
+        if: steps.guard.outputs.promote == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/ci/nfsroot_sources.py ghcr.io/fpgas-online/nfsroot:ci-${{ github.run_id }}
