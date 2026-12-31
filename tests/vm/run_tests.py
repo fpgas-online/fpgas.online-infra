@@ -24,7 +24,7 @@ import paramiko
 import yaml
 
 from tests.vm.cloud_init import create_seed_iso
-from tests.vm import apt_cache_check, nfsroot_versions_vm, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
+from tests.vm import apt_cache_check, kernel_faults, nfsroot_versions_vm, pi_network, rtmp_reconnect, uplink_rule, web_terminal_reach
 from tests.vm.network import proxy_jump_string
 from tests.vm.shared_session import shared_session_fault
 from tests.vm.ssh_auth import openssh_password_attempt, probe
@@ -754,17 +754,58 @@ def pi_shell(pi: VMManager, host: str, key_path: Path, proxy: str):
     return run
 
 
+# One ssh try in a wait for the Pi: the console is read for a kernel fault between tries, so a dead kernel is seen
+# within about this long. A wait's total is its own and unchanged.
+SSH_TRY_SECONDS = 30
+
+
+def wait_for_pi_ssh(pi: VMManager, faults: kernel_faults.KernelFaults, label: str, timeout: int,
+                    **ssh) -> paramiko.SSHClient | None:
+    """pi.wait_for_ssh(**ssh) in SSH_TRY_SECONDS tries within `timeout` seconds in all, reading the console for a
+    kernel fault before each: None at once, with the fault's lines printed, when there is one. TimeoutError at the
+    total, as wait_for_ssh. Nothing is retried beyond the wait itself and nothing is reset."""
+    start = time.monotonic()
+    deadline = start + timeout
+    while True:
+        fault = faults.check()
+        if fault:
+            print("\n".join(fault.describe(label, "while the test waited for ssh", time.monotonic() - start)),
+                  flush=True)
+            return None
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"[{pi.name}] SSH not ready after {timeout}s")
+        try:
+            return pi.wait_for_ssh(timeout=min(SSH_TRY_SECONDS, max(1, int(left))), **ssh)
+        except TimeoutError:
+            continue
+
+
 def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str, timeout: int = 1200,
                 label: str = "second boot") -> str | None:
     """Hard-reset the virtual Pi (QMP system_reset, as a PoE cycle does) and wait until it answers ssh with a boot
     id other than `first`; return that boot id, or None. The firmware netboots whatever the server serves."""
     print(f"[pi] {label}: resetting the Pi (boot {first})")
+    faults = kernel_faults.KernelFaults(pi.serial_log)  # only what the console prints after the reset
     pi.monitor.command("system_reset")
-    deadline = time.monotonic() + timeout
+    start = time.monotonic()
+    deadline = start + timeout
+
+    def faulted() -> bool:
+        fault = faults.check()
+        if fault:
+            print("\n".join(fault.describe(label, f"after the reset (the boot before was {first})",
+                                           time.monotonic() - start)), flush=True)
+            dump_pi_serial_logs(pi)
+        return fault is not None
+
     while time.monotonic() < deadline:
         time.sleep(30)
+        if faulted():
+            return None
         try:
-            ssh = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path, proxy_jump=proxy, timeout=120)
+            ssh = pi.wait_for_ssh(host=host, port=22, username="pi", key_path=key_path, proxy_jump=proxy,
+                                  timeout=SSH_TRY_SECONDS)
         except TimeoutError:
             continue
         try:
@@ -776,6 +817,8 @@ def second_boot(pi: VMManager, first: str, host: str, key_path: Path, proxy: str
         if now and now != first:
             print(f"[pi] {label}: up as boot {now}")
             return now
+    if faulted():
+        return None
     print(f"ERROR: {label}: the Pi did not come back with a new boot id within {timeout} s of the reset")
     dump_pi_serial_logs(pi)
     return None
@@ -880,6 +923,7 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
 
     # Monitor serial log for boot milestones. TFTP and the kernel handoff
     # take about a minute under TCG; ten is a hung boot, not a slow one.
+    faults = kernel_faults.KernelFaults(pi.serial_log)  # the first boot's kernel, from before it is loaded
     booted, pi_ip = wait_for_pi_boot(pi, timeout=600)
     if not booted:
         print("ERROR: the Pi firmware did not hand off to the kernel.")
@@ -903,10 +947,12 @@ def phase_pi(args, workdir: Path, server: VMManager, pi: VMManager,
     # SSH is the userland-readiness check (the boot wait above ends at the
     # kernel handoff). The userland boot takes 1-2 min under TCG.
     try:
-        ssh = pi.wait_for_ssh(
-            host=pi_host, port=22, username="pi",
-            key_path=key_path, proxy_jump=proxy, timeout=600,
-        )
+        ssh = wait_for_pi_ssh(pi, faults, "first boot", 600, host=pi_host, port=22, username="pi",
+                              key_path=key_path, proxy_jump=proxy)
+        if ssh is None:
+            dump_pi_serial_logs(pi)
+            pi.shutdown()
+            return False
         ssh.close()
     except TimeoutError:
         print("ERROR: Pi VM SSH not reachable via ProxyJump.")
