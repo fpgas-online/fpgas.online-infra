@@ -13,12 +13,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-# The kernel's own fixed strings, each after a printk timestamp at the start of a line, so that a program's output
-# on the console cannot match: panic() and arm64's die() and fault paths, and the BUG: family.
-FAULT = re.compile(rb"\[\s*\d+\.\d+\] (?:Kernel panic - not syncing|Internal error: Oops|Unable to handle kernel |BUG: )")
-PANIC = re.compile(rb"\[\s*\d+\.\d+\] Kernel panic - not syncing")
+# The kernel's own fixed strings, each straight after a printk timestamp that starts a line, so that a program's
+# output on the console cannot match: panic(), and arm64's die() ("Internal error: Oops", which a fatal BUG() also
+# prints as "Internal error: Oops - BUG") and fault path. A bare "BUG: " is left out: the kernel goes on after
+# some of those (sleeping in atomic context), and only a panic or an oops is a fault here.
+_LINE = rb"(?m)^\r?(?:<\d>)?\[\s*\d+\.\d+\] "
+FAULT = re.compile(_LINE + rb"(?:Kernel panic - not syncing|Internal error: Oops|Unable to handle kernel )")
+PANIC = re.compile(_LINE + rb"Kernel panic - not syncing")
 VERSION = re.compile(rb"Linux version \S+")
-# The most lines of a fault that are printed, from its first line through the panic line.
+# The most lines of a fault that are printed, from its first line through the panic line. A longer fault keeps
+# its head and its panic line, with one line saying how many were left out between them.
 MAX_FAULT_LINES = 40
 # How long the rest of a fault is given to reach the log once its first line is seen: a whole oops and panic are
 # a couple of KiB at the console's baud rate.
@@ -40,7 +44,8 @@ class Fault:
         panic = next((re.sub(r"^\[\s*\d+\.\d+\] ", "", x) for x in self.lines if "Kernel panic - not syncing" in x),
                      None)
         message = f"{label}: {first}" + (f" / {panic}" if panic and panic != first else "")
-        out.append(f"::error title=Pi kernel fault::{message.replace('%', '%25')}")
+        message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")  # workflow-command escaping
+        out.append(f"::error title=Pi kernel fault::{message}")
         return out
 
 
@@ -55,6 +60,10 @@ class KernelFaults:
     def _since_start(self) -> bytes:
         if not self.log.exists():
             return b""
+        size = self.log.stat().st_size
+        if size < self.start:
+            raise RuntimeError(f"{self.log} shrank to {size} bytes, below the {self.start} where the wait began: "
+                               "it can no longer be read for a kernel fault")
         with self.log.open("rb") as f:
             f.seek(self.start)
             return f.read()
@@ -65,13 +74,14 @@ class KernelFaults:
         if not FAULT.search(self._since_start()):
             return None
         self.sleep(SETTLE_SECONDS)
-        lines = [line.rstrip(b"\r") for line in self._since_start().split(b"\n")]
+        lines = [line.strip(b"\r") for line in self._since_start().split(b"\n")]
         first = next(i for i, line in enumerate(lines) if FAULT.search(line))
-        block = []
-        for line in lines[first:first + MAX_FAULT_LINES]:
-            block.append(line)
-            if PANIC.search(line):
-                break
+        panic = next((i for i in range(first, len(lines)) if PANIC.search(lines[i])), None)
+        end = panic + 1 if panic is not None else min(len(lines), first + MAX_FAULT_LINES)
+        block = lines[first:end]
+        if len(block) > MAX_FAULT_LINES:  # only with a panic line: keep the head and the panic line
+            left_out = len(block) - (MAX_FAULT_LINES - 1)
+            block = block[:MAX_FAULT_LINES - 2] + [b"... %d lines left out ..." % left_out, block[-1]]
         kernel = next((m.group(0) for line in reversed(lines[:first]) for m in [VERSION.search(line)] if m), None)
         return Fault([line.decode(errors="replace") for line in block],
                      kernel.decode(errors="replace") if kernel else None)

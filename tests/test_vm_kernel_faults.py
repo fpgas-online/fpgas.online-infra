@@ -69,7 +69,9 @@ def test_a_fault_from_before_the_wait_is_never_read(tmp_path):
 def test_the_strings_count_only_after_a_kernel_timestamp(tmp_path):
     faults = faults_on(tmp_path / "pi-serial.log")
     (tmp_path / "pi-serial.log").write_bytes(b"pi@pi:~$ echo Kernel panic - not syncing\r\nKernel panic - not syncing\r\n"
-                                             b"grep 'BUG: ' log; Internal error: Oops\r\n")
+                                             b"grep 'BUG: ' log; Internal error: Oops\r\n"
+                                             b"pi@pi:~$ echo '[    5.1] Kernel panic - not syncing'\r\n"
+                                             b"[    7.000000] BUG: sleeping function called from invalid context\r\n")
     assert faults.check() is None
 
 
@@ -199,3 +201,33 @@ def test_the_first_boots_ssh_wait_keeps_its_total(tmp_path, clock):
     with pytest.raises(TimeoutError, match="after 600s"):
         run_tests.wait_for_pi_ssh(pi, kernel_faults.KernelFaults(log), "first boot", 600, host="10.21.1.1")
     assert sum(pi.tries) == 600 and max(pi.tries) == run_tests.SSH_TRY_SECONDS
+
+
+def test_a_long_fault_keeps_its_head_and_its_panic_line(tmp_path):
+    faults = faults_on(tmp_path / "pi-serial.log")
+    regs = b"".join(b"[    5.3%05d] x%d : 0000000000000000\r\n" % (i, i) for i in range(60))
+    head, tail = FAULT.split(b"[    5.334824] Call trace:")
+    (tmp_path / "pi-serial.log").write_bytes(head + regs + b"[    5.334824] Call trace:" + tail)
+    fault = faults.check()
+    assert len(fault.lines) == kernel_faults.MAX_FAULT_LINES
+    assert fault.lines[0] == FIRST and fault.lines[-1] == PANIC
+    assert fault.lines[-2] == "... 36 lines left out ..."  # 75 lines: 38 kept, the panic line kept
+
+
+def test_a_fault_after_a_loglevel_prefix_is_found(tmp_path):
+    faults = faults_on(tmp_path / "pi-serial.log")
+    (tmp_path / "pi-serial.log").write_bytes(b"<0>[    9.000000] Kernel panic - not syncing: VFS: Unable to mount root\r\n")
+    assert faults.check().lines == ["<0>[    9.000000] Kernel panic - not syncing: VFS: Unable to mount root"]
+
+
+def test_a_log_that_shrinks_is_an_error_not_a_quiet_miss(tmp_path):
+    faults = faults_on(tmp_path / "pi-serial.log", before=CLEAN)
+    (tmp_path / "pi-serial.log").write_bytes(b"")
+    with pytest.raises(RuntimeError, match="shrank"):
+        faults.check()
+
+
+def test_the_annotation_is_escaped():
+    fault = kernel_faults.Fault(["[    1.000000] Unable to handle kernel 100% \r odd\nbytes"], None)
+    assert fault.describe("L", "c", 1)[-1] == ("::error title=Pi kernel fault::L: Unable to handle kernel 100%25 %0D odd"
+                                               "%0Abytes")
