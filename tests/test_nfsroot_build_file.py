@@ -32,6 +32,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(nfsroot_publish, "run", lambda cmd, **kw: real(cmd[1:] if cmd[0] == "sudo" else cmd, **kw))
     # This root has no apt sources or dpkg status: the package label is test_nfsroot_ours.py's.
     monkeypatch.setattr(nfsroot_publish.nfsroot_ours, "ours", lambda _root: [])
+    monkeypatch.setattr(nfsroot_publish.nfsroot_ours, "newest", lambda _root, pairs: [])
     yield tmp_path
     os.umask(umask)
 
@@ -41,7 +42,7 @@ def pushed(root, monkeypatch):
     """What build() pushes: the tags, and the file as it was in the root at that moment."""
     seen = []
     monkeypatch.setattr(nfsroot_publish, "push_tree",
-                        lambda tags, labels, heading: seen.append((tags, json.loads((root / FILE).read_text()))))
+                        lambda tags, labels, heading, created: seen.append((tags, json.loads((root / FILE).read_text()))))
     monkeypatch.setattr(nfsroot_publish, "write_outputs", lambda **values: seen.append(values))
     return seen
 

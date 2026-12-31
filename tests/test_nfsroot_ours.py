@@ -96,10 +96,12 @@ def test_the_label_goes_both_ways():
         nfsroot_ours.parse_label("fpgas-online-cam")
 
 
-def test_the_summary_lists_name_and_version_and_claims_nothing_about_newest():
+def test_without_the_newest_label_the_summary_lists_name_and_version_and_claims_nothing_about_newest():
     lines = nfsroot_ours.summary_lines({nfsroot_ours.LABEL: nfsroot_ours.label_value(EXPECTED)})
     assert "| `fpgas-online-verify` | `0.0.post2280` |" in lines and len([x for x in lines if x.startswith("| `")]) == 5
-    assert not any(word in " ".join(lines).lower() for word in ("newest", "latest", "behind", "out of date"))
+    # the only "newest" is the missing label's name
+    text = " ".join(lines).lower().replace(nfsroot_ours.NEWEST_LABEL, "")
+    assert not any(word in text for word in ("newest", "latest", "behind", "out of date"))
 
 
 def test_an_image_with_none_of_ours_says_so_in_a_line():
@@ -117,14 +119,17 @@ def test_the_build_pushes_the_label(tmp_path, monkeypatch):
     monkeypatch.setattr(nfsroot_publish, "NFSROOT", str(tmp_path))
     monkeypatch.setenv("GITHUB_SHA", "14934402f0c0ffee14934402f0c0ffee14934402")
     monkeypatch.setenv("NFSROOT_INPUTS_KEY", "0123456789abcdef0123")  # the key step's (#210)
-    monkeypatch.setattr(nfsroot_publish, "write_build_file", lambda dated: None)
+    monkeypatch.setattr(nfsroot_publish, "write_build_file", lambda dated: "2026-12-31T02:30:00+00:00")
     monkeypatch.setattr(nfsroot_publish, "write_outputs", lambda **values: None)
     pushed = []
-    monkeypatch.setattr(nfsroot_publish, "push_tree", lambda tags, labels, heading: pushed.append(labels))
+    monkeypatch.setattr(nfsroot_publish, "push_tree",
+                        lambda tags, labels, heading, created: pushed.append((labels, created)))
     nfsroot_publish.build()
-    (labels,) = pushed
+    ((labels, created),) = pushed
     assert labels[nfsroot_ours.LABEL] == nfsroot_ours.label_value(EXPECTED)
+    assert labels[nfsroot_ours.NEWEST_LABEL] == nfsroot_ours.label_value(NEWEST)
     assert nfsroot_publish.nfsroot_inputs.BASE_LABEL in labels
+    assert created == "2026-12-31T02:30:00+00:00"  # the root's build file's time, the config's `created`
 
 
 def test_the_promote_summary_shows_the_image_s_label(tmp_path, monkeypatch):
@@ -137,14 +142,85 @@ def test_the_promote_summary_shows_the_image_s_label(tmp_path, monkeypatch):
         calls.append(cmd)
 
         class Done:
-            stdout = json.dumps({"Digest": "sha256:" + "a" * 64,
-                                 "Labels": {nfsroot_ours.LABEL: nfsroot_ours.label_value(EXPECTED)}})
+            stdout = json.dumps({"Digest": "sha256:" + "a" * 64, "Created": "2026-12-31T02:30:00Z",
+                                 "Labels": {nfsroot_ours.LABEL: nfsroot_ours.label_value(EXPECTED),
+                                            nfsroot_ours.NEWEST_LABEL: nfsroot_ours.label_value(NEWEST)}})
         return Done()
 
     monkeypatch.setattr(nfsroot_publish, "run", run)
     assert nfsroot_publish.promote("ghcr.io/fpgas-online/nfsroot:ci-1") == 0
     text = out.read_text()
     assert f"- digest `sha256:{'a' * 64}`" in text
-    assert "| `python3-rpi-hwid` | `1.2.0` |" in text
+    assert "| `python3-rpi-hwid` | `1.2.0` | `1.2.0` |" in text
+    assert "| `fpgas-online-verify` | `0.0.post2280` (older) | `0.0.post2306` |" in text
+    assert "built (2026-12-31T02:30:00Z)" in text  # skopeo's Created
     assert calls[0][:2] == ["skopeo", "copy"] and calls[1] == ["skopeo", "inspect",
                                                               "docker://ghcr.io/fpgas-online/nfsroot:bookworm-armhf"]
+
+
+# The newest our repositories offer of each of EXPECTED, by dpkg's order.
+NEWEST = [("fpgas-online-cam", "0.0.post90"), ("fpgas-online-verify", "0.0.post2306"),
+          ("nfsroot-watchdog", "0.3.post4"), ("openfpgaloader", "0.13.1+fpgas2"), ("python3-rpi-hwid", "1.2.0")]
+
+
+def test_newest_is_the_highest_version_our_repositories_offer(tmp_path):
+    logged = []
+    assert nfsroot_ours.newest(make_root(tmp_path), EXPECTED, log=logged.append) == NEWEST
+    # one dpkg call per offered version other than the installed one: only verify has another
+    assert logged == ["newest offered: 5 packages, 1 calls of dpkg --compare-versions"]
+
+
+def test_the_order_is_dpkg_s_not_the_strings(tmp_path):
+    # As strings, "0.0.post99" > "0.0.post100" and "1.0~rc1" > "1.0"; dpkg says otherwise.
+    indexes = {**INDEXES, "apt": [("fpgas-online-cam", v) for v in ("0.0.post90", "0.0.post99", "0.0.post100")]
+               + [("fpgas-online-verify", v) for v in ("1.0~rc1", "1.0", "0.0.post2280")]}
+    status = [("fpgas-online-cam", "0.0.post90", "install ok installed"),
+              ("fpgas-online-verify", "0.0.post2280", "install ok installed")]
+    root = make_root(tmp_path, indexes=indexes, status=status)
+    pairs = nfsroot_ours.ours(root)
+    assert nfsroot_ours.newest(root, pairs, log=lambda line: None) == [
+        ("fpgas-online-cam", "0.0.post100"), ("fpgas-online-verify", "1.0")]
+
+
+def test_without_dpkg_the_build_stops(monkeypatch):
+    monkeypatch.setattr(nfsroot_ours.shutil, "which", lambda name: None)
+    with pytest.raises(nfsroot_ours.OursError, match="dpkg is not on this machine"):
+        nfsroot_ours.dpkg_newer("2", "1")
+
+
+def test_a_version_dpkg_refuses_stops_the_build():
+    with pytest.raises(nfsroot_ours.OursError, match="dpkg --compare-versions"):
+        nfsroot_ours.dpkg_newer("1:", "1")
+
+
+def summary(newest, created="2026-12-31T02:30:00Z"):
+    return nfsroot_ours.summary_lines({nfsroot_ours.LABEL: nfsroot_ours.label_value(EXPECTED),
+                                       nfsroot_ours.NEWEST_LABEL: nfsroot_ours.label_value(newest)}, created)
+
+
+def test_all_current_is_one_line_that_names_its_time_and_what_it_compares_with():
+    lines = summary(EXPECTED)
+    (line,) = [x for x in lines if x.startswith("All ")]
+    assert line == ("All 5 of our packages are the newest our package repositories offered when this image was "
+                    "built (2026-12-31T02:30:00Z). That compares with our repositories at build time, not with "
+                    "the newest the source repositories have released.")
+    assert "| Package | In the image | Newest on our repositories |" in lines
+    assert not any("(older)" in x for x in lines)
+
+
+def test_an_older_package_is_counted_and_marked():
+    lines = summary(NEWEST)
+    assert any(x.startswith("1 of our 5 packages are older than the newest our package repositories offered") for x in lines)
+    assert "| `fpgas-online-verify` | `0.0.post2280` (older) | `0.0.post2306` |" in lines
+    assert "| `fpgas-online-cam` | `0.0.post90` | `0.0.post90` |" in lines
+
+
+def test_an_image_without_the_newest_label_says_so():
+    lines = nfsroot_ours.summary_lines({nfsroot_ours.LABEL: nfsroot_ours.label_value(EXPECTED)})
+    assert lines[-1] == ("- the image has no `online.fpgas.nfsroot.newest` label (built before it), so it does not "
+                         "say which versions our repositories offered")
+
+
+def test_a_newest_label_that_misses_a_package_stops():
+    with pytest.raises(nfsroot_ours.OursError, match="no entry for fpgas-online-cam"):
+        summary(NEWEST[1:])

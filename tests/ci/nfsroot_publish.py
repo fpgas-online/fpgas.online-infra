@@ -270,7 +270,7 @@ def put_blob(layout: Path, data: bytes) -> tuple[str, int]:
     return f"sha256:{digest}", len(data)
 
 
-def push_tree(tags_: list[str], labels: dict[str, str], heading: str) -> list[str]:
+def push_tree(tags_: list[str], labels: dict[str, str], heading: str, created: str | None = None) -> list[str]:
     """Pack NFSROOT's boot/ and root/ as LAYERS zstd layers and push them to tags_.
 
     The layers are uploaded once; every further tag is a manifest-only copy,
@@ -281,7 +281,9 @@ def push_tree(tags_: list[str], labels: dict[str, str], heading: str) -> list[st
         layout = Path(tmp) / "oci"
         layers = pack_layers(layout)
         config, config_size = put_blob(layout, json.dumps({
-            # What `docker import` on the arm64 build runner recorded.
+            # What `docker import` on the arm64 build runner recorded, and, for the image build, the build's
+            # time (the root's BUILD_FILE "built"), which skopeo inspect gives as Created.
+            **({"created": created} if created else {}),
             "architecture": "arm64",
             "os": "linux",
             "config": {"Labels": labels},
@@ -316,11 +318,11 @@ def push_tree(tags_: list[str], labels: dict[str, str], heading: str) -> list[st
     summary([f"## {heading}", "",
              f"- size: {raw_size / 1e9:.2f} GB uncompressed, "
              f"{layer_size / 1e9:.2f} GB zstd in {len(layers)} layers"]
-            + [f"- `{tag}`" for tag in pushed] + [""] + nfsroot_ours.summary_lines(labels))
+            + [f"- `{tag}`" for tag in pushed] + [""] + nfsroot_ours.summary_lines(labels, created))
     return pushed
 
 
-def write_build_file(dated: str) -> None:
+def write_build_file(dated: str) -> str:
     """Name this build inside the root: {"built", "commit", "image"}, the last its dated tag.
 
     Every Pi sends the file with its registration (fpgas.online-setup-pi,
@@ -338,21 +340,26 @@ def write_build_file(dated: str) -> None:
         f.flush()
         # -D: /etc/fpgas-online is otherwise made by the site layer, after the build
         run(["sudo", "install", "-D", "-m", "0644", f.name, f"{NFSROOT}/{BUILD_FILE}"])
+    return record["built"]
 
 
 def build() -> int:
     dated, inputs, others = tags()
-    write_build_file(dated)
+    built = write_build_file(dated)
     # The base-key label says which RasPiOS release the image descends from
     # (nfsroot_warm.py converges only an image with this checkout's base
     # key). inputs-<key> goes last: a later run that finds it (and reuses
     # the image) never sees a half-published set of tags.
     # nfsroot_ours.LABEL: our packages in the root, by name and version, so the promote job (and anyone with
-    # the image's name) can read them from the registry without pulling a layer (#492).
+    # the image's name) can read them from the registry without pulling a layer (#492); NEWEST_LABEL: the
+    # newest version of each that our repositories offered at build time.
+    root = Path(NFSROOT) / "root"
+    ours = nfsroot_ours.ours(root)
     push_tree([dated] + others + [inputs],
               {nfsroot_inputs.BASE_LABEL: nfsroot_inputs.base_key(),
-               nfsroot_ours.LABEL: nfsroot_ours.label_value(nfsroot_ours.ours(Path(NFSROOT) / "root"))},
-              "nfsroot published")
+               nfsroot_ours.LABEL: nfsroot_ours.label_value(ours),
+               nfsroot_ours.NEWEST_LABEL: nfsroot_ours.label_value(nfsroot_ours.newest(root, ours))},
+              "nfsroot published", built)
     # The dated tag is this build's identity: downstream jobs (the VM test)
     # consume it via the workflow_call output.
     write_outputs(image=dated)
@@ -369,7 +376,7 @@ def promote(source: str) -> int:
                                capture_output=True, text=True, check=True).stdout)
     summary(["## nfsroot promoted (the VM test passed)", "",
              f"- `{rolling}` is now `{source}`", f"- digest `{inspected['Digest']}`", ""]
-            + nfsroot_ours.summary_lines(inspected.get("Labels")))
+            + nfsroot_ours.summary_lines(inspected.get("Labels"), inspected.get("Created")))
     return 0
 
 
