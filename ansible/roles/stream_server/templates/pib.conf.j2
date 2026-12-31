@@ -24,23 +24,24 @@ application pib {
     hls_fragment_naming system;
 
     # Latency: nginx-rtmp closes a fragment at the first keyframe after
-    # hls_fragment, and video.js starts 3 x TARGETDURATION behind the newest
-    # listed fragment. The Pis (fpgas-online-cam) send a keyframe every second;
-    # 900ms rather than 1s so ms-rounding jitter in the RTMP timestamps
-    # (fragments came out 5.000/5.999 s with the 5 s default) never skips a
-    # keyframe and doubles the fragment. Measured 2026-08-30: 10 s fragments
-    # gave ~40 s glass-to-glass; 1 s fragments are expected to give ~5 s
-    # (fpgas.online-cam tests/ measure it). The window
-    # (playlist length / fragment) is 8 fragments; hls_cleanup (default on)
-    # removes older files.
+    # hls_fragment (below), and video.js starts 3 x TARGETDURATION behind the
+    # newest listed fragment. hls_fragment is set a little under the Pis'
+    # keyframe interval (fpgas-online-cam), not equal to it, so ms-rounding
+    # jitter in the RTMP timestamps never skips a keyframe and doubles the
+    # fragment (fragments came out 5.000/5.999 s with the 5 s
+    # default). Measured 2026-08-30: 10 s fragments gave ~40 s glass-to-glass.
+    # The glass-to-glass latency of this setting is measured by the `latency`
+    # job of fpgas.online-cam's CI (.github/workflows/ci.yml), whose
+    # nginx-rtmp config mirrors this one.
     #
     # The playlist length does NOT affect latency (that is 3 x fragment of
     # player hold-back + the fragment in progress); it is the DVR window:
-    # video.js with liveui exposes it as a seekable "rewind" range. 10 min
-    # of 1 s fragments ~= 666 playlist entries; hls_cleanup (default on)
-    # keeps ~2x the window, so up to ~300 MB per stream at ~2 Mbit/s
-    # (~6 GB for 20 Pis) - which is why the hls directory is a plain disk
-    # directory, not a tmpfs (tasks/back.yml).
+    # video.js with liveui exposes it as a seekable "rewind" range. The
+    # window is hls_playlist_length (below), and the playlist holds
+    # hls_playlist_length / hls_fragment entries. hls_cleanup (default on)
+    # keeps about twice the window on disk for each stream, which for every
+    # Pi's stream together is too much for a tmpfs: the hls directory is a
+    # plain disk directory (tasks/back.yml).
     hls_fragment 900ms;
     hls_playlist_length 600s;
 
