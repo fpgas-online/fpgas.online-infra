@@ -72,7 +72,7 @@ def test_promotion_needs_the_build_and_the_boot_test_on_main():
     # always()/failure()/!cancelled() in the condition would defeat that.
     assert "()" not in promote["if"]
     assert "refs/heads/main" in promote["if"]
-    step = promote["steps"][-1]["run"]
+    (step,) = [s["run"] for s in promote["steps"] if s.get("name") == "Point bookworm-armhf at the tested image"]
     assert "--promote" in step
     # The tag the boot test pulled, not the dated tag every build of the
     # commit that day overwrites.
